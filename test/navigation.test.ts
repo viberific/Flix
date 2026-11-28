@@ -157,6 +157,12 @@ test('player, then the show it came from, then the home screen -- and Back there
     assert.equal((await here(page)).hash, '#/', 'Back from the show lands on the home screen')
     assert.equal(await page.evaluate(() => window.scrollY), scrolled, 'and the home screen is where it was left, not at the top')
 
+    // Back on a home screen scrolled down is "back to the top" first, with the history left exactly as it was.
+    const before = (await here(page)).len
+    assert.equal(await back(page), 'page')
+    assert.equal(await page.evaluate(() => window.scrollY), 0, 'Back on a scrolled home screen brings it to the top')
+    assert.equal((await here(page)).len, before, 'without touching the history')
+
     // Back at the root: the app stays. Pressing it again must not walk copies of the same page either.
     for (const press of [1, 2, 3]) {
       assert.equal(await back(page), 'page', `Back at the root (press ${press}) does not close the app`)

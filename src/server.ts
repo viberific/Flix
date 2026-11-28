@@ -1197,19 +1197,25 @@ app.get('/api/admin/downloads', admin, async () => {
   const rows = db.prepare(`SELECT d.torrent_id, d.info_hash, d.state, d.added_at, d.removed_at, d.remove_reason, d.origin, d.leaving_at, d.remove_when_seeded,
       r.series, r.series_id, r.season, r.episode, r.episode_end, r.label, r.group_name, r.resolution, r.is_pack, r.series_poster AS poster
     FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id ORDER BY d.added_at DESC LIMIT 200`).all() as any[]
-  const out = []
-  for (const d of rows) {
-    if (d.state !== 'active') { out.push(d); continue }
+  // One torrent at a time made this the slowest call behind a menu: up to 200 round-trips to the engine, each waiting for the
+  // one before it, and Settings (and its 15-second refresh) waits for all of them. A few at once, order kept.
+  const one = async (d: any) => {
+    if (d.state !== 'active') return d
     const t = await engine.info(d.info_hash)
-    if (!t) { out.push({ ...d, missing: true }); continue }
+    if (!t) return { ...d, missing: true }
     const k = whyKept(t, d.torrent_id)
     // What this download is FOR, not what the pack would be if it were pulled whole: a 38 GB season pack with one
     // 6.25 GB episode selected reads as 6.25 GB, which is the disk and the wait the person actually has.
     const w = await wantedBytes(d.torrent_id).catch(() => null)
-    out.push({ ...d, progress: w ? w.progress : t.progress, size: w ? w.wanted : t.total_size, held: w ? w.held : t.size * t.progress, total: t.total_size, uploaded: t.uploaded, dlspeed: t.dlspeed, upspeed: t.upspeed, seeds: t.num_seeds, peers: t.num_leechs,
+    return { ...d, progress: w ? w.progress : t.progress, size: w ? w.wanted : t.total_size, held: w ? w.held : t.size * t.progress, total: t.total_size, uploaded: t.uploaded, dlspeed: t.dlspeed, upspeed: t.upspeed, seeds: t.num_seeds, peers: t.num_leechs,
       engineState: t.state, eta: t.eta ?? null, left: w ? w.left : t.amount_left,
-      ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id) })
+      ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id) }
   }
+  const out: any[] = new Array(rows.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(8, rows.length) }, async () => {
+    for (let i = next++; i < rows.length; i = next++) out[i] = await one(rows[i])
+  }))
   // The finished-seeding view itself: only torrents that hold the whole thing and have met BTN's seeding goal are in it.
   return { requirements: config.seed, downloads: out, finished: groupFinished(out), disk: diskInfo(), minFreeGb: config.minFreeGb, minFreePct: config.minFreePct, warnFreePct: config.warnFreePct, autoPausePct: config.auto.pausePct, folder: config.downloadDir, hidden: hiddenList() }
 })

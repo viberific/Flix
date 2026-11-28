@@ -474,7 +474,16 @@ function pageBack() {
   if (pin) { pin.querySelector('#pc')?.click(); return true }
   const menu = document.querySelector('#top > .menu:not(.out)')
   if (menu) { closeMenu(menu); $('#av')?.focus({ preventScroll: true }); return true }
+  // On the home screen, scrolled down a few rows: Back brings the page to the top, with the first thing highlighted, as every
+  // TV app does, before it is ever counted toward leaving. A remote has no other way back up a long page.
+  if (backToTop()) return true
   return false
+}
+function backToTop() {
+  if ($('.player') || (location.hash !== '#/' && location.hash !== '') || scrollY < 120) return false
+  window.scrollTo({ top: 0, behavior: 'instant' })
+  if (isTv) ($('#app .hero .btn.primary') || $('#app .tile'))?.focus({ preventScroll: true })
+  return true
 }
 window.__flixBack = pageBack
 
@@ -3387,6 +3396,7 @@ function downloadsPanel(data, root) {
   const req = data.requirements
   root.innerHTML = `<h2 class="stitle2">Torrents &amp; seeding</h2>
     <p class="dim lead">Everything Flix has pulled from BroadcasTheNet. BTN wants each torrent seeded until its <b>seeding goal</b> is met: <b>${req.minHours} hours or a ${req.minRatio}:1 ratio</b>, whichever comes first. Flix will not delete one before that, even if you ask. After that it is removed once nobody is watching it and either someone has finished it or its “Leaving soon” window has run out. Whole-season downloads finish even if you only watch part of them, so they can be seeded.</p>
+    <h2 class="sec">Shows on the server</h2><div class="panel" id="tstatus"></div>
     <h2 class="sec">Storage</h2><div class="panel" id="tstorage"><div id="tmeter"></div><div id="tchart" class="chart-wrap"></div><div id="tinfo"></div></div>
     <div id="trep"></div>
     <h2 class="sec">Downloads</h2><div class="tsum" id="tsum"></div><div id="tlist"></div><div id="thidden"></div><div id="thist"></div>`
@@ -3436,13 +3446,73 @@ function downloadsPanel(data, root) {
           <span class="fg-act">${g.watched ? gdel(g, null, g.watched, g.watchedSize, 'Remove watched') : ''}<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.series)}" data-count="${g.episodes}" data-still="${g.still.length}" data-size="${gb(g.size)}" data-unwatched="${g.episodes - g.watched}">${trash}<span>Delete show</span></button></span></div>
         ${open ? `<ul class="fg-seasons">${g.seasons.map((s) => seasonRow(g, s)).join('')}</ul>` : ''}</li>`
     }
-    const pressure = disk && state[0] !== 'ok'
-      ? `<p class="dim sm" style="margin:0 0 8px;max-width:66ch">${pct}% is free, so new shows are refused below ${d.minFreePct}% and nothing is fetched ahead of time below ${d.autoPausePct}%. Removing everything under “Finished seeding” frees ${gb(groups.reduce((s, g) => s + g.size, 0))}.</p>` : ''
-    const finishedView = `<div class="sub-h">Finished seeding</div>${pressure}
-      <p class="dim sm" style="margin:0 0 8px;max-width:66ch">${groups.length ? 'Shows whose downloads have finished seeding: open a show for its seasons, and a season for its episodes. <b>Remove watched</b> deletes only the episodes everyone has watched. <b>Delete show</b> deletes every episode, watched or not, after you confirm; anything still owed to BTN goes as soon as its seeding goal is met.' : 'Nothing has finished seeding yet. Downloads appear here once BTN’s seeding goal is met on them.'}</p>
-      ${groups.length ? `<ul class="fg">${groups.map(showRow).join('')}</ul>` : ''}`
-    const space = `${finishedView}
-      ${wait.length ? `<div class="dim sm cap">Still seeding (can’t be removed yet)</div><ul class="trows">${wait.map((x) => row(x, { note: `${Math.max(0, req.minHours - x.seedHours).toFixed(0)} h more seeding, or ratio ${x.ratio.toFixed(2)} of ${req.minRatio}:1` })).join('')}</ul>` : ''}`
+    // ---- Shows on the server, by where each one stands: watched? seeded? -------------------------------------------------------
+    // One torrent is in exactly one of these, and a show is listed under every filter it has a torrent in. The first filter is
+    // the one that matters: watched by everyone AND past BTN's seeding goal, so nothing is owed and nobody wants it. Those are
+    // the same torrents the server's "Remove watched" takes (seeding-groups.ts), so a button here never promises more than it does.
+    const CATS = {
+      both: { chip: 'Seeded & watched', badge: 'Can remove', cls: 'ok', hint: 'Watched by everyone and BTN’s seeding goal is met: safe to remove.' },
+      wnotS: { chip: 'Watched, still seeding', badge: 'Still seeding', cls: 'warn', hint: 'Watched by everyone, but BTN still wants it seeded. It cannot be removed yet.' },
+      snotW: { chip: 'Seeded, not watched', badge: 'Not watched', cls: 'info', hint: 'Seeding goal met, but someone has not finished it. Removing it means downloading it again.' },
+      other: { chip: 'Other', badge: 'Not done', cls: 'dim', hint: '' },
+    }
+    const catOf = (x) => {
+      if ((x.left ?? 0) > 0) return 'other'
+      const seen = !(x.notWatched?.length) && !(x.watching?.length)
+      return x.seedMet ? (seen ? 'both' : 'snotW') : (seen ? 'wnotS' : 'other')
+    }
+    const ORDER = ['both', 'wnotS', 'snotW', 'other']
+    const two = (n) => String(n).padStart(2, '0')
+    const epLabel = (x) => x.season != null && (x.is_pack || x.episode == null) ? `Season ${x.season} (whole season)`
+      : x.season != null ? `S${two(x.season)}E${two(x.episode)}${x.episode_end > x.episode ? 'E' + two(x.episode_end) : ''}` : (x.label || 'Episode')
+    const shows = new Map()
+    for (const x of d.downloads) {
+      if (x.state !== 'active' || x.missing) continue
+      const key = x.series_id != null ? 'id:' + x.series_id : 'n:' + x.series
+      const g = shows.get(key) ?? shows.set(key, { key, seriesId: x.series_id ?? null, name: x.series, items: [], n: { both: 0, wnotS: 0, snotW: 0, other: 0 }, size: { both: 0, wnotS: 0, snotW: 0, other: 0 } }).get(key)
+      const c = catOf(x), held = x.held ?? x.size ?? 0
+      g.items.push({ x, c, held }); g.n[c]++; g.size[c] += held
+    }
+    const all = [...shows.values()]
+    const total = (c) => all.reduce((n, g) => n + g.n[c], 0), totalSize = (c) => all.reduce((n, g) => n + g.size[c], 0)
+    const filt = statusFilter ?? (total('both') ? 'both' : 'all') // nothing ready to remove: start on the whole list rather than an empty one
+    const list = all.filter((g) => filt === 'all' || g.n[filt] > 0)
+      .sort((a, b) => (filt === 'all' ? ORDER.reduce((r, c) => r || b.size[c] - a.size[c] || b.n[c] - a.n[c], 0) : b.size[filt] - a.size[filt]) || a.name.localeCompare(b.name))
+    const chip = (id, label, n) => `<button type="button" class="fchip${filt === id ? ' on' : ''}" data-sf="${id}" aria-pressed="${filt === id}">${label}<span class="fc-n">${n}</span></button>`
+    const rowOf = ({ x, c, held }) => {
+      const note = c === 'wnotS' ? esc(x.seedNote || 'still seeding') : c === 'snotW' ? (x.watching?.length ? `${esc(x.watching.join(', '))} is partway through it` : `Not watched yet by ${esc(x.notWatched.join(', '))}`)
+        : (x.left ?? 0) > 0 ? `${Math.round((x.progress ?? 0) * 100)}% downloaded` : `${esc(x.seedNote || 'still seeding')}${x.notWatched?.length ? ' · not watched yet by ' + esc(x.notWatched.join(', ')) : ''}`
+      const can = (x.left ?? 0) === 0 && x.seedMet
+      return `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(epLabel(x))}</b><span class="dim sm">${c === 'both' ? 'Watched · seeding goal met' : note}</span></span>
+        <span class="badge ${CATS[c].cls}">${CATS[c].badge}</span><span class="fg-size">${gb(held)}</span>
+        ${can ? `<button class="rm-btn icon" data-rm="${x.torrent_id}" title="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}" aria-label="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}">${trash}</button>` : '<span class="fg-gap"></span>'}</li>`
+    }
+    const delShow = (g) => {
+      const done = g.items.filter((i) => (i.x.left ?? 0) === 0 && i.x.seedMet), total = g.items.reduce((n, i) => n + i.held, 0)
+      return `<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${g.items.length - done.length}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete every episode of ${esc(g.name)}">${trash}<span>Delete show</span></button>`
+    }
+    const stRow = (g) => {
+      const k = 'st|' + g.key, open = openStatus.has(k)
+      const badges = ORDER.filter((c) => g.n[c]).map((c) => `<span class="badge ${CATS[c].cls}">${g.n[c]} ${CATS[c].badge.toLowerCase()}</span>`).join('')
+      const sorted = [...g.items].sort((a, b) => ORDER.indexOf(a.c) - ORDER.indexOf(b.c) || epLabel(a.x).localeCompare(epLabel(b.x), undefined, { numeric: true }))
+      const size = filt === 'all' ? g.items.reduce((n, i) => n + i.held, 0) : g.size[filt]
+      return `<li class="fg-show${open ? ' open' : ''}"><div class="fg-head fg-show-head">
+          <button class="fg-toggle" data-gexp="${esc(k)}" data-level="status" aria-expanded="${open}">${chev}${tposter(g.seriesId)}<span class="fg-txt"><b>${esc(g.name)}</b><span class="st-badges">${badges}</span></span></button>
+          <span class="fg-size">${gb(size)}</span>
+          <span class="fg-act">${g.n.both && g.seriesId != null ? gdel({ seriesId: g.seriesId }, null, g.n.both, g.size.both, 'Remove watched') : ''}${g.seriesId != null ? delShow(g) : ''}</span></div>
+        ${open ? `<ul class="fg-eps">${sorted.map(rowOf).join('')}</ul>` : ''}</li>`
+    }
+    const reclaim = totalSize('both')
+    const pressure = disk && state[0] !== 'ok' ? `<span class="dim sm"> ${pct}% of the disk is free${reclaim ? ', so this is the place to start' : ''}.</span>` : ''
+    const bulk = shows.size && total('both') ? `<div class="st-sum"><span><b>${total('both')}</b> episode${total('both') === 1 ? '' : 's'} can be removed right now, freeing <b>${gb(reclaim)}</b>.${pressure}</span>
+        <button class="rm-btn" id="bulk-rm" data-count="${total('both')}" data-size="${gb(reclaim)}">${trash}<span>Remove all watched</span></button></div>` : ''
+    const empty = filt === 'both' ? (all.length ? 'Nothing is both seeded and watched yet. Shows move here once everyone has watched them and BTN’s seeding goal is met.' : 'Nothing downloaded yet. Press play on an episode and it shows up here.')
+      : filt === 'all' ? 'Nothing downloaded yet.' : 'Nothing here.'
+    $('#tstatus').innerHTML = `${bulk}<div class="fchips" role="group" aria-label="Filter shows">${chip('both', CATS.both.chip, total('both'))}${chip('wnotS', CATS.wnotS.chip, total('wnotS'))}${chip('snotW', CATS.snotW.chip, total('snotW'))}${chip('all', 'All', all.length)}</div>
+      ${filt !== 'all' ? `<p class="dim sm st-hint">${CATS[filt].hint}</p>` : ''}
+      ${list.length ? `<ul class="fg">${list.map(stRow).join('')}</ul>` : `<p class="dim sm">${empty}</p>`}`
+    wire($('#tstatus'))
+    const space = ''
     $('#tmeter').innerHTML = disk ? `<div class="meter wide ${state[0] === 'ok' ? 'met' : ''}"><span><b>${gb(disk.free)}</b> free of ${gb(disk.total)} (${pct}%) <em class="state ${state[0]}">${state[1]}</em></span><div class="m"><i style="width:${100 - pct}%"></i></div></div>` : ''    // What is using the disk, biggest first, and where each one stands against BTN's seeding goal: the five biggest were
     // listed with no state at all, so the one holding 30 GB could be finished seeding (and safe to remove) or hours short of
     // it with nothing saying which. A finished one gets the same Remove action as the lists above; a still-seeding one says
@@ -3464,9 +3534,7 @@ function downloadsPanel(data, root) {
           <span class="tacts">${finished ? `<button class="rm-btn" data-rm="${x.torrent_id}" aria-label="Remove ${esc(x.series)}">${trash}<span>Remove</span></button>` : ''}</span></li>`
       }).join('')}</ul>` : ''
     const fc = chartData?.fullInDays
-    const heldSpace = heldForOthers.length ? `<div class="sub-h">Seeding done, still kept</div>
-      <p class="dim sm" style="margin:0 0 8px;max-width:66ch">BTN's seeding goal is met on these, so BTN is satisfied. Nothing here is deleted on its own, because someone in the house has not watched it yet (it may be you, or it may be something not watched at all). Removing one frees the space now, and it has to be downloaded again if they do watch it.</p>
-      <ul class="trows">${heldForOthers.map((x) => row(x, { note: x.notWatched?.length ? `Not watched yet by ${esc(x.notWatched.join(', '))}` : (x.reasons?.length ? esc(x.reasons.join('; ')) : 'Kept for a viewer who has not watched it'), btn: `<button class="rm-btn" data-rm="${x.torrent_id}" aria-label="Remove ${esc(x.series)} anyway">${trash}<span>Remove anyway</span></button>` })).join('')}</ul>` : ''
+    const heldSpace = '' // listed, with everything else, under Shows on the server above
     const forecast = fc == null ? '' : `<div class="dim sm" style="margin:6px 0">At the pace of the last two weeks, there is room for about <b>${fc} more day${fc === 1 ? '' : 's'}</b> of downloads before new shows are refused.</div>`
     $('#tinfo').innerHTML = `${forecast}${space}${heldSpace}${using}<div class="sub-h">Health</div>${issues ? `<ul class="issues">${issues}</ul>` : '<div class="dim sm">Everything looks healthy.</div>'}
       <div class="dim sm">${d.folder ? `Downloads folder: <code>${esc(d.folder)}</code>. Flix keeps its torrents here, takes over matching ones you download here yourself, and removes only what it put here.` : ''}${h?.backup ? `<br>Latest backup of accounts and watch history: ${esc(h.backup.replace(/^flix-|\.db$/g, ''))}` : ''}</div>
@@ -3481,11 +3549,12 @@ function downloadsPanel(data, root) {
     wire($('#thidden'))
   }
   let chartData = null, lastHealth = data.health
+  let statusFilter = null
   // Deleting, and the second press that confirms it, in one place. Every render makes new buttons -- this area is rebuilt
   // when the chart arrives, and again on every 15-second refresh -- so wire() attaches the handlers after each render
   // rather than once, which is why the buttons here used to go dead after the chart loaded.
   const trash = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>'
-  const openShows = new Set(), openSeasons = new Set()
+  const openShows = new Set(), openSeasons = new Set(), openStatus = new Set()
   /** Take a row out with a short collapse, so the list closes up instead of jumping. */
   const leave = (el) => new Promise((done) => {
     if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return done()
@@ -3544,9 +3613,24 @@ function downloadsPanel(data, root) {
       draw(await api('/api/admin/downloads')); loadChart()
     } catch (e) { busy(b, false); flashNote(e.message) }
   }
+  /** Remove every episode that is seeded and watched, show by show, behind one confirmation. The server applies the same rule as
+      the per-show button, so anything not watched by everyone or still owed to BTN is left alone and counted. */
+  async function onBulkRemove(b) {
+    const ids = [...new Set(lastData.downloads.filter((x) => x.state === 'active' && !x.missing && (x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length) && x.series_id != null).map((x) => x.series_id))]
+    const n = Number(b.dataset.count) || 0
+    const ok = await askConfirm({ title: `Remove ${eps(n)}?`, body: `<p>This deletes ${eps(n)} (${esc(b.dataset.size)}) that everyone has watched and that have met BTN’s seeding goal. Anyone who wants them later will have to download them again.</p>`, confirm: 'Remove them' })
+    if (!ok) { b.focus({ preventScroll: true }); return }
+    busy(b, true)
+    let removed = 0, failed = 0
+    for (const seriesId of ids) {
+      try { removed += (await api('/api/admin/downloads/group-delete', { seriesId, season: null, mode: 'watched' })).removed ?? 0 } catch { failed++ }
+    }
+    flashNote(`Removed ${removed} watched episode${removed === 1 ? '' : 's'}${failed ? `; ${failed} show${failed === 1 ? '' : 's'} could not be cleared` : ''}`)
+    draw(await api('/api/admin/downloads')); loadChart()
+  }
   /** Opening a show or a season. Kept in this page rather than the element, so a refresh does not close what is open. */
   function onToggle(b) {
-    const k = b.dataset.gexp, set = b.dataset.level === 'show' ? openShows : openSeasons
+    const k = b.dataset.gexp, set = b.dataset.level === 'status' ? openStatus : b.dataset.level === 'show' ? openShows : openSeasons
     if (set.has(k)) set.delete(k); else set.add(k)
     draw(lastData)
     const again = [...root.querySelectorAll('[data-gexp]')].find((el) => el.dataset.gexp === k)
@@ -3561,6 +3645,11 @@ function downloadsPanel(data, root) {
       try { await api('/api/admin/hidden/restore', { seriesId: Number(b.dataset.resh) }); flashNote(`${b.dataset.name} is back`); draw(await api('/api/admin/downloads')); loadChart() } catch (e) { flashNote(e.message) }
     } })
     el.querySelectorAll('[data-gexp]').forEach((b) => { b.onclick = () => onToggle(b) })
+    el.querySelectorAll('[data-sf]').forEach((b) => { b.onclick = () => {
+      statusFilter = b.dataset.sf; draw(lastData)
+      root.querySelector(`[data-sf="${statusFilter}"]`)?.focus({ preventScroll: true })
+    } })
+    el.querySelectorAll('#bulk-rm').forEach((b) => { b.onclick = () => onBulkRemove(b) })
     el.querySelectorAll('[data-ws]').forEach((b) => { b.onclick = async () => {
       try { await api(`/api/admin/downloads/${b.dataset.ws}/when-seeded`, { on: b.getAttribute('aria-pressed') !== 'true' }); draw(await api('/api/admin/downloads')) } catch (e) { flashNote(e.message) }
     } })
@@ -3618,6 +3707,9 @@ function downloadsPanel(data, root) {
   const loadChart = async () => { chartData = await api('/api/admin/storage').catch(() => chartData); if (chartData) { storageChart($('#tchart'), chartData); storage(lastData, lastHealth) } }
   draw(data); reports(data.reports ?? []); loadChart()
   const t = setInterval(async () => {
+    // Nobody is looking at the torrent list (another Settings tab, or the app in the background): the three requests and the
+    // redraw of a few hundred rows were a pointless hitch every 15 seconds, felt most on a TV.
+    if (document.hidden || !/^#\/settings(\/torrents)?$/.test(location.hash)) return
     const d = await api('/api/admin/downloads').catch(() => data)
     lastHealth = await api('/api/admin/health').catch(() => lastHealth)
     const rp = (await api('/api/admin/reports').catch(() => ({ reports: [] }))).reports
@@ -4275,6 +4367,7 @@ addEventListener('keydown', (e) => {
   const openMenu = document.querySelector('#top > .menu:not(.out)')
   if (openMenu && (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack')) { e.preventDefault(); closeMenu(openMenu); $('#av')?.focus({ preventScroll: true }); return }
   if (document.querySelector('.pin-modal') && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return // the PIN box has its own Back
+  if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing && backToTop()) { e.preventDefault(); return }
   if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing && location.hash.length > 2) { history.back(); return }
   const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]
   // A remote's Up and Down must be able to leave a text field (to the next field or the button under it); Left and Right stay

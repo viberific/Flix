@@ -1073,6 +1073,22 @@ html.tv .skel { animation-duration: 1.8s; }
 video { background: #000; }
 video::-webkit-media-controls-start-playback-button, video::-webkit-media-controls-overlay-play-button { display: none !important; -webkit-appearance: none; }
 
+/* ---------- Settings > Torrents: shows by watched / seeded ---------- */
+.fchips { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 10px; }
+.fchip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.fchip .fc-n { font-variant-numeric: tabular-nums; font-size: 12px; padding: 1px 8px; border-radius: 99px; background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.fchip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.fchip.on .fc-n { background: color-mix(in srgb, var(--bg) 22%, transparent); }
+.fchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.st-sum { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 12px; padding: 12px 14px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); font-size: 14px; }
+.st-hint { margin: 0 0 10px; max-width: 66ch; }
+.st-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+.st-badges .badge { font-size: 11.5px; padding: 1px 8px; }
+.fg-size { flex: none; font-variant-numeric: tabular-nums; color: var(--dim); font-size: 13px; white-space: nowrap; }
+.fg-gap { flex: none; width: 36px; }
+.fg-ep .badge { flex: none; font-size: 11.5px; padding: 1px 8px; }
+@media (max-width: 560px) { .fg-ep .badge { display: none; } .st-badges { max-width: 100%; } }
+
 /* ---------- a television's GPU budget ----------
    A TV's WebView runs on a chip a fraction of a phone's, drawing a 1080p (or larger) surface, and it is the one device where
    the pretty-but-expensive effects above made the app crawl. Each rule here swaps an effect for one that costs nothing per
