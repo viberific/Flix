@@ -1589,3 +1589,28 @@ test('pace: on start, a cap left behind by a crash is taken off before anything 
     assert.equal((await paceRows()).n, 0)
   } finally { globalThis.fetch = realFetch }
 })
+
+test('the newest-upload-per-show order comes from an index, not a table lookup per release', async () => {
+  const { db } = await import('../src/db.ts')
+  // 0.3.129: this statement scanned releases_series and fetched the `time` column from the table for every one of 195k
+  // rows, so it read ~490 MB. The network crawler asks for it every two seconds, which was 10% of a core on an idle box.
+  const plan = (db.prepare('EXPLAIN QUERY PLAN SELECT series_id, MAX(time) AS t FROM releases GROUP BY series_id').all() as { detail: string }[])
+    .map((p) => p.detail).join('; ')
+  assert.match(plan, /COVERING INDEX releases_series_time/, `without the covering index each run reads the whole table: ${plan}`)
+})
+
+test('that order is remade only when the catalogue moves, not on every two-second tick', async () => {
+  const { db, now } = await import('../src/db.ts')
+  const { latestBySeries } = await import('../src/networks.ts')
+  const { releasesChanged } = await import('../src/seasons.ts')
+  const add = (id: number, seriesId: number, time: number) => db.prepare(
+    "INSERT OR REPLACE INTO releases (torrent_id, series_id, series, group_name, time, info_hash, fetched_at) VALUES (?,?,'S','G',?,'h',?)")
+    .run(id, seriesId, time, now())
+  add(90001, 501, 100)
+  releasesChanged()
+  assert.equal(latestBySeries().get(501), 100, 'a row stored and announced is seen at once')
+  add(90002, 501, 500) // stored without announcing it: the answer must still be the one already built
+  assert.equal(latestBySeries().get(501), 100, 'nothing is re-read while the catalogue is unchanged')
+  releasesChanged()
+  assert.equal(latestBySeries().get(501), 500)
+})

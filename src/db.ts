@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS releases (
   genres TEXT, youtube_trailer TEXT, fetched_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS releases_series ON releases(series_id, season, episode);
+-- Carries time as well, so "the newest upload per show" is answered from the index alone. Without it that statement
+-- fetched the time column from the table once per release row -- 195k of them, 4 KB each, ~490 MB per run -- which the
+-- network crawler asked for every two seconds (fixed 0.3.130).
+CREATE INDEX IF NOT EXISTS releases_series_time ON releases(series_id, time);
 CREATE TABLE IF NOT EXISTS series_sync (series_id INTEGER PRIMARY KEY, synced_at INTEGER NOT NULL);
 -- One row per torrent we have (had) in the engine.
 CREATE TABLE IF NOT EXISTS downloads (

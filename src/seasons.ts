@@ -60,6 +60,14 @@ export const catalogChanged = () => { version++ }
 /** The catalog's revision: anything caching an answer about releases keys on this and recomputes when it moves. */
 export const catalogVersion = () => version
 
+let relVersion = 0
+/** Bumped when the release rows themselves are written (see storeTorrents), which is the only thing that changes "the
+ *  newest upload per show". Kept apart from catalogChanged so a crawl learning a show's network does not make the
+ *  crawler re-read every release row on its next tick. */
+export const releasesChanged = () => { relVersion++ }
+/** Released rows' revision, for anything caching an answer built from them (see latestBySeries in networks.ts). */
+export const releasesVersion = () => relVersion
+
 /** True when a show is in English: TMDB's original language, or TVmaze's. A show whose language nobody could tell is let through. */
 export const isEnglish = (lang: string | null | undefined) => !lang || /^(en|english)$/i.test(lang.trim())
 

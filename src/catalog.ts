@@ -2,7 +2,7 @@ import { db, now } from './db.ts'
 import { RateLimitError, btnBudgetLeft, getTorrents, type BtnTorrent } from './btn/client.ts'
 import { parseGroupName } from './btn/parse.ts'
 import { queueRating } from './ratings.ts'
-import { catalogChanged } from './seasons.ts'
+import { catalogChanged, releasesChanged } from './seasons.ts'
 
 const upsert = db.prepare(`INSERT INTO releases (torrent_id, group_id, series_id, series, series_poster, series_banner, tvdb_id, imdb_id,
   group_name, release_name, season, episode, label, is_pack, resolution, codec, container, source, origin, size, seeders, time,
@@ -35,6 +35,7 @@ export function storeTorrents(list: BtnTorrent[]) {
     }
     db.exec('COMMIT')
     catalogChanged()
+    releasesChanged() // the newest-upload-per-show order is built from these rows: it has to be built again
     for (const id of new Set(list.map((x) => Number(x.SeriesID)).filter(Boolean))) queueRating(id)
   } catch (e) { db.exec('ROLLBACK'); throw e }
 }

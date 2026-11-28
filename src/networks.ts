@@ -1,6 +1,6 @@
 import { db, now } from './db.ts'
 import { config } from './config.ts'
-import { NET_VER, catalogChanged } from './seasons.ts'
+import { NET_VER, catalogChanged, releasesChanged, releasesVersion } from './seasons.ts'
 
 /**
  * What the home screen and the library rules are built from: which streaming service a show belongs to (Disney+, HBO, Crave,
@@ -120,6 +120,20 @@ async function lookup(seriesId: number): Promise<Net> {
 const failedAt = new Map<number, number>()
 let busy = false
 
+/**
+ * The newest upload per show, which is only the ORDER the unread ones are read in. It is one statement over every release
+ * row, so it is kept and remade only when the catalogue actually moves: the crawler ticks every two seconds, and asking
+ * for it each time was ~490 MB of page-cache reads a second and a steady 10% of a core on an idle box (fixed 0.3.130).
+ */
+let latestCache: { v: number; map: Map<number, number> } | null = null
+export function latestBySeries(): Map<number, number> {
+  const v = releasesVersion()
+  if (latestCache?.v === v) return latestCache.map
+  const map = new Map((db.prepare('SELECT series_id, MAX(time) AS t FROM releases GROUP BY series_id').all() as any[]).map((r) => [r.series_id as number, r.t as number]))
+  latestCache = { v, map }
+  return map
+}
+
 /** Read one show's service/language/season lengths and keep them. */
 async function readNet(seriesId: number) {
   const n = await lookup(seriesId)
@@ -144,7 +158,7 @@ export async function crawlNetworksOnce(): Promise<boolean> {
     if (!ids.length) return false
     // A row written by an older version counts as unread, so it is read again for the language and season lengths.
     const have = new Map((db.prepare('SELECT series_id, fetched_at FROM series_net WHERE ver >= ?').all(NET_VER) as any[]).map((r) => [r.series_id as number, r.fetched_at as number]))
-    const latest = new Map((db.prepare('SELECT series_id, MAX(time) AS t FROM releases GROUP BY series_id').all() as any[]).map((r) => [r.series_id as number, r.t as number]))
+    const latest = latestBySeries()
     const byNew = (a: number, b: number) => (latest.get(b) ?? 0) - (latest.get(a) ?? 0)
     const next = ids.filter((id) => !have.has(id) && !skip(id)).sort(byNew)[0]
       ?? ids.filter((id) => (have.get(id) ?? 0) < now() - 14 * 86400 && !skip(id)).sort((a, b) => (have.get(a) ?? 0) - (have.get(b) ?? 0))[0]
