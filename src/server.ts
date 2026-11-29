@@ -47,6 +47,7 @@ import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMi
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
 import { getDetails, queueDetails, youtubeId } from './details.ts'
+import { factsFor } from './facts.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** This build's version, from package.json, so every log line from a run can be tied to the code that wrote it. */
@@ -543,6 +544,13 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
   const row = db.prepare('SELECT MAX(youtube_trailer) AS u FROM releases WHERE series_id = ?').get(id) as { u: string | null } | undefined
   const ids = d?.trailers.length ? d.trailers : [youtubeId(row?.u) ?? youtubeId(d?.trailer)].filter((x): x is string => !!x)
   return { ids: ids.slice(0, 3) }
+})
+
+/** "Did you know" facts about a show, for the screen shown while its first episode downloads (see facts.ts). Never an error: no facts is an answer. */
+app.get('/api/series/:id/facts', auth, async (req) => {
+  const id = Number((req.params as any).id)
+  if (!canViewSeries(req.user, id)) throw notFound()
+  return factsFor(id).catch(() => ({ facts: [], source: null }))
 })
 
 /** Artwork is served from our own cache; the browser never talks to BTN's image host. */

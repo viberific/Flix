@@ -934,6 +934,75 @@ function heroTrailer(hero, seriesId) {
   return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); gone() }
 }
 
+
+/* ---------- resting on a show ---------- */
+/**
+ * Rest on a show for five seconds -- the mouse over its tile, or the remote's highlight on it -- and a small glass card lifts out of
+ * the tile playing its trailer, muted. Anything else you do (move away, press a key, scroll) puts it away at once. It is one
+ * player at a time, made only after the rest and torn down on leaving, so nothing runs while you browse. Trailers come from
+ * YouTube (the privacy-friendly nocookie host), so it is the Profile page's "Play trailer previews" switch that turns it off.
+ * Never on a phone (no hover, and data), never with reduced motion, never in a hidden tab.
+ */
+const PREVIEW_REST_MS = 5000
+const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
+function tilePreviews() {
+  let timer = null, tile = null, card = null, player = null, seq = 0
+  const noTrailer = new Set()
+  const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
+  const close = () => {
+    clearTimeout(timer); timer = null; seq++
+    try { player?.destroy?.() } catch { /* already gone */ }
+    player = null
+    if (card) { const c = card; card = null; c.classList.remove('on'); setTimeout(() => c.remove(), 220) }
+  }
+  const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
+  const arm = (t) => {
+    if (t === tile) return
+    close(); tile = t
+    const id = idOf(t)
+    if (!id || noTrailer.has(id) || !allowed()) return
+    timer = setTimeout(() => open(t, id, ++seq), PREVIEW_REST_MS)
+  }
+  async function open(t, id, mine) {
+    if (!t.isConnected || !allowed()) return
+    let ids
+    try { ids = (await api(`/api/trailer/${id}`)).ids } catch { return }
+    if (mine !== seq) return
+    if (!ids?.length) { noTrailer.add(id); return }
+    try { await ytApi() } catch { return }
+    if (mine !== seq || !t.isConnected) return
+    const r = t.getBoundingClientRect(), w = Math.min(isTv ? 520 : 420, innerWidth - 24), h = w * 9 / 16 + 64
+    const left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)), top = Math.max(76, Math.min(innerHeight - h - 12, r.top + r.height / 2 - h / 2))
+    card = document.createElement('a'); card.className = 'pv'; card.href = `#/series/${id}`; card.tabIndex = -1
+    card.style.cssText = `left:${left}px;top:${top}px;width:${w}px`
+    card.innerHTML = `<span class="pv-stage"><span id="pvp"></span></span><span class="pv-info"><b>${esc(($('.tt', t)?.textContent || '').trim())}</b><span>${isTv ? 'Press OK for details' : 'Click for details'}</span></span>`
+    document.body.appendChild(card)
+    requestAnimationFrame(() => card?.classList.add('on'))
+    if (hoverMouse.matches) card.addEventListener('mouseleave', () => { tile = null; close() })
+    let n = 0
+    const next = () => { if (++n < ids.length) player.loadVideoById({ videoId: ids[n] }); else close() }
+    player = new YT.Player('pvp', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
+      playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+      events: {
+        onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
+        onStateChange: (e) => { if (e.data === 1) card?.classList.add('live'); else if (e.data === 0) close() },
+        onError: next,
+      } })
+  }
+  const tileOf = (e) => e.target?.closest?.('#app .tile')
+  if (hoverMouse.matches) {
+    document.addEventListener('mouseover', (e) => { const t = tileOf(e); if (t) arm(t); else if (tile && !e.target.closest?.('.pv')) { tile = null; close() } })
+    document.addEventListener('mouseleave', () => { tile = null; close() })
+  }
+  if (isTv) {
+    document.addEventListener('focusin', (e) => { const t = tileOf(e); if (t) arm(t); else { tile = null; close() } })
+  }
+  for (const ev of ['keydown', 'wheel', 'touchstart', 'pointerdown']) document.addEventListener(ev, () => { if (card || timer) { const t = tile; close(); tile = null; if (ev === 'keydown' && isTv && t) setTimeout(() => { if (document.activeElement === t) arm(t) }, 0) } }, { passive: true })
+  addEventListener('scroll', () => { if (card) { tile = null; close() } }, { passive: true })
+  addEventListener('hashchange', () => { tile = null; close() })
+}
+tilePreviews()
+
 /* ---------- the idle sit-back slideshow ---------- */
 /** Where a slideshow of artwork belongs: a television, or a window big enough to be watched from a sofa. A phone never shows it. */
 const bigScreen = () => isTv || matchMedia('(min-width: 1100px)').matches
@@ -2215,6 +2284,26 @@ function playView(seriesId, season, label) {
       tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in')
       tipT = setInterval(() => { if (!alive || started) { clearInterval(tipT); return } show() }, 8000)
       w.hidden = false
+      // Real "did you know" facts about the show, read from Wikipedia by the server, replace the summary and tips when there are any.
+      api(`/api/series/${seriesId}/facts`).then((r) => { if (alive && !started && r?.facts?.length) showFacts(r) }).catch(() => {})
+    }
+    function showFacts(r) {
+      const w = $('#pwhile'); if (!w) return
+      const f = r.facts; let n = 0
+      clearInterval(tipT)
+      w.classList.add('facts'); $('#phint').classList.add('src')
+      const put = () => {
+        const x = f[n % f.length]
+        $('#pwt').textContent = `Did you know · ${x.tag}`
+        $('#pwo').hidden = false; $('#pwo').textContent = x.text
+        $('#phint').textContent = `${r.source?.name ?? 'Source'} · ${(n % f.length) + 1} of ${f.length}`; $('#phint').classList.add('in')
+        n++
+      }
+      put()
+      tipT = setInterval(() => {
+        if (!alive || started) { clearInterval(tipT); return }
+        w.classList.add('swap'); setTimeout(() => { put(); w.classList.remove('swap') }, 320)
+      }, 11000)
     }
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
@@ -4051,7 +4140,7 @@ function profileView() {
       <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${id}">${avSvg(id)}</button>`).join('')}</div>
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Tap one to use it beside your name.</p>
       <h2 class="sec">On this device</h2>
-      <label class="prefrow"><input type="checkbox" id="pprev"${store.get('previews', !isTv) ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <label class="prefrow"><input type="checkbox" id="pprev"${store.get('previews', !isTv) ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       <h2 class="sec">Name</h2>
       <form id="nform" class="pform"><input class="field" name="name" value="${esc(me.name)}" autocomplete="username" maxlength="32" required><button class="btn">Save name</button><div class="err" id="nerr" role="alert"></div></form>

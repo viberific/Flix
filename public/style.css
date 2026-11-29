@@ -1172,7 +1172,7 @@ html.tv #ambient i:nth-child(3) { display: none; }
 header#top.solid { background: color-mix(in srgb, var(--bg) 52%, transparent); }
 .auth-wrap::before, .auth-wrap::after { display: none; }
 .brand svg { box-shadow: 0 8px 20px -8px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.05); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-.mark svg { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 26px 60px -14px rgba(0,0,0,.85), 0 0 40px -6px color-mix(in srgb, var(--accent-2) 35%, transparent); }
+.mark svg { box-shadow: 0 26px 60px -14px rgba(0,0,0,.85), 0 0 40px -6px color-mix(in srgb, var(--accent-2) 35%, transparent); }
 html.tv .mark svg { box-shadow: none; }
 html.tv .panel, html.tv .tcard, html.tv .stat, html.tv .fg-show { background-color: color-mix(in srgb, var(--surface) 72%, transparent); }
 
@@ -1246,6 +1246,26 @@ html.tv .brand::before, .brand.static::before { animation: none; }
 html.tv .dlb, html.tv .dl-note { display: none !important; }
 .dl-note b { color: var(--fg); font-weight: 600; }
 .qcard .qact { top: 8px; right: 8px; }
+
+/* facts on the first-download screen */
+.p-glass b, .p-glass p { transition: opacity .3s ease; }
+.p-glass.swap b, .p-glass.swap p { opacity: 0; }
+.p-glass.facts b { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.p-glass.facts p { -webkit-line-clamp: 5; font-size: 14px; line-height: 1.55; color: rgba(255,255,255,.82); }
+.p-hint.src::before { content: "Source"; }
+@media (orientation: portrait) { .p-glass.facts .p-hint { display: block; } }
+@media (prefers-reduced-motion: reduce) { .p-glass b, .p-glass p { transition: none; } }
+
+/* the trailer card that lifts out of a show you have rested on */
+.pv { position: fixed; z-index: 60; display: block; border-radius: 18px; overflow: hidden; color: #fff; text-decoration: none; opacity: 0; transform: scale(.84); transform-origin: 50% 50%;
+  transition: opacity .22s ease, transform .3s var(--spring); background: #0b0d13; box-shadow: 0 30px 70px -18px rgba(0,0,0,.85), inset 0 0 0 1px rgba(255,255,255,.14); }
+.pv.on { opacity: 1; transform: none; }
+.pv-stage { display: block; position: relative; aspect-ratio: 16 / 9; background: #000; }
+.pv-stage iframe, .pv-stage #pvp { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0; transition: opacity .5s ease; }
+.pv.live .pv-stage iframe { opacity: 1; }
+.pv-info { display: grid; gap: 1px; padding: 11px 16px 13px; background: linear-gradient(155deg, rgba(255,255,255,.12), rgba(255,255,255,.04)); }
+.pv-info b { font-size: 15px; } .pv-info span { font-size: 12.5px; color: rgba(255,255,255,.62); }
+@media (prefers-reduced-motion: reduce) { .pv { transition: none; transform: none; } }
 
 /* ---------- a television's GPU budget ----------
    A TV's WebView runs on a chip a fraction of a phone's, drawing a 1080p (or larger) surface, and it is the one device where
