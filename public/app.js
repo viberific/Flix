@@ -577,8 +577,8 @@ const leavingTile = (l, i) => {
   const days = Math.max(1, Math.ceil((l.leavesAt - Date.now() / 1000) / 86400))
   return `<a class="tile rise" style="--i:${Math.min(i, 12)}" href="#/series/${l.seriesId}">${art(l.poster, l.series)}<div class="tt">${esc(l.series)}</div><div class="ts">${esc(l.label)} · leaves in ${days} day${days === 1 ? '' : 's'}</div></a>`
 }
-function rowShell(inner, cls = '') {
-  return `<div class="rowwrap"><button class="arrow l" aria-label="Scroll left">${I.back}</button><div class="row-scroll${cls ? ' ' + cls : ''}">${inner}</div><button class="arrow r" aria-label="Scroll right">${I.next}</button></div>`
+function rowShell(inner, cls = '', attrs = '') {
+  return `<div class="rowwrap"><button class="arrow l" aria-label="Scroll left">${I.back}</button><div class="row-scroll${cls ? ' ' + cls : ''}"${attrs}>${inner}</div><button class="arrow r" aria-label="Scroll right">${I.next}</button></div>`
 }
 const rowOf = (items, html) => rowShell(items.map(html).join(''))
 
@@ -616,13 +616,14 @@ function queueOf(cont, home) {
   return { resume: cont, ready: [...ready], list: [...list], sugg: pool.slice(0, QUEUE_SUGGESTIONS), pool: pool.slice(QUEUE_SUGGESTIONS), title, used }
 }
 function queueHtml(st) {
-  // Grids, like Discover: a group's name, then its cards. Resume and Ready to Watch (what can be played now) come first; Your list
-  // and the suggestions are the groups wireQueue keeps moving cards between. The resume card for the latest show spans two columns.
-  const group = (name, cards, k = '', hide = false) => `<section class="qsec"${k ? ` data-k="${k}"` : ''}${hide ? ' hidden' : ''}><h3 class="qg">${name}</h3><div class="grid qgrid"${k ? ` data-k="${k}"` : ''}>${cards.join('')}</div></section>`
-  const resume = st.resume.map((c, i) => i ? qcard(contTile(c, i), c.seriesId) : qcard(wideTile(c, i), c.seriesId).replace('class="qcard"', 'class="qcard wide"'))
-  const ready = st.ready.map((s, i) => qcard(tile(s, st.resume.length + i), s.id))
-  return `<h2 class="sec queue-h">Queue</h2><div class="queue-wrap">${resume.length ? group('Continue', resume) : ''}${ready.length ? group('Ready to Watch', ready) : ''}`
-    + group('Your list', st.list.map((s, i) => qcard(tile(s, i), s.id, 'list')), 'list')
+  // Rails, like every other row on this screen: a name, then cards you swipe or arrow along, left to right. Keep watching leads
+  // with wide cards (the picture, how much is left and a play button), then what is ready to play, then your list and the picks.
+  // Your list and the suggestions are the two groups wireQueue keeps moving cards between (the data-k on each rail).
+  const group = (name, cards, k = '', hide = false, wide = false) => `<section class="qsec"${k ? ` data-k="${k}"` : ''}${hide ? ' hidden' : ''}><h2 class="sec">${name}</h2>${rowShell(cards.join(''), 'qgrid' + (wide ? ' qwide' : ''), k ? ` data-k="${k}"` : '')}</section>`
+  const resume = st.resume.map((c, i) => qcard(wideTile(c, i), c.seriesId).replace('class="qcard"', 'class="qcard wide"'))
+  const ready = st.ready.map((s, i) => qcard(tile(s, i), s.id))
+  return `<div class="queue-wrap">${resume.length ? group('Keep watching', resume, '', false, true) : ''}${ready.length ? group('Ready to watch', ready) : ''}`
+    + group('My List', st.list.map((s, i) => qcard(tile(s, i), s.id, 'list')), 'list')
     + group(st.title, st.sugg.map((s, i) => qcard(tile(s, st.list.length + i), s.id, 'sugg')), 'sugg', !st.sugg.length) + '</div>'
 }
 function wireRows(root) {

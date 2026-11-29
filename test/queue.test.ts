@@ -51,17 +51,19 @@ test('shows with downloads are their own group and are not suggested again', () 
   assert.equal(queueOf([], { myList: [], ready: [], picked: null, sections: [] }), null)
 })
 
-test('the Queue is grids: Continue, Ready to Watch, Your list, then the suggestions', () => {
+test('the Queue is rails: Keep watching, Ready to watch, My List, then the suggestions', () => {
   const html = app.match(/function queueHtml\(st\) \{[\s\S]*?\n\}\n/)
   assert.ok(html, 'queueHtml is still in public/app.js')
   const stub = (cls: string) => (s: any) => `<button class="tile ${cls}" data-s="${s.seriesId ?? s.id}"></button>`
-  const queueHtml = new Function('qcard', 'wideTile', 'contTile', 'tile', `${html![0]}; return queueHtml`)(
+  // rowShell wraps a rail's cards in the scroller; here it is reduced to the one div that carries the class and data-k.
+  const rowShell = (inner: string, cls = '', attrs = '') => `<div class="row-scroll ${cls}"${attrs}>${inner}</div>`
+  const queueHtml = new Function('qcard', 'wideTile', 'contTile', 'tile', 'rowShell', `${html![0]}; return queueHtml`)(
     (inner: string, id: number, kind = '') => `<div class="qcard${kind ? ' ' + kind : ''}" data-id="${id}">${inner}</div>`,
-    stub('wide'), stub('cont'), stub('p')) as (st: any) => string
-  const groups = (h: string) => [...h.matchAll(/<h3 class="qg">([^<]*)<\/h3><div class="grid qgrid"[^>]*>([\s\S]*?)<\/div><\/section>/g)].map((m) => [m[1], [...m[2].matchAll(/data-id="(\d+)"/g)].map((x) => Number(x[1]))])
+    stub('wide'), stub('cont'), stub('p'), rowShell) as (st: any) => string
+  const groups = (h: string) => [...h.matchAll(/<h2 class="sec">([^<]*)<\/h2><div class="row-scroll qgrid[^"]*"[^>]*>([\s\S]*?)<\/div><\/section>/g)].map((m) => [m[1], [...m[2].matchAll(/data-id="(\d+)"/g)].map((x) => Number(x[1]))])
   const q = queueOf([resume(1)], { myList: shows(10, 1), ready: shows(20, 2), picked: shows(30, 3), sections: [] })
-  assert.deepEqual(groups(queueHtml(q)), [['Continue', [1]], ['Ready to Watch', [20, 21]], ['Your list', [10]], ['Suggested for you', [30, 31, 32]]])
+  assert.deepEqual(groups(queueHtml(q)), [['Keep watching', [1]], ['Ready to watch', [20, 21]], ['My List', [10]], ['Suggested for you', [30, 31, 32]]])
   const onlyReady = groups(queueHtml(queueOf([], { myList: [], ready: shows(20, 1), picked: null, sections: [] })))
-  assert.deepEqual(onlyReady.map((g) => g[0]), ['Ready to Watch', 'Your list', onlyReady[2][0]])
-  assert.match(queueHtml(q), /grid qgrid" data-k="list"/)
+  assert.deepEqual(onlyReady.map((g) => g[0]), ['Ready to watch', 'My List', onlyReady[2][0]])
+  assert.match(queueHtml(q), /qgrid" data-k="list"/)
 })
