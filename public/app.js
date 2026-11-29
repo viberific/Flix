@@ -228,7 +228,8 @@ function renderTop() {
   const typed = keepSearch ? $('#q') : null, typedAt = typed ? [typed.value, typed.selectionStart, typed.selectionEnd] : null
   keepSearch = false
   top.innerHTML = `<a class="brand" href="#/" aria-label="Flix home">${I.logo}<span>Flix</span></a>
-    <form class="search" id="sf" role="search">${I.search}<input id="q" type="search" placeholder="Search shows" aria-label="Search shows" autocomplete="off" enterkeyhint="search"></form>
+    ${isTv ? `<a class="search tvsearch" id="tvs" href="#/search" aria-label="Search shows">${I.search}<span>Search shows</span></a>` : ''}
+    <form class="search" id="sf" role="search"${isTv ? ' hidden' : ''}>${I.search}<input id="q" type="search" placeholder="Search shows" aria-label="Search shows" autocomplete="off" enterkeyhint="search"></form>
     <div class="hact"><button class="avatar${me.avatar ? ' has-art' : ''}" id="av" aria-label="Account menu" aria-haspopup="true">${avSvg(me.avatar) || esc(me.name[0].toUpperCase())}</button></div>`
   // The logo always means home. When the address is already `#/` (or a live search has rewritten it), a plain link would not
   // fire hashchange, so the tap did nothing: go there explicitly, clear the search and return to the top.
@@ -861,7 +862,12 @@ async function homeView(q, local = false) {
         dg.onclick = picks(dg, (v) => { dgenre = v })
         dsort.onclick = picks(dsort, (v) => { dorder = v })
         mark(dsort, dorder)
-        dmore.onclick = () => { dpage++; loadDiscover(true) }
+        let more = false
+        const nextPage = () => { if (more || dmore.hidden) return; more = true; dpage++; loadDiscover(true).finally(() => { more = false }) }
+        dmore.onclick = nextPage
+        // On a television nobody walks down to a "Show more" button and presses it: the next page loads as the highlight nears the end
+        // of what is there, so the grid just keeps going.
+        if (isTv) dgrid.addEventListener('focusin', (e) => { const t = e.target.closest?.('.tile'); if (t && [...dgrid.children].indexOf(t) >= dgrid.children.length - 12) nextPage() })
         loadDiscover(false)
       }
     wireLeavingPrompt()
@@ -3410,6 +3416,68 @@ function addressHint() {
   return `<p class="dim sm" style="margin:8px 0 0;max-width:70ch">Flix answers at ${parts.join(' &middot; ')}. A TV that cannot install Tailscale uses the home-network address.</p>`
 }
 
+/**
+ * Search on a television. A search box means the system keyboard, raised the moment the highlight lands on the field -- which it
+ * did just by pressing Up from the first row -- and then a remote typing one letter at a time into it. Here the keyboard is on the
+ * page: letters in rows you walk across with the arrow keys, a press of OK types one and the highlight stays put so the next
+ * is one press away, and the shows that match appear underneath as you type. Down from the keys goes to the results.
+ * A real keyboard (a TV with a keyboard remote) types into it as well, and "TV keyboard" brings up the system one for anyone
+ * who prefers it (or wants to talk, where it has a microphone).
+ */
+function searchTvView() {
+  return () => {
+    const rows = ['abcdefghijklm', 'nopqrstuvwxyz', "0123456789'-."]
+    const name = { "'": 'apostrophe', '-': 'hyphen', '.': 'period' }
+    const key = (c) => `<button type="button" class="key" data-k="${c}" aria-label="${name[c] ?? c}">${c.toUpperCase()}</button>`
+    let saved = ''; try { saved = sessionStorage.getItem('flix.tvq') || '' } catch { /* no storage */ }
+    app.innerHTML = `<div class="pad page-top tvs">
+      <div class="tvs-q" aria-live="polite"><span id="tvst"></span><i class="tvs-caret" aria-hidden="true"></i><span class="dim" id="tvsph">Search shows</span></div>
+      <div class="tvs-kb" role="group" aria-label="Keyboard">
+        ${rows.map((r) => `<div class="tvs-row">${[...r].map(key).join('')}</div>`).join('')}
+        <div class="tvs-row"><button type="button" class="key wide" data-k=" " aria-label="Space">Space</button><button type="button" class="key wide" data-act="del" aria-label="Delete">Delete</button><button type="button" class="key wide" data-act="clear">Clear</button><button type="button" class="key wide" data-act="sys">TV keyboard</button></div>
+      </div>
+      <input class="field tvs-in" id="tvsin" type="search" aria-label="Search shows" autocomplete="off" enterkeyhint="search" hidden>
+      <h2 class="sec" id="tvsh">Start typing to find a show</h2><div class="grid" id="tvsg"></div></div>`
+    let v = saved, n = 0, t1 = 0, t2 = 0
+    const txt = $('#tvst'), ph = $('#tvsph'), head = $('#tvsh'), grid = $('#tvsg'), sys = $('#tvsin')
+    const paint = (list = [], q) => {
+      head.textContent = list.length ? `${list.length} show${list.length === 1 ? '' : 's'} for “${q}”` : `No shows match “${q}”`
+      grid.innerHTML = list.map((s, i) => tile(s, i)).join('')
+    }
+    const run = () => {
+      clearTimeout(t1); clearTimeout(t2)
+      const q = v.trim(), mine = ++n
+      try { sessionStorage.setItem('flix.tvq', v) } catch { /* no storage */ }
+      txt.textContent = v; ph.hidden = !!v
+      if (!q) { grid.innerHTML = ''; head.textContent = 'Start typing to find a show'; return }
+      // What Flix already knows lands almost at once; BTN's wider answer follows once the typing pauses.
+      t1 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1').catch(() => null); if (r && mine === n) paint(r.series, q) }, 150)
+      if (q.length >= 2) t2 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q)).catch(() => null); if (r && mine === n) paint(r.series, q) }, 750)
+    }
+    const set = (x) => { v = x.slice(0, 40); sys.value = v; run() }
+    app.querySelectorAll('.key').forEach((b) => b.onclick = () => {
+      const act = b.dataset.act
+      if (act === 'del') set(v.slice(0, -1))
+      else if (act === 'clear') set('')
+      else if (act === 'sys') { sys.hidden = false; sys.value = v; sys.focus() }
+      else set(v + b.dataset.k)
+    })
+    sys.oninput = () => set(sys.value)
+    // A keyboard attached to the TV types too (and Backspace deletes); the remote's own keys are left alone.
+    const onKey = (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || /INPUT/.test(document.activeElement?.tagName)) return
+      if (/^[a-z0-9]$/i.test(e.key)) { e.preventDefault(); set(v + e.key.toLowerCase()) }
+      else if (e.key === ' ') { e.preventDefault(); set(v + ' ') }
+      else if (e.key === 'Backspace') { e.preventDefault(); set(v.slice(0, -1)) }
+    }
+    addEventListener('keydown', onKey)
+    const prev = cleanup
+    cleanup = () => { prev?.(); removeEventListener('keydown', onKey); clearTimeout(t1); clearTimeout(t2) }
+    run()
+    $('.key[data-k="a"]')?.focus({ preventScroll: true }) // a remote starts on the keys
+  }
+}
+
 async function settingsView(section = 'torrents') {
   const [downloads, health, reports, family, conns] = await Promise.all([
     api('/api/admin/downloads'), api('/api/admin/health').catch(() => ({ issues: [] })), api('/api/admin/reports').catch(() => ({ reports: [] })),
@@ -4405,19 +4473,26 @@ const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex="0"], .tile, input
     press used to rebuild this list, read getComputedStyle on every candidate and measure each of them twice -- on a rail
     of 200 posters that is a style recalc and 400 layout reads before the highlight has moved). checkVisibility answers
     "is this drawn" on its own, and the offsetParent test is the fallback for a WebView that has never had it. */
+/** The column a stop counts as being in. A poster's is its middle; a wide thing (an episode row, a search box) is in a column near its
+    left edge, because the middle of a row 1,200 pixels wide is not a place anyone is pointing at, and carrying that column up and
+    down sent the highlight to whichever button happened to sit under it. */
+const colOf = (r) => r.left + Math.min(r.width / 2, 120)
 function focusStops() {
   const out = []
   // A rail wholly above the screen or more than the look-ahead below it holds no stop, so its ten posters are never measured
   // one by one: on Home that is most of the page, and every measurement on every press is time a TV's chip spends before it
   // can draw the highlight.
   const far = new Set()
-  for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= 0 || r.top >= innerHeight + 400) far.add(w) }
+  // A band above the screen counts as well: Up from the first rail must find the billboard's buttons even when the page has scrolled
+  // them out of sight (it used to skip them and land on the search box, which on a television raises the keyboard).
+  const above = -innerHeight * 0.9
+  for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= above || r.top >= innerHeight + 400) far.add(w) }
   for (const n of (document.querySelector('.pin-modal') || document.querySelector('#top > .menu:not(.out)') || document).querySelectorAll(FOCUSABLE)) { // a PIN box traps the remote: nothing behind it
     if (far.size && far.has(n.closest('.rowwrap'))) continue
     if (n.closest('[hidden]') || n.classList.contains('arrow')) continue
     if (!(n.checkVisibility?.({ visibilityProperty: true }) ?? (n.offsetParent !== null || getComputedStyle(n).position === 'fixed'))) continue
     const r = n.getBoundingClientRect()
-    if (r.width > 8 && r.height > 8 && r.bottom > 0 && r.top < innerHeight + 400) out.push({ el: n, r, cx: r.left + r.width / 2, cy: r.top + r.height / 2 })
+    if (r.width > 8 && r.height > 8 && r.bottom > above && r.top < innerHeight + 400) out.push({ el: n, r, cx: colOf(r), cy: r.top + r.height / 2 })
   }
   return out
 }
@@ -4530,15 +4605,20 @@ addEventListener('keydown', (e) => {
   if (!dir || (typing && !leaves)) return
   const onThing = el && el !== document.body
   if (!onThing && !isTv) return // on a computer with nothing focused, arrows keep scrolling the page
-  const rows = focusRows(focusStops())
+  // The top bar is its own level: it is fixed, so once the page has scrolled it sits (on screen) between the page's rows above and below,
+  // and "the nearest row above" from the first rail was the search box, with the billboard's buttons skipped.
+  const stops = focusStops(), inBar = (st) => !!st.el.closest('#top')
+  const topRows = focusRows(stops.filter(inBar)), bodyRows = focusRows(stops.filter((st) => !inBar(st)))
+  const rows = [...topRows, ...bodyRows]
   if (!rows.length) return
   const [dx, dy] = dir
   const from = onThing ? el.getBoundingClientRect() : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
   const oy = from.top + from.height / 2
-  const ox = dy && stickyX != null && stickyEl === el ? stickyX : from.left + from.width / 2
+  const ox = dy && stickyX != null && stickyEl === el ? stickyX : colOf(from)
   // The row the highlight is on; with nothing focused yet (a television that has just drawn the page) the row nearest the
   // middle of the screen stands in for it, so a first press still lands somewhere.
-  const cur = (onThing && rows.find((row) => row.items.some((s) => s.el === el))) || rows.reduce((a, b) => (Math.abs(b.cy - oy) < Math.abs(a.cy - oy) ? b : a))
+  const onScreen = rows.filter((row) => row.bottom > 0)
+  const cur = (onThing && rows.find((row) => row.items.some((s) => s.el === el))) || (onScreen.length ? onScreen : rows).reduce((a, b) => (Math.abs(b.cy - oy) < Math.abs(a.cy - oy) ? b : a))
   let best = null, bestScore = Infinity
   if (dx) {
     // Left/Right stays on this row: the nearest thing beside us, and never a diagonal jump into another rail.
@@ -4553,21 +4633,36 @@ addEventListener('keydown', (e) => {
     // Up/Down goes to the next row in that direction -- the nearest one, not any row in the half of the page -- and takes
     // the thing nearest our own column in it.
     let row = null, rowGap = Infinity
-    for (const r of rows) {
-      if (r === cur) continue
-      const gap = (r.cy - cur.cy) * dy
-      if (gap <= 4 || gap >= rowGap) continue
-      rowGap = gap; row = r
+    if (topRows.includes(cur)) {
+      // From the bar, Down goes to the first thing on screen below it.
+      if (dy > 0) { const under = topRows.reduce((m, r) => Math.max(m, r.bottom), 0); for (const r of bodyRows) if (r.bottom > under + 4 && r.cy < rowGap) { rowGap = r.cy; row = r } }
+    } else {
+      for (const r of bodyRows) {
+        if (r === cur) continue
+        const gap = (r.cy - cur.cy) * dy
+        if (gap <= 4 || gap >= rowGap) continue
+        rowGap = gap; row = r
+      }
+      if (!row && dy < 0 && topRows.length) row = topRows[0] // the top of the page: the bar is next
     }
     for (const s of row?.items ?? []) {
       const score = Math.abs(s.cx - ox)
       if (score < bestScore) { bestScore = score; best = s.el }
     }
+    // Into a line of pills (seasons, genres, the order): land on the one that is chosen, not on whichever happens to sit under
+    // the column the highlight came from. Coming down from Resume used to land on Season 3 with Season 2 selected.
+    if (row && row.items.every((s) => s.el.matches('.pill, .fchip'))) {
+      const chosen = row.items.find((s) => s.el.matches('.pill[aria-selected="true"], .fchip.on, .pill[aria-pressed="true"]'))
+      if (chosen) best = chosen.el
+    }
   }
   if (!best) return
   e.preventDefault()
   best.focus({ preventScroll: true })
-  stickyX = dy ? ox : null; stickyEl = dy ? best : null
+  // The remembered column carries a round trip over a short row, but it never STARTS at the top bar or the billboard: from the avatar
+  // in the far corner it sent the next Down to the card at the far right of the first rail.
+  const carried = dy && stickyX != null && stickyEl === el
+  stickyX = dy ? (carried ? ox : el.closest?.('#top, .hero, .s-hero') ? null : ox) : null; stickyEl = dy && stickyX != null ? best : null
   revealStop(best)
   // A remote's OK on a text field has to raise the on-screen keyboard: the focus above happens inside a key event, which
   // is what lets a WebView show it, but a field that already had focus never raises it again.
@@ -4695,6 +4790,7 @@ async function route() {
     if (parts[0] === 'series') render = await seriesView(parts[1])
     else if (parts[0] === 'play') render = playView(parts[1], parts[2], parts[3])
     else if (parts[0] === 'profile') render = profileView()
+    else if (parts[0] === 'search' && isTv) render = searchTvView()
     else if ((parts[0] === 'downloads' || parts[0] === 'offplay') && !canDownload) { clearTimeout(slow); go('#/'); return }
     else if (parts[0] === 'downloads') render = await downloadsView()
     else if (parts[0] === 'offplay' && parts[1]) render = await offlinePlayView(parts[1])

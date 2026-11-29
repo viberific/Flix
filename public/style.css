@@ -1299,6 +1299,27 @@ html.tv .ep .eo { max-width: none; font-size: 15px; line-height: 1.5; -webkit-li
 html.tv .ep .en { font-size: 17px; }
 html.tv .ep:focus .eo { -webkit-line-clamp: 5; }
 
+/* ---------- search on a television ---------- */
+.tvsearch { display: inline-flex; flex: 1; text-decoration: none; color: var(--dim); }
+.tvsearch span { font-size: 15px; }
+html.tv .tvsearch:focus { border-color: var(--fg); box-shadow: 0 0 0 3px var(--fg); color: var(--fg); }
+.tvs { max-width: 1180px; }
+.tvs-q { display: flex; align-items: center; gap: 4px; min-height: 64px; margin: 0 0 14px; padding: 0 22px; border-radius: 18px; font-size: 30px; font-weight: 600; letter-spacing: .01em;
+  background-color: var(--glass-fill); background-image: var(--glass); box-shadow: var(--glass-edge); }
+.tvs-q .dim { font-weight: 500; font-size: 26px; }
+.tvs-caret { display: inline-block; width: 3px; height: 34px; margin-left: 2px; border-radius: 2px; background: var(--accent); animation: caretBlink 1s steps(2, start) infinite; }
+@keyframes caretBlink { to { visibility: hidden; } }
+.tvs-q #tvsph:not([hidden]) { margin-left: -4px; }
+.tvs-kb { display: grid; gap: 10px; }
+.tvs-row { display: flex; gap: 10px; }
+.key { flex: 1 1 0; min-width: 0; height: 58px; padding: 0; border-radius: 14px; font-size: 22px; font-weight: 650; color: var(--fg); border: 1px solid var(--line);
+  background-color: var(--glass-fill); background-image: var(--glass); box-shadow: var(--glass-edge); }
+.key.wide { flex: 2 1 0; font-size: 18px; }
+html.tv .key:focus { transform: scale(1.1); box-shadow: 0 0 0 3px var(--fg); background-color: var(--surface-2); transition: transform .15s var(--ease); }
+.tvs-in { margin: 12px 0 0; }
+.tvs .grid { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .tvs-caret { animation: none; } }
+
 /* ---------- a television's GPU budget ----------
    A TV's WebView runs on a chip a fraction of a phone's, drawing a 1080p (or larger) surface, and it is the one device where
    the pretty-but-expensive effects above made the app crawl. Each rule here swaps an effect for one that costs nothing per
