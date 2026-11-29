@@ -1,5 +1,5 @@
 import { db } from './db.ts'
-import { catalogVersion } from './seasons.ts'
+import { catalogVersion, changedSince } from './seasons.ts'
 import { copyOnly } from './settings.ts'
 import type { Cand } from './pick.ts'
 
@@ -28,14 +28,13 @@ export function unplayableSeries(): Set<number> {
   if (hiddenCache && hiddenCache.v === v) return hiddenCache.ids
   // The same rule as convertCost() in pick.ts, in SQL: H.264 at 1080p or below. 'x264-Hi10P' matches too, and
   // SQLite's LIKE ignores case, so 'avc' catches AVC.
-  const rows = db.prepare(`
-    SELECT r.series_id AS id FROM releases r
+  const ids = patched(hiddenCache, (where) => `
+    SELECT r.series_id AS id FROM releases r ${where}
     GROUP BY r.series_id
     HAVING SUM(CASE WHEN EXISTS (SELECT 1 FROM downloads d WHERE d.torrent_id = r.torrent_id AND d.state = 'active') THEN 1
       WHEN r.codec LIKE '%264%' OR r.codec LIKE '%avc%' THEN
       CASE WHEN r.resolution IS NULL OR (r.resolution NOT LIKE '%2160%' AND r.resolution NOT LIKE '%4k%') THEN 1 ELSE 0 END
-    ELSE 0 END) = 0`).all() as { id: number }[]
-  const ids = new Set(rows.map((r) => r.id))
+    ELSE 0 END) = 0`)
   hiddenCache = { v, ids }
   return ids
 }
@@ -58,14 +57,29 @@ let emptyCache: { v: number; ids: Set<number> } | null = null
 export function unavailableSeries(): Set<number> {
   const v = catalogVersion()
   if (emptyCache && emptyCache.v === v) return emptyCache.ids
-  const rows = db.prepare(`
-    SELECT r.series_id AS id FROM releases r WHERE r.series_id IS NOT NULL
+  const ids = patched(emptyCache, (where) => `
+    SELECT r.series_id AS id FROM releases r ${where || 'WHERE r.series_id IS NOT NULL'}
     GROUP BY r.series_id
     HAVING SUM(CASE
       WHEN EXISTS (SELECT 1 FROM downloads d WHERE d.torrent_id = r.torrent_id AND d.state = 'active') THEN 1
       WHEN r.dead_at IS NULL AND COALESCE(r.seeders, 0) > 0 THEN 1
-      ELSE 0 END) = 0`).all() as { id: number }[]
-  const ids = new Set(rows.map((r) => r.id))
+      ELSE 0 END) = 0`)
   emptyCache = { v, ids }
+  return ids
+}
+
+/**
+ * A set of shows from one grouped scan over the releases, brought up to date from the `last` answer when only a few
+ * shows have changed since (see changedSince): the scan is then run over just those shows, by the series index, instead
+ * of over every release. `sql` is given the WHERE clause to put before its GROUP BY ('' for the full scan).
+ */
+function patched(last: { v: number; ids: Set<number> } | null, sql: (where: string) => string): Set<number> {
+  const only = last ? changedSince(last.v) : null
+  if (!only) return new Set((db.prepare(sql('')).all() as { id: number }[]).map((r) => r.id))
+  if (!only.size) return last!.ids
+  const ids = new Set(last!.ids) // a copy: whoever holds the last answer keeps it as it was
+  const list = [...only]
+  for (const id of list) ids.delete(id)
+  for (const r of db.prepare(sql(`WHERE r.series_id IN (${list.map(() => '?').join(',')})`)).all(...list) as { id: number }[]) ids.add(r.id)
   return ids
 }

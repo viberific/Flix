@@ -139,7 +139,7 @@ async function readNet(seriesId: number) {
   const n = await lookup(seriesId)
   db.prepare(`INSERT OR REPLACE INTO series_net (series_id, tmdb_id, streamer, network, first_air, popularity, notable, fetched_at, lang, season_counts, ver)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(seriesId, n.tmdb_id, n.streamer, n.network, n.first_air, n.popularity, n.notable ? 1 : 0, now(), n.lang, JSON.stringify(n.counts), NET_VER)
-  catalogChanged() // the show's language and season lengths decide whether, and how much of it, is listed
+  catalogChanged([seriesId]) // the show's language and season lengths decide whether, and how much of it, is listed
 }
 
 /** For a show someone just searched for or opened: read it now unless we already have, rather than wait for the background crawl. Never throws. */
