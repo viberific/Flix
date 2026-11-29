@@ -913,7 +913,7 @@ async function homeView(q, local = false) {
  */
 function heroTrailer(hero, seriesId) {
   if (!hero || rmq.matches || !bigScreen() || !store.get('previews', !isTv) || !navigator.onLine) return null
-  let dead = false, player = null, box = null, io = null, visible = true, timer = setTimeout(start, 5000)
+  let dead = false, player = null, box = null, io = null, visible = true, shown = false, watch = null, timer = setTimeout(start, 5000)
   const fade = (on) => box?.classList.toggle('on', on)
   async function start() {
     if (dead || document.hidden) return
@@ -933,7 +933,7 @@ function heroTrailer(hero, seriesId) {
         // The iframe is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (visible) e.target.playVideo() },
         // Only a picture that is really moving is shown; the still stays up through buffering and any error.
-        onStateChange: (e) => { if (e.data === 1) fade(true); else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) } },
+        onStateChange: (e) => { if (e.data === 1) { clearTimeout(watch); watch = null; if (!shown) { shown = true; trailerStarted() } fade(true) } else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) } },
         onError: next,
       } })
     // Off screen, it stops: nothing plays under the rows, and it picks up again when the billboard is back.
@@ -943,32 +943,45 @@ function heroTrailer(hero, seriesId) {
     }, { threshold: [0, 0.35, 0.6] })
     io.observe(hero)
     document.addEventListener('visibilitychange', onVis)
+    // A player that has shown no picture is not going to: put it away rather than leave an invisible one running under the billboard.
+    watch = setTimeout(() => { if (!shown) gone() }, 15000)
   }
   const onVis = () => { try { document.hidden ? player?.pauseVideo?.() : visible && player?.playVideo?.() } catch { /* not ready */ } }
-  function gone() { try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
+  function gone() { clearTimeout(watch); watch = null; if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
   return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); gone() }
 }
 
 
 /* ---------- resting on a show ---------- */
 /**
- * Rest on a show for five seconds -- the mouse over its tile, or the remote's highlight on it -- and a small glass card lifts out of
- * the tile playing its trailer, muted. Anything else you do (move away, press a key, scroll) puts it away at once. It is one
- * player at a time, made only after the rest and torn down on leaving, so nothing runs while you browse. Trailers come from
- * YouTube (the privacy-friendly nocookie host), so it is the Profile page's "Play trailer previews" switch that turns it off.
- * Never on a phone (no hover, and data), never with reduced motion, never in a hidden tab.
+ * Rest on a show for five seconds -- the mouse over its tile, or the remote's highlight on it -- and the tile itself grows
+ * where it stands and plays the show's trailer, muted. It grows INSIDE its row: the tiles beside it move aside, nothing is
+ * covered, and the row makes the room. When the trailer ends, or YouTube will not play it, or the highlight leaves, the card
+ * shrinks back to its poster and the artwork is what you see again -- there is never a black box, because the still is behind
+ * the player and only a picture that is really moving is shown.
+ * One player at a time, made only after the rest and torn down on leaving, so nothing runs while you browse. Trailers come
+ * from YouTube (the privacy-friendly nocookie host), so it is the Profile page's "Play trailer previews" switch that turns
+ * it off. Never on a phone (no hover, and data), never with reduced motion, never in a hidden tab.
  */
 const PREVIEW_REST_MS = 5000
+/** A player that has shown no moving picture by now is not going to: the card shrinks back to its poster. */
+const PREVIEW_GIVE_UP_MS = 8000
 const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
 function tilePreviews() {
-  let timer = null, tile = null, card = null, player = null, seq = 0
+  let timer = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false
   const noTrailer = new Set()
   const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
+  /** Back to the poster: the player goes first (its iframe is the thing being seen), then the card's own size. */
   const close = () => {
-    clearTimeout(timer); timer = null; seq++
+    clearTimeout(timer); timer = null
+    clearTimeout(giveUp); giveUp = null
+    seq++
     try { player?.destroy?.() } catch { /* already gone */ }
     player = null
-    if (card) { const c = card; card = null; c.classList.remove('on'); setTimeout(() => c.remove(), 220) }
+    if (stage) { stage.remove(); stage = null }
+    if (playing) { playing = false; trailerStopped() }
+    const t = tile
+    if (t) { t.classList.remove('pv-grow', 'pv-live'); t.closest?.('.row-scroll')?.classList.remove('pv-row') }
   }
   const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
   const arm = (t) => {
@@ -986,39 +999,49 @@ function tilePreviews() {
     if (!ids?.length) { noTrailer.add(id); return }
     try { await ytApi() } catch { return }
     if (mine !== seq || !t.isConnected) return
-    const r = t.getBoundingClientRect(), w = Math.min(isTv ? 520 : 420, innerWidth - 24), h = w * 9 / 16 + 64
-    const left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)), top = Math.max(76, Math.min(innerHeight - h - 12, r.top + r.height / 2 - h / 2))
-    card = document.createElement('a'); card.className = 'pv'; card.href = `#/series/${id}`; card.tabIndex = -1
-    card.style.cssText = `left:${left}px;top:${top}px;width:${w}px`
-    card.innerHTML = `<span class="pv-stage"><span id="pvp"></span></span><span class="pv-info"><b>${esc(($('.tt', t)?.textContent || '').trim())}</b><span>${isTv ? 'Press OK for details' : 'Click for details'}</span></span>`
-    document.body.appendChild(card)
-    requestAnimationFrame(() => card?.classList.add('on'))
-    if (hoverMouse.matches) card.addEventListener('mouseleave', () => { tile = null; close() })
+    const poster = $('.poster', t)
+    if (!poster) return
+    stage = document.createElement('span'); stage.className = 'pv-stage'; stage.setAttribute('aria-hidden', 'true')
+    stage.innerHTML = '<span id="pvt"></span>'
+    poster.append(stage)
+    t.classList.add('pv-grow')
+    t.closest('.row-scroll')?.classList.add('pv-row')
     let n = 0
-    const next = () => { if (++n < ids.length) player.loadVideoById({ videoId: ids[n] }); else close() }
-    player = new YT.Player('pvp', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
+    const next = () => { if (++n < ids.length) { try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else close() }
+    /** Nothing is revealed until the player says it is playing: buffering, refused embeds and a silent codec all look the same from here. */
+    const live = () => { clearTimeout(giveUp); giveUp = null; if (!playing) { playing = true; t.classList.add('pv-live'); trailerStarted() } }
+    giveUp = setTimeout(() => { if (!t.classList.contains('pv-live')) close() }, PREVIEW_GIVE_UP_MS)
+    player = new YT.Player('pvt', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
       playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
-        onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
-        onStateChange: (e) => { if (e.data === 1) card?.classList.add('live'); else if (e.data === 0) close() },
+        // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
+        onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
+        onStateChange: (e) => { if (e.data === 1) live(); else if (e.data === 0) close() },
         onError: next,
       } })
   }
   const tileOf = (e) => e.target?.closest?.('#app .tile')
   if (hoverMouse.matches) {
-    document.addEventListener('mouseover', (e) => { const t = tileOf(e); if (t) arm(t); else if (tile && !e.target.closest?.('.pv')) { tile = null; close() } })
+    document.addEventListener('mouseover', (e) => { const t = tileOf(e); if (t) arm(t); else if (tile && !e.target.closest?.('.pv-stage')) { tile = null; close() } })
     document.addEventListener('mouseleave', () => { tile = null; close() })
   }
   if (isTv) {
     document.addEventListener('focusin', (e) => { const t = tileOf(e); if (t) arm(t); else { tile = null; close() } })
   }
-  for (const ev of ['keydown', 'wheel', 'touchstart', 'pointerdown']) document.addEventListener(ev, () => { if (card || timer) { const t = tile; close(); tile = null; if (ev === 'keydown' && isTv && t) setTimeout(() => { if (document.activeElement === t) arm(t) }, 0) } }, { passive: true })
-  addEventListener('scroll', () => { if (card) { tile = null; close() } }, { passive: true })
+  for (const ev of ['keydown', 'wheel', 'touchstart', 'pointerdown']) document.addEventListener(ev, () => { if (stage || timer) { const t = tile; close(); tile = null; if (ev === 'keydown' && isTv && t) setTimeout(() => { if (document.activeElement === t) arm(t) }, 0) } }, { passive: true })
+  addEventListener('scroll', () => { if (stage) { tile = null; close() } }, { passive: true })
   addEventListener('hashchange', () => { tile = null; close() })
 }
 tilePreviews()
 
 /* ---------- the idle sit-back slideshow ---------- */
+/** Every slideshow alive right now (the home page's, and the player's own), so a trailer starting can put them all away. */
+const artShows = new Set()
+/** Trailers playing on this page right now: the billboard's and a row's. Two moving pictures on one screen -- a trailer
+    playing under a slideshow of posters fading over it -- is neither of them, so the slideshow keeps away while one plays. */
+let trailersOn = 0
+const trailerStarted = () => { trailersOn++; for (const s of artShows) s.hide() }
+const trailerStopped = () => { trailersOn = Math.max(0, trailersOn - 1); if (!trailersOn) for (const s of artShows) s.arm() }
 /** Where a slideshow of artwork belongs: a television, or a window big enough to be watched from a sofa. A phone never shows it. */
 const bigScreen = () => isTv || matchMedia('(min-width: 1100px)').matches
 /** Long enough that nobody reading the page sees it appear under them. */
@@ -1093,6 +1116,8 @@ function artSlideshow(items, opts = {}) {
   }
   const start = () => {
     if (stopped || on || document.hidden) return
+    // A trailer is playing: it is the picture on this screen. Look again once it should be over.
+    if (trailersOn) { clearTimeout(idle); idle = setTimeout(start, ART_HOLD_MS); return }
     on = true
     misses = 0
     box.classList.add('on')
@@ -1105,7 +1130,7 @@ function artSlideshow(items, opts = {}) {
     box.classList.remove('on')
     lay.forEach((e) => e.classList.remove('on'))
   }
-  const arm = () => { clearTimeout(idle); if (!stopped) idle = setTimeout(start, ART_IDLE_MS) }
+  const arm = () => { clearTimeout(idle); if (!stopped && !on) idle = setTimeout(start, ART_IDLE_MS) }
   // Any input at all: a remote's arrow key, a finger, a mouse, a wheel. The overlay goes at once, and the count starts
   // again. Re-arming at most once a second, because a drag is thousands of pointer moves.
   const touched = () => {
@@ -1125,11 +1150,14 @@ function artSlideshow(items, opts = {}) {
     stopped = true
     clearTimeout(idle)
     clearTimeout(hold)
+    artShows.delete(ctl)
     events.forEach((e) => removeEventListener(e, touched, true))
     removeEventListener('visibilitychange', seen)
     box.remove()
   }
-  return { stop, start, hide }
+  const ctl = { stop, start, hide, arm }
+  artShows.add(ctl)
+  return ctl
 }
 
 /* ---------- series ---------- */
@@ -1628,7 +1656,7 @@ function playView(seriesId, season, label) {
     // playing?" -- so the artwork slid over a show that was playing and had simply not been touched for three seconds.
     // `started` keeps it away during the loading screen, and paint() (which wakes while paused) keeps re-arming this
     // timer for as long as the show is stopped, so the artwork still arrives on a paused show left alone.
-    const wake = () => { pl.classList.remove('idle'); artRun++; idleArt?.hide(); clearTimeout(idleT); idleT = setTimeout(() => { if (v && v.paused) { pl.classList.add('idle'); startIdleArt() } }, 60000); armQuiet() }
+    const wake = () => { pl.classList.remove('idle'); artRun++; idleArt?.hide(); clearTimeout(idleT); idleT = setTimeout(() => { if (v && v.paused) { pl.classList.add('idle'); startIdleArt() } }, 30000); armQuiet() }
     // The bar goes away while the show plays: five seconds with no input and the top bar and the control bar fade out with
     // the cursor, and any pointer move, tap, key or remote press brings them straight back and starts the five again.
     // A class of its own -- NOT `idle`, whose timer arms the paused-state artwork slideshow: hiding the bar in the middle
