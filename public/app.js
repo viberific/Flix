@@ -152,7 +152,7 @@ const I = {
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="8.5" y="8.5" width="7" height="7" rx="1.2"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>',
   // The F's middle arm is a play button. Same artwork as /icon.svg.
-  logo: '<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232838" stop-opacity=".7"/><stop offset="1" stop-color="#06070b" stop-opacity=".86"/></linearGradient><radialGradient id="fxl-hl" cx=".2" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient><radialGradient id="fxl-gl" cx=".88" cy="1" r=".95"><stop offset="0" stop-color="#ff3d6e" stop-opacity=".4"/><stop offset=".65" stop-color="#ff3d6e" stop-opacity="0"/></radialGradient><linearGradient id="fxl-ed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#ff8a4c" stop-opacity=".5"/></linearGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-gl)"/><rect width="512" height="512" rx="118" fill="url(#fxl-hl)"/><rect x="2" y="2" width="508" height="508" rx="116" fill="none" stroke="url(#fxl-ed)" stroke-width="4"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>',
+  logo: '<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232838" stop-opacity=".5"/><stop offset="1" stop-color="#06070b" stop-opacity=".66"/></linearGradient><radialGradient id="fxl-hl" cx=".2" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient><radialGradient id="fxl-gl" cx=".88" cy="1" r=".95"><stop offset="0" stop-color="#ff3d6e" stop-opacity=".4"/><stop offset=".65" stop-color="#ff3d6e" stop-opacity="0"/></radialGradient><linearGradient id="fxl-ed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#ff8a4c" stop-opacity=".5"/></linearGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-gl)"/><rect width="512" height="512" rx="118" fill="url(#fxl-hl)"/><rect x="2" y="2" width="508" height="508" rx="116" fill="none" stroke="url(#fxl-ed)" stroke-width="4"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>',
 }
 
 /** On a television a poster tile is asked for at 342px (src/art.ts getPosterThumb): a hundred full-size posters were
@@ -563,7 +563,7 @@ function downloadSheet({ seriesId, name, season }) {
           if (pickable.every((r) => sel.has(r.k))) n = (await api(`/api/series/${seriesId}/download-all`, {})).episodes
           else for (const k of sel) n += (await api(`/api/series/${seriesId}/download-all`, { season: k === 'x' ? null : k })).episodes
         } catch (e) { flashNote(e.message); draw(); return }
-        end(n || 1)
+        end({ n: n || 1, all: pickable.every((r) => sel.has(r.k)), keys: [...sel] })
       }
       ;($('.dl-opt:not([disabled])', m) || $('#pc', m)).focus({ preventScroll: true })
     }).catch((e) => { if (m.isConnected) $('#dopts', m).innerHTML = `<div class="dl-load">${esc(e.message || 'Could not read this show right now.')}</div>` })
@@ -1173,32 +1173,70 @@ async function seriesView(id) {
         <span class="thumbs" role="group" aria-label="Rate this show"><button class="btn icon-thumb" id="tu" aria-label="Thumbs up" title="I like this" aria-pressed="${series.vote === 1}">${I.up}</button><button class="btn icon-thumb" id="td" aria-label="Thumbs down" title="Not for me" aria-pressed="${series.vote === -1}">${I.down}</button></span>
         </div></div></div></section>
       <div class="pad">${series.overview ? `<p class="summary">${esc(series.overview)}</p>` : ''}
-      <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns"><span class="eps-sum" id="epsum"></span></span></div>${canDownload ? `<p class="dl-note">${I.phoneDl}<span>Watch offline <i>·</i> <b>Download</b> = instant start</span></p>` : ''}<div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
+      <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns"><span class="eps-sum" id="epsum"></span></span></div><div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
       ${series.trailerId || series.cast.length ? `<div class="s-extra${series.trailerId && series.cast.length ? ' two' : ''}">${series.trailerId ? `<section><h2 class="sec">Trailer</h2><div class="trailer" id="tr"><button class="tr-play" id="trb" aria-label="Play trailer on YouTube">${series.trailerThumb ? `<img class="tr-thumb fade" src="${esc(series.trailerThumb)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}${I.play}<span>Watch trailer</span></button></div></section>` : ''}
       ${series.cast.length ? `<section><h2 class="sec">Cast</h2><div class="cast">${series.cast.map((c) => `<div class="actor"${isTv ? ' tabindex="0"' : ''}><span class="ph" style="--h:${hue(c.name)}">${esc(c.name[0])}${c.photo ? `<img class="fade" loading="lazy" src="${esc(c.photo)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span><b>${esc(c.name)}</b><small>${esc(c.role)}</small></div>`).join('')}</div></section>` : ''}</div>` : ''}</div>`
     backdrop($('#sbd'), `/api/art/${id}/banner`, `/api/art/${id}/poster`, series.trailerThumb)
-    const canSave = (e) => canDownload && e?.available && !(e.isPack && e.episode === null)
+    // One button per episode, and it moves along as the episode does, so nothing needs explaining:
+    //   not on Flix yet  ->  an arrow: tap it and Flix downloads the episode (the ring fills as it arrives)
+    //   on Flix          ->  on a phone, a phone with an arrow: tap it to save the episode to the device (the ring fills again)
+    //                        anywhere else (a TV, which keeps nothing), a quiet tick: it is ready
+    //   on the device    ->  a phone with a tick
+    // Saving to the device only appears once the episode is on Flix, because that is the order it happens in.
+    const key = (e) => `${e.season ?? 'x'}|${e.label}`
+    const serverGoing = new Set()                       // episodes this page has just asked Flix to download
+    const goingOf = (e) => !e.onServer && (e.fileProgress > 0 || serverGoing.has(key(e)))
+    const canSave = (e) => canDownload && e?.available && e.onServer && !(e.isPack && e.episode === null)
     // The ring fills as the episode is saved; tapping it once arms a stop, a second tap cancels.
     const ring = (a) => `<svg class="dl-ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.5" pathLength="100"/><circle class="on" cx="18" cy="18" r="15.5" pathLength="100" style="stroke-dasharray:${Math.max(3, Math.round(a.pct * 100))} 100"/></svg>`
     const dlButton = (e) => {
-      if (!canSave(e)) return ''
-      const did = dl.idOf(id, e.season, e.label), a = dl.active.get(did)
-      if (a?.error) return `<span class="dlb err" role="button" tabindex="0" title="${esc(a.text)} Tap to try again." aria-label="${esc(a.text)} Try again">${I.dl}<span class="dlt">${esc(a.text)}</span></span>`
+      if (!e?.available) return ''
+      const did = dl.idOf(id, e.season, e.label), a = canDownload ? dl.active.get(did) : null
+      if (a?.error) return `<span class="dlb err" role="button" tabindex="0" title="${esc(a.text)} Tap to try again." aria-label="${esc(a.text)} Try again">${I.phoneDl}<span class="dlt">${esc(a.text)}</span></span>`
       if (a) return `<span class="dlb busy${armed.has(did) ? ' armed' : ''}" role="button" tabindex="0" title="${armed.has(did) ? 'Tap again to cancel' : esc(a.text)}" aria-label="${esc(a.text)}. ${armed.has(did) ? 'Press again to cancel' : 'Press to cancel'}">${ring(a)}${I.stop}<span class="dlt">${armed.has(did) ? 'Cancel?' : Math.round(a.pct * 100) + '%'}</span></span>`
-      return saved.has(did) ? `<span class="dlb done" role="button" tabindex="0" title="Saved on this device. Open Saved on this device" aria-label="Saved on this device. Open Saved on this device">${I.saved}<span class="dlt">On this device</span></span>` : `<span class="dlb" role="button" tabindex="0" title="Save to this device to watch offline" aria-label="Save to this device to watch offline">${I.phoneDl}</span>`
+      if (canDownload && saved.has(did)) return `<span class="dlb done" role="button" tabindex="0" title="Saved on this device. Open Saved on this device" aria-label="Saved on this device. Open Saved on this device">${I.saved}<span class="dlt">On this device</span></span>`
+      if (!e.onServer) {
+        if (goingOf(e)) { const pc = Math.round(Math.max(0.01, Math.min(0.99, e.fileProgress ?? 0)) * 100); return `<span class="dlb srv busy" role="button" tabindex="0" title="Downloading to Flix, ${pc}%" aria-label="Downloading to Flix, ${pc} percent">${ring({ pct: Math.max(0.03, e.fileProgress ?? 0) })}${I.dl}<span class="dlt">${pc}%</span></span>` }
+        return `<span class="dlb srv" role="button" tabindex="0" title="Download to Flix" aria-label="Download ${esc(e.label)} to Flix">${I.dl}</span>`
+      }
+      if (canSave(e)) return `<span class="dlb" role="button" tabindex="0" title="Save to this device to watch offline" aria-label="Save to this device to watch offline">${I.phoneDl}</span>`
+      return `<span class="dlb ready" role="img" title="Ready on Flix" aria-label="Ready on Flix">${I.check}</span>`
     }
     // Tap a download in progress once and it asks; tap again within four seconds and it is cancelled.
     const armed = new Set()
     const dlTap = (e) => {
-      const did = dl.idOf(id, e.season, e.label), a = dl.active.get(did)
-      if (saved.has(did)) return go('#/downloads')
+      const did = dl.idOf(id, e.season, e.label), a = canDownload ? dl.active.get(did) : null
+      if (canDownload && saved.has(did)) return go('#/downloads')
       if (a && !a.error) {
         if (armed.has(did)) { armed.delete(did); dl.cancel(did); return }
         armed.add(did); paintDl()
         setTimeout(() => { if (armed.delete(did) && alive) paintDl() }, 4000)
         return
       }
-      saveEp(e)
+      if (!e.onServer) return goingOf(e) ? flashNote(`${e.label} is downloading to Flix`) : startServer(e)
+      if (canSave(e)) saveEp(e)
+    }
+    // Ask Flix to download one episode. It is only downloaded: nothing plays, no loading screen (that is what tapping the episode does).
+    const startServer = async (e) => {
+      serverGoing.add(key(e)); paintDl()
+      try {
+        await api(`/api/series/${id}/download-all`, { season: e.season ?? null, label: e.label })
+        flashNote(`Downloading ${e.label} to Flix`)
+        pollServer()
+      } catch (err) { serverGoing.delete(key(e)); paintDl(); flashNote(err.message) }
+    }
+    // While anything is arriving, read the show again every few seconds so each ring keeps filling, and stop when nothing is.
+    let pollT = null
+    const refreshEps = async () => {
+      try {
+        const d = await api('/api/series/' + id)
+        for (const x of d.episodes) { const mine = episodes.find((m) => m.season === x.season && m.label === x.label); if (mine) { mine.onServer = x.onServer; mine.fileProgress = x.fileProgress; if (x.onServer) serverGoing.delete(key(mine)) } }
+      } catch { /* the next tick tries again */ }
+      if (alive) { paintDl(); paintSum() }
+    }
+    const pollServer = () => {
+      if (pollT) return
+      pollT = setInterval(async () => { await refreshEps(); if (!alive || !episodes.some(goingOf)) { clearInterval(pollT); pollT = null } }, 4000)
     }
     const saveEp = (e) => dl.start({ seriesId: +id, season: e.season, label: e.label, title: e.title, seriesName: series.name },
       () => api('/api/watch', { seriesId: +id, season: e.season ?? null, label: e.label }))
@@ -1206,7 +1244,7 @@ async function seriesView(id) {
       $('#eps').innerHTML = (seasons.get(cur) ?? []).map((e, i) => `<button class="ep rise" style="--i:${Math.min(i, 14)}" data-i="${i}" ${e.available ? '' : 'disabled'}>
         <span class="thumb">${e.still ? `<img class="fade" loading="lazy" src="${esc(e.still)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}<span class="play">${I.play}</span>${e.position > 30 && !e.watched ? `<span class="bar"><b style="width:${pct(e.position, e.duration)}%"></b></span>` : ''}</span>
         <span class="etxt"><span class="en">${e.title ? `${e.episode ?? ''}${e.episode !== null ? '. ' : ''}${esc(e.title)}` : esc(e.label)}</span>
-          <span class="es">${((rest) => (e.title ? `<span class="elab">${esc(e.label)}${rest ? ' · ' : ''}</span>` : '') + rest)([minsLeft(e) ? `<b class="eleft">${minsLeft(e)} min left</b>` : e.runtime ? e.runtime + ' min' : '', stateChip(e)].filter(Boolean).join(' · '))}</span>
+          <span class="es">${((rest) => (e.title ? `<span class="elab">${esc(e.label)}${rest ? ' · ' : ''}</span>` : '') + rest)([minsLeft(e) ? `<b class="eleft">${minsLeft(e)} min left</b>` : e.runtime ? e.runtime + ' min' : '', stateChip(e, serverGoing.has(key(e)))].filter(Boolean).join(' · '))}</span>
           ${e.overview ? `<span class="eo">${esc(e.overview)}</span>` : ''}</span>
         <span class="eside">${e.available ? '' : `<span class="lock" aria-label="Not available yet" title="Not available yet">${I.lock}</span>`}${e.watched ? `<span class="tick">${I.check} Watched</span>` : ''}${dlButton(e)}</span></button>`).join('')
       $('#eps').querySelectorAll('.ep').forEach((b) => b.onclick = () => {
@@ -1235,6 +1273,9 @@ async function seriesView(id) {
         else if (old && next) old.replaceWith(next)
         else if (old) old.remove()
         else if (next) side.appendChild(next)
+        // The status words under the title follow along (Starting… -> Downloading 42% -> Ready on Flix).
+        const est = b.querySelector('.est')
+        if (est) { const tt = document.createElement('template'); tt.innerHTML = stateChip(e, serverGoing.has(key(e))); const nx = tt.content.firstElementChild; if (nx) { if (est.className !== nx.className) est.className = nx.className; if (est.textContent !== nx.textContent) est.textContent = nx.textContent } }
       })
     }
     paint()
@@ -1245,19 +1286,19 @@ async function seriesView(id) {
       const el = $('#epsum'); if (el) el.textContent = list.length ? `${ready} of ${list.length} ready on Flix` : ''
     }
     const openSheet = async (season) => {
-      const n = await downloadSheet({ seriesId: +id, name: series.name, season })
-      if (!n) return
-      flashNote(`Downloading ${series.name}. Each episode says when it is ready.`)
-      // Episodes switch to "Downloading" as the server reports progress; read it again now rather than on the next visit.
-      try { const d = await api('/api/series/' + id); for (const e of d.episodes) { const mine = episodes.find((x) => x.season === e.season && x.label === e.label); if (mine) Object.assign(mine, { onServer: e.onServer, fileProgress: e.fileProgress }) } } catch { /* the next visit shows it */ }
-      if (alive) { paint(); paintSum() }
+      const r = await downloadSheet({ seriesId: +id, name: series.name, season })
+      if (!r) return
+      flashNote(`Downloading ${series.name}. Each episode shows its own progress.`)
+      for (const e of episodes) if (e.available && !e.watched && !e.onServer && (r.all || r.keys.includes(e.season ?? 'x'))) serverGoing.add(key(e))
+      paintDl(); pollServer(); refreshEps()
     }
     const sdl = $('#sdl'); if (sdl) sdl.onclick = () => openSheet(undefined)
     paintSum()
     const onDl = async () => { for (const m of await dl.list()) saved.add(m.id); if (alive) paintDl() }
     let alive = true
     addEventListener('flix-dl', onDl)
-    cleanup = () => { alive = false; removeEventListener('flix-dl', onDl) }
+    cleanup = () => { alive = false; clearInterval(pollT); removeEventListener('flix-dl', onDl) }
+    if (episodes.some(goingOf)) pollServer() // something is already arriving: keep its ring filling
     app.querySelectorAll('.pill').forEach((p) => p.onclick = () => {
       cur = p.dataset.k === 'x' ? 'x' : +p.dataset.k
       app.querySelectorAll('.pill').forEach((x) => x.setAttribute('aria-selected', String(x === p)))
@@ -3414,9 +3455,9 @@ const dur = (sec) => { if (sec == null || sec < 0 || sec >= 8640000) return ''; 
  */
 /** Where an episode stands on the Flix server, as a small coloured label: Ready (here, plays at once), a percentage while it arrives,
     or nothing special. Not the phone: whether it is saved on this device is the icon on the right of the row. */
-const stateChip = (e) => {
-  const t = epState(e)
-  const cls = !e.available ? 'off' : e.onServer ? 'ready' : e.fileProgress > 0 ? 'going' : ''
+const stateChip = (e, asked = false) => {
+  const t = !e.onServer && !(e.fileProgress > 0) && asked && e.available ? 'Starting…' : epState(e)
+  const cls = !e.available ? 'off' : e.onServer ? 'ready' : e.fileProgress > 0 || asked ? 'going' : ''
   return `<span class="est${cls ? ' ' + cls : ''}">${esc(e.onServer ? 'Ready on Flix' : t === 'Not downloaded yet' ? 'Not on Flix yet' : t)}</span>`
 }
 const epState = (e) => {
