@@ -41,6 +41,7 @@ process.env.DATA_DIR = dir
 process.env.OMDB_API_KEY = 'testkey'
 process.env.OMDB_API_URL = `${base}/omdb`
 process.env.TVMAZE_URL = `${base}/tvmaze`
+process.env.WIKI_URL = ''
 process.env.TMDB_API_KEY = ''
 process.env.OMDB_DAILY_CAP = '2' // two lookups a day, so a handful of shows is the whole backlog
 process.env.PLAY_HOLD_MS = '120000'

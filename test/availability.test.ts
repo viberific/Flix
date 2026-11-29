@@ -22,6 +22,7 @@ process.env.BTN_API_KEY = ''
 process.env.TMDB_API_KEY = '' // nothing is looked up: the fixtures are what the test is about
 process.env.OMDB_API_KEY = ''
 process.env.TVMAZE_URL = ''
+process.env.WIKI_URL = ''
 process.env.YOUTUBE_SEARCH_URL = ''
 process.env.YOUTUBE_OEMBED_URL = ''
 
