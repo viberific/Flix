@@ -3431,7 +3431,7 @@ function ratingPills(all, on, attrs = '') {
 }
 
 // In the order the sections sit on the page, so the tab row reads the same way the page scrolls.
-const SETTINGS_PILLS = [['torrents', 'Torrents'], ['family', 'Family'], ['btn', 'BTN'], ['ratings', 'OMDb'], ['tmdb', 'TMDB'], ['playback', 'Playback'], ['qb', 'qBittorrent'], ['subs', 'Subtitles']]
+const SETTINGS_PILLS = [['torrents', 'Torrents'], ['family', 'Family'], ['btn', 'BTN'], ['ratings', 'OMDb'], ['tmdb', 'TMDB'], ['tvmaze', 'TVmaze'], ['playback', 'Playback'], ['qb', 'qBittorrent'], ['subs', 'Subtitles']]
 const LEGACY_SECTION = { '': 'torrents', family: 'family', settings: 'btn' } // the old #/admin, #/admin/family and #/admin/settings addresses
 
 /** One page for everything an admin manages: sections stacked under a row of pills that stays put while the page scrolls. */
@@ -3534,7 +3534,7 @@ async function settingsView(section = 'torrents') {
      * scrolled it. Which section is up is a rule in #sshow rather than `hidden` on the sections, because the connection
      * panels redraw themselves (keepFocus) and a redraw would bring the hidden ones back.
      */
-    const CONN = ['btn', 'ratings', 'tmdb', 'playback', 'qb', 'subs']
+    const CONN = ['btn', 'ratings', 'tmdb', 'tvmaze', 'playback', 'qb', 'subs']
     const show = (id) => {
       const ids = id === 'playback' ? ['playback', 'pace'] : [id]
       $('#sshow').textContent = `#app .ssec { display: none; } ${[...ids, ...(CONN.includes(id) ? ['conn'] : [])].map((x) => `#app #s-${x}`).join(', ')} { display: block; }`
@@ -4131,8 +4131,19 @@ async function ratingStatus(el) {
       <div class="dim sm">Asking: ${esc(sources)}. Stars come from IMDb through OMDb first, then TMDB or TVmaze for any show OMDb can’t cover; age ratings come from OMDb or TMDB, so a show stays “Unrated” only when neither knows it. The rest fill in over the next days, at a pace that stays inside OMDb’s daily limit.${!r.omdb.configured && !r.tmdb ? ' <b>Add an OMDb or TMDB key to get age ratings.</b>' : ''}</div>`
   } catch { el.innerHTML = '' }
 }
-function settingsPanel(data, root) {
-  let btn = data.btn, qbs = data.qb, tm = data.tmdb, om = data.omdb, os = data.opensubtitles, tc = data.transcode, pc = data.pace
+/**
+ * TVmaze has no key to show: it is free and answers anyone. What is worth saying is whether it is answering at all, so
+ * this line is its whole state -- the last answer, or the exact error -- and the page never pretends there is more.
+ */
+function tvmazeLine(s) {
+  if (!s?.url) return 'Switched off: the base URL is empty, so Flix skips TVmaze altogether.'
+  if (s.lastError) return `Not answering: ${s.lastError}${s.lastAt ? ` (${ago(s.lastAt)})` : ''}.`
+  if (s.lastOkAt) return `Working: TVmaze last answered ${ago(s.lastOkAt)}.`
+  return 'Nothing has asked TVmaze since Flix started, so there is nothing to report yet.'
+}
+
+function settingsPanel(data, root) {  let btn = data.btn, qbs = data.qb, tm = data.tmdb, om = data.omdb, os = data.opensubtitles, tc = data.transcode, pc = data.pace
+  let tv = data.tvmaze ?? { url: '', defaultUrl: 'https://api.tvmaze.com', lastOkAt: null, lastAt: null, lastError: null }
   const paint = () => keepFocus(root, paintNow)
   const paintNow = () => {
     const state = btn.configured ? `Key set (ends in <code>${esc(btn.hint)}</code>)${btn.source === 'environment' ? ', from the server environment' : ''}` : 'No key set yet'
@@ -4155,6 +4166,14 @@ function settingsPanel(data, root) {
         <div class="row-form"><input class="field" name="key" type="password" placeholder="Paste TMDB API key" autocomplete="off" spellcheck="false">
           <button class="btn primary">Save</button><button type="button" class="btn" id="tt" ${tm.configured ? '' : 'disabled'}>Test connection</button>${tm.source === 'settings' ? '<button type="button" class="btn" id="tc">Remove saved key</button>' : ''}</div>
         <div class="dim" id="tm" role="status"></div></form>
+      </div><div id="s-tvmaze" class="ssec"><h2 class="stitle2">TVmaze</h2>
+      <p class="dim" style="max-width:66ch">TVmaze is free and needs no key: Flix asks it for artwork, episode lists and star ratings with nothing to fill in here. The only key TVmaze sells is for their paid Premium <i>user</i> API, which tracks a personal watchlist, and Flix does not use it.</p>
+      <div class="panel" id="tvstat" aria-live="polite"><div class="dim sm">${esc(tvmazeLine(tv))}</div></div>
+      <form id="tvf" class="person"><div><label class="dim" for="tvurl">Base URL</label>
+        <div class="row-form"><input class="field" id="tvurl" name="url" value="${esc(tv.url)}" placeholder="${esc(tv.defaultUrl)}" autocomplete="off" spellcheck="false" inputmode="url"></div></div>
+        <div class="dim sm">Leave it empty to use ${esc(tv.defaultUrl)}.</div>
+        <div class="row-form"><button class="btn primary">Save</button><button type="button" class="btn" id="tvt">Test connection</button></div>
+        <div class="dim" id="tvm" role="status" style="grid-column:1 / -1"></div></form>
       </div>${playbackSection(tc)}${paceSection(pc)}<div id="s-qb" class="ssec"><h2 class="stitle2">qBittorrent</h2>
       <p class="dim" style="max-width:66ch">qBittorrent is the download engine. Use the address and web-UI login you set up in qBittorrent. Leave the password blank to keep the current one.</p>
       <form id="qf" class="person"><div class="dim">${qbs.passwordSet ? 'Password set' : 'No password set'}${qbs.source === 'environment' ? ', using the server environment' : ''}</div>
@@ -4260,6 +4279,29 @@ function settingsPanel(data, root) {
     if (tcb) tcb.onclick = async () => {
       if (tcb.dataset.sure !== '1') { tcb.dataset.sure = '1'; tcb.textContent = 'Tap again to remove'; setTimeout(() => { tcb.dataset.sure = ''; tcb.textContent = 'Remove saved key' }, 4000); return }
       try { tm = (await api('/api/admin/settings/tmdb', { apiKey: '' }, 'PUT')).tmdb; paint() } catch (err) { tmsg(err.message) }
+    }
+    /* TVmaze: no key, so the form is the base URL and the two things worth doing are saving it and asking it something. */
+    const tvmsg = (t) => { const el = $('#tvm'); if (el) el.textContent = t }
+    const tvstat = () => { const el = $('#tvstat'); if (el) el.innerHTML = `<div class="dim sm">${esc(tvmazeLine(tv))}</div>` }
+    $('#tvf').onsubmit = async (e) => {
+      e.preventDefault(); const url = String(new FormData(e.target).get('url') ?? '').trim()
+      try {
+        tv = (await api('/api/admin/settings/tvmaze', { url }, 'PUT')).tvmaze
+        paint(); tvmsg(url ? 'Saved. Use Test connection to check it.' : `Back to the default, ${tv.defaultUrl}.`)
+      } catch (err) { tvmsg(err.message) }
+    }
+    $('#tvt').onclick = async () => {
+      tvmsg('Asking TVmaze…')
+      try {
+        const r = await api('/api/admin/settings/tvmaze/test', {})
+        tv = r.tvmaze
+        tvstat(); tvmsg(r.name ? `TVmaze answered with “${r.name}”.` : 'TVmaze answered, though without a show name.')
+      } catch (err) {
+        tvmsg(err.message)
+        // The failed try is itself the news: refetch so the status line shows the error the server just recorded.
+        const s = await api('/api/admin/settings').catch(() => null)
+        if (s?.tvmaze) { tv = s.tvmaze; tvstat() }
+      }
     }
     const qmsg = (t) => { $('#qm').textContent = t }
     $('#qf').onsubmit = async (e) => {

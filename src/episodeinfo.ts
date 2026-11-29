@@ -2,6 +2,7 @@ import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { seasonsOf } from './seasons.ts'
 import { wikiEpisodes } from './wikiepisodes.ts'
+import { tvmazeGet } from './tvmaze.ts'
 
 export interface EpInfo { name: string | null; overview: string | null; still: string | null; runtime: number | null }
 
@@ -40,12 +41,11 @@ async function tmdbEpisodeImage(tmdbId: number, season: number, episode: number)
 }
 
 async function fromTvmaze(tvdbId: number | null, name: string): Promise<Row[]> {
-  const base = config.art.tvmazeUrl
-  if (!base) return []
-  let show = tvdbId ? await getJson(`${base}/lookup/shows?thetvdb=${tvdbId}`).catch(() => null) : null
-  show ??= await getJson(`${base}/singlesearch/shows?q=${encodeURIComponent(name)}`).catch(() => null)
+  if (!config.art.tvmazeUrl) return []
+  let show = tvdbId ? await tvmazeGet(`/lookup/shows?thetvdb=${tvdbId}`).catch(() => null) : null
+  show ??= await tvmazeGet(`/singlesearch/shows?q=${encodeURIComponent(name)}`).catch(() => null)
   if (!show?.id) return []
-  const eps = await getJson(`${base}/shows/${show.id}/episodes`)
+  const eps = await tvmazeGet(`/shows/${show.id}/episodes`)
   return (Array.isArray(eps) ? eps : []).filter((e: any) => e.season && e.number).map((e: any) => ({
     season: e.season, episode: e.number, name: e.name || null, overview: plain(e.summary), runtime: e.runtime || null,
     still: typeof (e.image?.original ?? e.image?.medium) === 'string' ? (e.image.original ?? e.image.medium).replace(/^http:\/\/static\.tvmaze\.com/, 'https://static.tvmaze.com') : null,

@@ -11,6 +11,7 @@ const envOpenSubtitlesKey = config.subs.openSubtitlesKey
 const envTranscodeProfile = config.transcode.profile
 const envTranscodeHardware = config.transcode.hardware
 const envTranscodeMode = config.transcode.mode
+const envTvmazeUrl = config.art.tvmazeUrl
 const envPace = { ...config.pace }
 
 const get = (k: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) as { value: string } | undefined)?.value
@@ -32,6 +33,8 @@ export function loadSettings() {
   config.transcode.mode = mode === 'off' || mode === 'auto' ? mode : envTranscodeMode
   config.pace.enabled = get('pace_enabled') !== 'off'
   config.pace.capKbps = Number(get('pace_cap_kbps')) > 0 ? Number(get('pace_cap_kbps')) : envPace.capKbps
+  // TVmaze needs no key; only the address it is asked at is worth saving, and blank goes back to the default.
+  config.art.tvmazeUrl = get('tvmaze_url') ?? envTvmazeUrl
 }
 
 /** Slow the downloads while something plays: on or off, and how fast they may still go (kilobytes a second). Bad numbers are ignored. */
@@ -106,6 +109,22 @@ export function setQb(v: { url: string; user: string; password?: string }) {
 /** Forget the saved qBittorrent connection and go back to QB_URL / QB_USER / QB_PASS. */
 export function clearQb() {
   db.prepare(`DELETE FROM settings WHERE key IN ('qb_url','qb_user','qb_pass')`).run()
+  loadSettings()
+}
+
+/** Where TVmaze is asked. It needs no key at all, so this is the whole of what can be set about it; blank goes back to the default. */
+export function setTvmazeUrl(raw: string) {
+  const url = String(raw).trim().replace(/\/$/, '')
+  if (!url) {
+    db.prepare('DELETE FROM settings WHERE key = ?').run('tvmaze_url')
+    loadSettings()
+    return
+  }
+  if (url.length > 300) throw Object.assign(new Error('That is too long for a base URL'), { statusCode: 400 })
+  let parsed: URL
+  try { parsed = new URL(url) } catch { throw Object.assign(new Error('That does not look like a web address'), { statusCode: 400 }) }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw Object.assign(new Error('The base URL must start with http:// or https://'), { statusCode: 400 })
+  put('tvmaze_url', url)
   loadSettings()
 }
 

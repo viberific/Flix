@@ -12,7 +12,8 @@ import { RATINGS, META_JOIN, canViewSeries, cleanAllowed, getRating, parseAllowe
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
-import { btnKeyStatus, clearQb, omdbKeyStatus, openSubtitlesKeyStatus, qbStatus, setBtnApiKey, setOmdbApiKey, setOpenSubtitlesApiKey, setQb, setPace, setTmdbApiKey, setTranscodeHardware, setTranscodeMode, setTranscodeProfile, paceStatus, tmdbKeyStatus, transcodeStatus } from './settings.ts'
+import { btnKeyStatus, clearQb, omdbKeyStatus, openSubtitlesKeyStatus, qbStatus, setBtnApiKey, setOmdbApiKey, setOpenSubtitlesApiKey, setQb, setPace, setTmdbApiKey, setTranscodeHardware, setTranscodeMode, setTranscodeProfile, setTvmazeUrl, paceStatus, tmdbKeyStatus, transcodeStatus } from './settings.ts'
+import { tvmazeGet, tvmazeStatus } from './tvmaze.ts'
 import { encoderInfo, encoderStatus, gpuPresent } from './encode.ts'
 import { bufferStatus, fileInfo, readRange, startPlayback, StreamTimeout } from './streaming.ts'
 import { enableNextFile } from './ahead.ts'
@@ -1509,7 +1510,7 @@ app.delete('/api/admin/users/:id', admin, async (req) => {
 
 // ---- settings ----------------------------------------------------------------
 // The BTN key is write-only: the API reports whether it is set and its last 4 characters, never the key.
-app.get('/api/admin/settings', admin, async () => ({ btn: btnKeyStatus(), qb: qbStatus(), tmdb: tmdbKeyStatus(), omdb: omdbKeyStatus(), opensubtitles: openSubtitlesKeyStatus(), pace: paceStatus(), transcode: { ...transcodeStatus(), ...(await encoderStatus()) } }))
+app.get('/api/admin/settings', admin, async () => ({ btn: btnKeyStatus(), qb: qbStatus(), tmdb: tmdbKeyStatus(), omdb: omdbKeyStatus(), opensubtitles: openSubtitlesKeyStatus(), tvmaze: tvmazeStatus(), pace: paceStatus(), transcode: { ...transcodeStatus(), ...(await encoderStatus()) } }))
 app.put('/api/admin/settings/pace', admin, async (req) => {
   const b = (req.body as any) ?? {}
   setPace({ enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined, capKbps: b.capKbps === undefined ? undefined : Number(b.capKbps) })
@@ -1559,8 +1560,24 @@ app.post('/api/admin/settings/tmdb/test', admin, async () => {
   if (!res.ok) throw Object.assign(new Error(`TMDB returned HTTP ${res.status}`), { statusCode: 502 })
   return { ok: true }
 })
-app.put('/api/admin/settings/omdb', admin, async (req) => {
-  const key = String((req.body as any)?.apiKey ?? '').trim()
+/**
+ * TVmaze needs no key (it is a free public API; a key exists only for their paid Premium user API, which Flix does not
+ * use), so there is no key field here: just the address it is asked at, and whether it is answering.
+ */
+app.put('/api/admin/settings/tvmaze', admin, async (req) => {
+  setTvmazeUrl(String((req.body as any)?.url ?? ''))
+  return { tvmaze: tvmazeStatus() }
+})
+/** Ask for one well-known show, so the admin sees the name come back rather than a bare "ok". */
+app.post('/api/admin/settings/tvmaze/test', admin, async () => {
+  const base = config.art.tvmazeUrl
+  if (!base) throw Object.assign(new Error('TVmaze is switched off: the base URL is empty'), { statusCode: 400 })
+  const show = await tvmazeGet('/shows/82').catch((e: any) => {
+    throw Object.assign(new Error(e?.message === `HTTP 404` ? `${base}/shows/82 answered not found` : `TVmaze: ${e?.message ?? e}`), { statusCode: 502 })
+  })
+  return { ok: true, name: typeof show?.name === 'string' ? show.name : null, url: base, tvmaze: tvmazeStatus() }
+})
+app.put('/api/admin/settings/omdb', admin, async (req) => {  const key = String((req.body as any)?.apiKey ?? '').trim()
   if (key.length > 200 || /\s/.test(key)) throw Object.assign(new Error('That does not look like an API key'), { statusCode: 400 })
   setOmdbApiKey(key)
   if (key) refreshRatings() // fetch every missing IMDb score now, not when each show's old answer expires

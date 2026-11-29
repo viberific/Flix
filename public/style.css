@@ -66,7 +66,7 @@ header#top > .search { flex: 1; }
 .err.ok { color: var(--ok); }
 .menu { position: absolute; top: 58px; right: var(--gutter-r); min-width: 190px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 6px;
   transform-origin: top right; animation: pop .22s var(--ease); }
-.menu .who { padding: 8px 12px; color: var(--dim); font-size: 13px; }
+.menu .who { padding: 8px 12px; color: var(--fg); font-size: 13px; }
 .menu a, .menu button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 10px 12px; border-radius: 8px; }
 .menu a:hover, .menu button:hover { background: var(--surface-2); }
 
@@ -1397,7 +1397,8 @@ html.tv .p-btn.big { background: rgba(255,255,255,.2); }
 html.tv .p-next { background: rgba(18,20,27,.96); }
 html.tv .pin-modal { background: rgba(0,0,0,.85); }
 html.tv .auth { background: var(--surface); }
-html.tv .menu:not(.p-menu .menu), html.tv .pin-box { background-color: var(--surface); }
+html.tv .menu:not(.p-menu .menu) { background-color: color-mix(in srgb, var(--surface) 62%, transparent); }
+html.tv .pin-box { background-color: var(--surface); }
 html.tv .p-glass { background: linear-gradient(155deg, rgba(40,44,56,.92), rgba(24,27,36,.92)); }
 html.tv .wide-play, html.tv .qact, html.tv .wide-pill, html.tv .ep .thumb .play { background-color: rgba(10,12,16,.8); }
 
@@ -1482,6 +1483,19 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* A phone's settings tabs run past the edge: the last one fades out so it reads as a row that scrolls, and the row ends with
    room enough that the last tab is fully visible once scrolled to. */
 @media (max-width: 820px) { .snav .pills { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 36px; } }
+/* A phone cannot fit nine tabs on one line, and fading the tenth out only hid it: the row wraps onto a second line instead, so
+   every tab is a tap of its own -- no clipped pill at the edge, no sideways scrolling to find qBittorrent or Subtitles, and the
+   tab you picked is always on screen. A television keeps one line (it is 1280 wide) and the D-pad walk along it. */
+@media (max-width: 640px) {
+  .snav .pills { flex-wrap: wrap; overflow: visible; row-gap: 6px; padding: 4px 0 8px; -webkit-mask-image: none; mask-image: none; }
+  .snav .pill { padding: 7px 12px; }
+}
+/* A 360-390px phone still fits nine tabs on two lines with a little less air in each pill (30px tall, so still a comfortable
+tap); three lines of sticky tabs would eat a fifth of the screen. */
+@media (max-width: 420px) {
+  .snav .pills { gap: 5px; }
+  .snav .pill { padding: 6px 10px; font-size: 12px; }
+}
 /* A rating someone may watch: clearly on, not a muddy tint. */
 .rpill[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: #fff; border-color: var(--accent); }
 

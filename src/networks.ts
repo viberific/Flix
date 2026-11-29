@@ -1,6 +1,7 @@
 import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { NET_VER, catalogChanged, releasesChanged, releasesVersion } from './seasons.ts'
+import { tvmazeGet } from './tvmaze.ts'
 
 /**
  * What the home screen and the library rules are built from: which streaming service a show belongs to (Disney+, HBO, Crave,
@@ -69,10 +70,9 @@ async function getJson(url: string): Promise<any> {
 interface Net { lang: string | null; counts: Record<number, number>; tmdb_id: number | null; streamer: string | null; network: string | null; first_air: string | null; popularity: number | null; notable: boolean }
 
 export async function tvmazeLookup(t: { series: string; tvdb_id: number | null; imdb_id: string | null }): Promise<any | null> {
-  const base = config.art.tvmazeUrl
-  if (!base) return null
+  if (!config.art.tvmazeUrl) return null
   const q = t.tvdb_id ? `lookup/shows?thetvdb=${t.tvdb_id}` : /^tt\d+$/.test(t.imdb_id ?? '') ? `lookup/shows?imdb=${t.imdb_id}` : null
-  return (q ? await getJson(`${base}/${q}`).catch(() => null) : null) ?? (await getJson(`${base}/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null))
+  return (q ? await tvmazeGet(`/${q}`).catch(() => null) : null) ?? (await tvmazeGet(`/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null))
 }
 
 async function lookup(seriesId: number): Promise<Net> {
@@ -104,7 +104,7 @@ async function lookup(seriesId: number): Promise<Net> {
     if (show) {
       out.lang ??= show.language ? String(show.language).toLowerCase() : null
       if (!Object.keys(out.counts).length && show.id) {
-        const seasons = await getJson(`${config.art.tvmazeUrl}/shows/${show.id}/seasons`).catch(() => [])
+        const seasons = await tvmazeGet(`/shows/${show.id}/seasons`).catch(() => [])
         for (const x of Array.isArray(seasons) ? seasons : []) if (x.number >= 1 && x.episodeOrder > 0) out.counts[x.number] = x.episodeOrder
       }
       const net = show.webChannel?.name ?? show.network?.name ?? null

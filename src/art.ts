@@ -6,6 +6,7 @@ import { mkdirSync, existsSync } from 'node:fs'
 import { writeFile, rename, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { config } from './config.ts'
+import { tvmazeGet } from './tvmaze.ts'
 import { db, now } from './db.ts'
 import { getDetails, youtubeId } from './details.ts'
 
@@ -102,10 +103,9 @@ async function lookupFallback(seriesId: number): Promise<{ poster: string | null
   }
   if ((!poster || !banner) && config.art.tvmazeUrl) {
     try {
-      const base = config.art.tvmazeUrl
       const q = t.tvdb_id ? `lookup/shows?thetvdb=${t.tvdb_id}` : /^tt\d+$/.test(t.imdb_id ?? '') ? `lookup/shows?imdb=${t.imdb_id}` : `singlesearch/shows?q=${encodeURIComponent(t.series)}`
-      let show = await getJson(`${base}/${q}`).catch(() => null)
-      if (!show?.image && t.tvdb_id) show = await getJson(`${base}/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null)
+      let show = await tvmazeGet(`/${q}`).catch(() => null)
+      if (!show?.image && t.tvdb_id) show = await tvmazeGet(`/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null)
       const img = show?.image?.original ?? show?.image?.medium
       if (!poster && typeof img === 'string') poster = img.replace(/^http:\/\/static\.tvmaze\.com/, 'https://static.tvmaze.com')
     } catch (e: any) { console.warn(`[art] TVmaze lookup for series ${seriesId}: ${e.message}`) }
