@@ -153,4 +153,20 @@ test('a download starting puts the show back on the listings', async () => {
   assert.ok(homeRows(body).has(DEAD) || ids(body.ready).has(DEAD), 'the show is back once its file is on the box')
 })
 
+test('a show the person has finished is not "ready to watch", even while a copy is still seeding', async () => {
+  // Remove watched takes only what has met BTN's seeding goal; an episode still seeding keeps its download row, and that row
+  // used to keep the finished show in the Queue.
+  const FIN = 91201
+  NAMES[FIN] = 'Finished Show'
+  show(FIN, { seeders: 3, onBox: true })
+  db.prepare('INSERT OR REPLACE INTO my_list (user_id, series_id, added_at) VALUES (1,?,?)').run(FIN, now())
+  db.prepare(`INSERT INTO interests (user_id, torrent_id, file_index, file_name, created_at, updated_at, position, duration, watched_at)
+    VALUES (1,?,0,'Finished.Show.S01E01.mkv',?,?,1400,1400,?)`).run(FIN, now(), now(), now())
+  const { catalogChanged } = await import('../src/seasons.ts')
+  catalogChanged()
+  const body = await get('/api/home')
+  assert.ok(!ids(body.ready).has(FIN), 'a finished show is not offered as ready to watch')
+  assert.ok(!(body.sections ?? []).some((x: any) => x.series.some((t: any) => t.id === FIN)), 'nor as a pick')
+})
+
 after(async () => { await app.close() })
