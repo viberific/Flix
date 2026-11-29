@@ -170,4 +170,15 @@ test('a show the person has finished is not "ready to watch", even while a copy 
   assert.ok(!(body.sections ?? []).some((x: any) => x.series.some((t: any) => t.id === FIN)), 'nor as a pick')
 })
 
+test('the download plan says what a request would fetch and what it needs, before anything starts', async () => {
+  const plan = await get(`/api/series/${LIVE}/download-plan`)
+  assert.equal(plan.episodes, 1, 'one episode to fetch')
+  assert.equal(plan.bytes, 1_000_000_000, 'and its release is what it needs')
+  assert.deepEqual(plan.seasons.map((s: any) => [s.season, s.episodes, s.bytes]), [[1, 1, 1_000_000_000]])
+  assert.ok(plan.space === null || (typeof plan.space.room === 'number' && plan.space.room >= 0), 'the room is a number, or unknown')
+  // an episode that is already on the box needs no new space
+  const here = await get(`/api/series/${LOCAL}/download-plan`)
+  assert.equal(here.bytes, 0, 'what is already downloaded costs nothing')
+})
+
 after(async () => { await app.close() })

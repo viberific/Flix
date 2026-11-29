@@ -630,10 +630,50 @@ app.post('/api/prefetch', auth, async (req) => {
 })
 
 /**
- * "Download all seasons": put every episode that can be played on the server's disk now, for this person, instead of one at
- * a time as they are watched. One start per torrent (a season pack already brings all of its files), the unwatched ones
- * only, one after the other so BTN and the disk are not hit all at once. The disk guard in ensureAdded still applies, so a
- * nearly full disk refuses the rest rather than filling up. Answers at once with what will be queued; it carries on behind.
+ * What a download request would fetch, worked out once for the sheet's sizes and for the request itself, so what the page warns about
+ * and what the server refuses cannot disagree. One torrent per start (a season pack already brings all of its files, and counts in
+ * full, as it is fetched whole), the unwatched, playable episodes only, and nothing already on the box. `bytes` is what is not
+ * already in the download engine: a torrent that is there needs no new space.
+ */
+function downloadPlan(id: number, uid: number, pick: { season?: number | null; label?: string } = {}) {
+  const only = pick.season !== undefined
+  const todo = new Map<number, { label: string; isPack: boolean; episode: number | null; season: number | null; bytes: number }>()
+  const seasons = new Map<string, { season: number | null; episodes: number; torrents: Set<number> }>()
+  let episodes = 0
+  for (const e of buildEpisodes(id, uid)) {
+    if (!e.available || e.watched) continue
+    if (only && (e.season ?? null) !== pick.season) continue
+    if (typeof pick.label === 'string' && e.label !== pick.label) continue // one episode: its own download button
+    episodes++
+    const k = String(e.season ?? 'x')
+    const sn = seasons.get(k) ?? seasons.set(k, { season: e.season ?? null, episodes: 0, torrents: new Set() }).get(k)!
+    sn.episodes++; sn.torrents.add(e.torrentId)
+    if (!todo.has(e.torrentId)) {
+      const here = !!db.prepare("SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'").get(e.torrentId)
+      const size = Number((db.prepare('SELECT size FROM releases WHERE torrent_id = ?').get(e.torrentId) as { size: number } | undefined)?.size ?? 0)
+      todo.set(e.torrentId, { label: e.label, isPack: e.isPack, episode: e.episode, season: e.season ?? null, bytes: here ? 0 : size })
+    }
+  }
+  const per = [...seasons.values()].map((sn) => ({ season: sn.season, episodes: sn.episodes, bytes: [...sn.torrents].reduce((n, t) => n + (todo.get(t)?.bytes ?? 0), 0) }))
+  return { todo, episodes, bytes: [...todo.values()].reduce((n, t) => n + t.bytes, 0), seasons: per }
+}
+const spaceNow = () => { const d = diskInfo(); return d ? { free: d.free, total: d.total, floor: freeFloor(d), room: Math.max(0, d.free - freeFloor(d)) } : null }
+const niceGb = (b: number) => (b >= 1e11 ? `${Math.round(b / 1e9)} GB` : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`)
+
+/** What each season (and the whole show) would take, and how much room the server has: the Download sheet's sizes and its space warning. */
+app.get('/api/series/:id/download-plan', auth, async (req) => {
+  const id = Number((req.params as any).id)
+  if (!canViewSeries(req.user, id)) throw notFound()
+  const plan = downloadPlan(id, req.user!.id)
+  return { episodes: plan.episodes, bytes: plan.bytes, seasons: plan.seasons, space: spaceNow() }
+})
+
+/**
+ * "Download": put the episodes that can be played on the server's disk now, for this person, instead of one at a time as they are
+ * watched -- the whole show, one season (`season`), or one episode (`season` and `label`). One start per torrent, one after the
+ * other so BTN and the disk are not hit all at once. The whole request is checked against the room there is BEFORE anything
+ * starts: it used to answer "ok" and then have each torrent refused, one by one, in the log, with the page saying "Downloading".
+ * Answers at once with what will be queued; it carries on behind.
  */
 app.post('/api/series/:id/download-all', auth, async (req) => {
   const id = Number((req.params as any).id)
@@ -642,23 +682,20 @@ app.post('/api/series/:id/download-all', auth, async (req) => {
   const uid = req.user!.id
   // With a "season" in the body (null for a show with no seasons) only that season is fetched; without one, every season.
   const body = (req.body ?? {}) as { season?: number | null; label?: string }
-  const only = body.season !== undefined
-  const todo = new Map<number, { label: string; isPack: boolean; episode: number | null }>()
-  let episodes = 0
-  for (const e of buildEpisodes(id, uid)) {
-    if (!e.available || e.watched) continue
-    if (only && (e.season ?? null) !== body.season) continue
-    if (typeof body.label === 'string' && e.label !== body.label) continue // one episode: its own download button
-    episodes++
-    if (!todo.has(e.torrentId)) todo.set(e.torrentId, { label: e.label, isPack: e.isPack, episode: e.episode })
-  }
+  const plan = downloadPlan(id, uid, body)
+  const sp = spaceNow()
+  if (sp && plan.bytes > 0 && plan.bytes > sp.room)
+    throw Object.assign(new Error(sp.room <= 0
+      ? 'The server is out of storage right now, so this can’t start. Ask the person who runs Flix to free up some space.'
+      : `Not enough room: this needs about ${niceGb(plan.bytes)} and the server has about ${niceGb(sp.room)} to spare. Choose less, or ask the person who runs Flix to free up some space.`), { statusCode: 507 })
+  const { todo, episodes } = plan
   void (async () => {
     for (const [torrentId, e] of todo) {
       try { await startPlayback(uid, torrentId, undefined, { episodeLabel: e.isPack && e.episode === null ? undefined : e.label }) } // an explicit request, so it is held like a pressed Play, not lapsed like an automatic one
       catch (err: any) { if (err.message !== 'already finished') console.log(`[download-all] ${id}: ${err.message}`) }
     }
   })()
-  return { ok: true, episodes, torrents: todo.size }
+  return { ok: true, episodes, torrents: todo.size, bytes: plan.bytes }
 })
 
 /**

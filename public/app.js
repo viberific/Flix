@@ -516,6 +516,7 @@ function downloadSheet({ seriesId, name, season }) {
     m.innerHTML = `<div class="pin-box dl-sheet" role="dialog" aria-modal="true" aria-labelledby="dst">
       <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it ready, so episodes start instantly.</span></div></div>
       <div class="dl-opts" id="dopts" role="group" aria-label="What to download"><div class="dl-load">Checking what is available…</div></div>
+      <div class="dl-warn" id="dwarn" role="status" hidden></div>
       <div class="row-form"><button type="button" class="btn" id="pc">Cancel</button><button type="button" class="btn primary" id="pok" disabled>Download</button></div></div>`
     document.body.appendChild(m)
     const end = (v) => { m.remove(); done(v) }
@@ -523,8 +524,11 @@ function downloadSheet({ seriesId, name, season }) {
     $('#pc', m).onclick = () => end(0)
     m.addEventListener('click', (e) => { if (e.target === m) end(0) })
     const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>'
-    api(`/api/series/${seriesId}`).then((d) => {
+    Promise.all([api(`/api/series/${seriesId}`), api(`/api/series/${seriesId}/download-plan`).catch(() => null)]).then(([d, plan]) => {
       if (!m.isConnected) return
+      const space = plan?.space ?? null                                   // what the server has to spare, or null when it cannot say
+      const bytesOf = (k) => (plan?.seasons ?? []).find((x) => String(x.season ?? 'x') === String(k))?.bytes ?? 0
+      const size = (b) => (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
       const by = new Map()
       for (const e of d.episodes ?? []) { const k = e.season ?? 'x'; (by.get(k) ?? by.set(k, []).get(k)).push(e) }
       const rows = [...by.entries()].sort((a, b) => (a[0] === 'x' ? 1e9 : a[0]) - (b[0] === 'x' ? 1e9 : b[0])).map(([k, list]) => ({
@@ -537,17 +541,26 @@ function downloadSheet({ seriesId, name, season }) {
       const sel = new Set(season !== undefined && pickable.some((r) => r.k === (season ?? 'x')) ? [season ?? 'x'] : pickable.map((r) => r.k))
       const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
       const note = (r) => !r.todo ? (r.ready ? 'All ready to watch' : r.watched ? 'All watched' : 'Not available yet')
-        : [eps(r.total), r.ready ? `${r.ready} ready` : '', r.going ? `${r.going} on the way` : '', `${r.todo} to download`].filter(Boolean).join(' · ')
+        : [eps(r.total), r.ready ? `${r.ready} ready` : '', r.going ? `${r.going} on the way` : '', `${r.todo} to download`, bytesOf(r.k) > 0 ? `~${size(bytesOf(r.k))}` : ''].filter(Boolean).join(' · ')
       const multi = rows.length > 1
       const opt = (k, title, sub, on, off) => `<button type="button" class="dl-opt${on ? ' on' : ''}" data-k="${k}" aria-pressed="${on}"${off ? ' disabled' : ''}><span class="dl-ck">${tick}</span><span class="dl-t"><b>${title}</b><small>${sub}</small></span></button>`
       const draw = () => {
         const all = pickable.length > 0 && pickable.every((r) => sel.has(r.k))
-        $('#dopts', m).innerHTML = (multi ? opt('all', 'Whole show', pickable.length ? `${rows.length} seasons · ${eps(pickable.reduce((n, r) => n + r.todo, 0))} to download` : 'Everything is already here', all, !pickable.length) : '')
+        $('#dopts', m).innerHTML = (multi ? opt('all', 'Whole show', pickable.length ? `${rows.length} seasons · ${eps(pickable.reduce((n, r) => n + r.todo, 0))} to download${plan?.bytes > 0 ? ` · ~${size(plan.bytes)}` : ''}` : 'Everything is already here', all, !pickable.length) : '')
           + rows.map((r) => opt(r.k, r.name, note(r), sel.has(r.k), !r.todo)).join('')
         const n = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + r.todo, 0)
+        const need = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + bytesOf(r.k), 0)
+        // The room the server has: the choice is held to it here, and the server holds the request to it again.
+        const out = space && need > 0 && need > space.room
+        const tight = space && need > 0 && !out && need > space.room * 0.6
+        $('#dwarn', m).innerHTML = !space || !need ? '' : out
+          ? (space.room <= 0 ? 'The server is out of storage right now, so nothing new can download until some is freed.' : `This needs about ${size(need)} but the server only has about ${size(space.room)} to spare. Choose less.`)
+          : tight ? `That is most of the room left: about ${size(space.room - need)} will be free afterwards.` : ''
+        $('#dwarn', m).className = 'dl-warn' + (out ? ' bad' : tight ? ' warn' : '')
+        $('#dwarn', m).hidden = !(out || tight)
         const ok = $('#pok', m)
-        ok.disabled = !n
-        ok.textContent = !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
+        ok.disabled = !n || out
+        ok.textContent = out ? (space.room <= 0 ? 'No space left' : 'Not enough space') : !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
           : all && multi ? `Download whole show · ${eps(n)}` : sel.size === 1 && multi ? `Download ${pickable.find((r) => sel.has(r.k)).name} · ${eps(n)}` : `Download ${eps(n)}`
         $('#dopts', m).querySelectorAll('.dl-opt').forEach((b) => b.onclick = () => {
           if (b.dataset.k === 'all') { if (all) sel.clear(); else pickable.forEach((r) => sel.add(r.k)) }
@@ -651,7 +664,7 @@ function rowShell(inner, cls = '', attrs = '') {
 }
 const rowOf = (items, html) => rowShell(items.map(html).join(''))
 
-/* ---------- the Queue: what to resume and what is downloaded, then your list and what to add next ---------- */
+/* ---------- the Queue: what to resume, what is downloaded, and what to watch next ---------- */
 /** The show to resume, wide: its banner (its poster when it has none), a play button, and how much is left. */
 const wideTile = (c, i) => {
   const left = c.next ? 'Up next' : `${Math.max(1, Math.ceil(((c.duration || 0) - (c.position || 0)) / 60))} min left`
@@ -707,12 +720,6 @@ function wireRows(root) {
   })
   root.querySelectorAll('.tile[data-s]').forEach((b) => b.onclick = () => go(`#/play/${b.dataset.s}/${b.dataset.season || 'x'}/${encodeURIComponent(b.dataset.label)}`))
 }
-
-/**
- * The Queue's buttons. + puts a suggestion on My List and slides it across into the list while the next pick fills in behind
- * it; the check takes a show back off and sends it to the front of the suggestions. The server is asked first, so a card never
- * moves for a change that did not happen. Cards are moved, never redrawn, so the highlight a remote has on one is kept.
- */
 
 /* ---------- the soft "Leaving soon" prompt ---------- */
 const LP_KEY = 'flix.leaving.asked'
@@ -792,7 +799,7 @@ async function homeView(q, local = false) {
     html += '<div class="pad">'
     if (lpShow.length) html += leavingPrompt(lpShow)
     // The featured show is never one being resumed (the server keeps it out), so every show to resume is in this row.
-    // Resume and Ready to Watch are one rail, My List and the picks the one under it (see queueOf); without a Queue the picks keep their own row.
+    // Keep watching, Ready to watch and the picks are a rail each (see queueOf); without a Queue the picks keep their own row.
     const queue = q ? null : queueOf(items, home)
     if (queue) html += queueHtml(queue)
     // Whatever the Queue holds (or could fill in with) is drawn nowhere else on the screen: not in Leaving soon, not in Discover.
@@ -1305,7 +1312,7 @@ async function seriesView(id) {
       paint(); paintSum()
     })
     const hp = $('#hp'); if (hp) hp.onclick = () => go1(hero)
-    // A remote has nothing to point at on a page that has just drawn, so Play (else My List) is already highlighted: one
+    // A remote has nothing to point at on a page that has just drawn, so Play (else Download) is already highlighted: one
     // press of OK starts the show, and the first arrow press moves from somewhere real rather than from a guess.
     if (isTv && !document.activeElement?.closest?.('#app, main')) (hp || $('#sdl'))?.focus({ preventScroll: true })
     const tu = $('#tu'), td = $('#td')
@@ -2312,7 +2319,7 @@ function playView(seriesId, season, label) {
      * glass card, and a line of tips that turns over every eight seconds. Everything here is a still picture and text; only
      * opacity changes, so it costs a television nothing.
      */
-    const TIPS = ['Hold ← or → on the picture to scrub with thumbnails.', 'Add a show to My List and it tells you when a new episode arrives.', 'Captions are on by default. Turn them off from the player.', 'The next episode is queued up while this one plays.', 'Flix keeps what you have watched, so you can pick up on any screen.']
+    const TIPS = ['Hold ← or → on the picture to scrub with thumbnails.', 'Open a show and tap the arrow on an episode to have it ready before you sit down.', 'Captions are on by default. Turn them off from the player.', 'The next episode is queued up while this one plays.', 'Flix keeps what you have watched, so you can pick up on any screen.']
     let tipT = null
     function startWhileYouWait() {
       const w = $('#pwhile'); if (!w || !play) return
@@ -4243,7 +4250,7 @@ async function downloadsView(offline = false) {
       const bySeries = new Map()
       for (const m of list) { if (!bySeries.has(m.seriesId)) bySeries.set(m.seriesId, { name: m.seriesName, eps: [] }); bySeries.get(m.seriesId).eps.push(m) }
       app.innerHTML = `<div class="pad page-top"><h1 class="stitle">Saved on this device</h1>
-        <p class="dim" style="margin:4px 0 18px">${offline ? 'Flix can’t be reached, so this is what is saved on this device.' : 'Saved on this device in 1080p or lower, to watch without a connection.'}${space && list.length ? ` Using ${mb(space.used)}.` : ''}</p>
+        <p class="dim" style="margin:4px 0 18px">${offline ? 'Flix can’t be reached, so this is what is saved on this device.' : 'In 1080p or lower, to watch without a connection.'}${space && list.length ? ` Using ${mb(space.used)}.` : ''}</p>
         ${offline ? '<div class="notice" role="status">You’re offline. <button class="btn" id="rt" style="margin-left:8px;padding:6px 14px">Try to reconnect</button></div>' : ''}
         ${list.length ? [...bySeries.values()].map((g) => `<h2 class="sec">${esc(g.name || 'Show')}</h2><div class="eps">${g.eps.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })).map((m) => `
           <div class="ep dl-item" data-id="${esc(m.id)}" role="button" tabindex="0"><span class="thumb"><img class="fade" src="${dl.imgUrl(m.id)}" alt="" onload="this.classList.add('in')" onerror="this.remove()"><span class="play">${I.play}</span>${m.position > 30 && !m.watched ? `<span class="bar"><b style="width:${pct(m.position, m.duration)}%"></b></span>` : ''}</span>
