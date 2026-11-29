@@ -163,7 +163,7 @@ test('the card waits five seconds, then grows in its own row to a 16:9 box as ta
     assert.equal(s.posterW, 448, 'the picture fills the card')
     assert.equal(s.posterH, 252, 'and is still exactly as tall as the poster it was, so the row does not grow')
     assert.equal(s.rowH, before.rowH, `the row never changes height (${before.rowH}px -> ${s.rowH}px)`)
-    assert.match(s.posterRatio ?? '', /16\s*\/\s*9/, 'the box is 16:9: ' + s.posterRatio)
+    assert.ok(Math.abs(s.posterW / s.posterH - 16 / 9) < 0.01, `the box is 16:9 (${s.posterW}x${s.posterH})`)
     assert.equal(s.posterFit, 'cover', 'the still crops into the wider box rather than squashing')
     assert.ok(s.stage, 'a stage in the tile: ' + JSON.stringify(s))
     assert.ok(s.stub, 'the stub player is in use: ' + JSON.stringify(s))
@@ -211,6 +211,28 @@ test('a wide card in the Queue grows to a 16:9 box of its own, not to a poster\'
   } finally { await p.close() }
 })
 
+test('a plain Queue card (Ready to watch) grows to the same 16:9 box, not to a sliver', { skip }, async () => {
+  const p = await page()
+  try {
+    // The regression: --pv-w was set on .tile and .qcard.wide only, so a plain .qcard grew to var() of nothing, fell back to
+    // its content's width and shrank to 68 x 38 on the television instead of opening out.
+    await p.evaluate(() => {
+      const w = document.createElement('div')
+      w.className = 'rowwrap'
+      w.innerHTML = '<div class="row-scroll qgrid"><div class="qcard" data-id="501"><a class="tile rise" href="#/series/501"><div class="poster ph" style="--h:200"><img class="fade in" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></div><div class="tt">Show 501</div></a></div><div class="qcard" data-id="502"><a class="tile rise" href="#/series/502"><div class="poster"></div><div class="tt">Show 502</div></a></div></div>'
+      document.querySelector('#app')!.prepend(w)
+      ;(w.querySelector('.tile') as HTMLElement).focus()
+    })
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
+    await p.waitForTimeout(600)
+    const s = await snap(p)
+    const card = await p.evaluate(() => (document.activeElement!.parentElement as HTMLElement).offsetWidth)
+    assert.equal(card, 448, 'the card itself is 448 wide')
+    assert.equal(s.width, 448, 'and the tile fills it')
+    assert.equal(s.posterH, 252, 'as tall as the poster was')
+  } finally { await p.close() }
+})
+
 test('the picture is really shown once the player is playing, and the poster is what it grows out of', { skip }, async () => {
   const p = await page(1)
   try {
@@ -242,6 +264,34 @@ test('it contracts to poster size when the trailer ends', { skip }, async () => 
     assert.equal(s.posterH, 252, 'and a 252 px tall picture')
     assert.equal(s.rowH, beforeRow, 'the row is the height it was')
     assert.ok(s.posterVisible, 'the artwork is what is left')
+  } finally { await p.close() }
+})
+
+test('a Queue card never changes the row\'s height while it grows or comes back -- no bounce', { skip }, async () => {
+  const p = await page(1)
+  try {
+    // A .qcard animates its own width (.3s); given its 2:3 shape back while still 448 wide, the picture was 672 tall for a
+    // moment on every close and the row and everything under it jumped down and back up.
+    await p.evaluate(() => {
+      const w = document.createElement('div')
+      w.className = 'rowwrap'
+      w.innerHTML = '<div class="row-scroll qgrid">' + [501, 502, 503].map((id) => `<div class="qcard" data-id="${id}"><a class="tile" href="#/series/${id}"><div class="poster"></div><div class="tt">Show ${id}</div></a></div>`).join('') + '</div>'
+      document.querySelector('#app')!.prepend(w)
+      ;(w.querySelector('.tile') as HTMLElement).focus()
+    })
+    const rowH = await p.evaluate(() => (document.querySelector('#app .qgrid') as HTMLElement).offsetHeight)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.waitForTimeout(500)
+    // A string, not a function: tsx wraps named functions in a __name() helper the page does not have (see snap).
+    const heights: number[] = await p.evaluate(`new Promise((done) => {
+      const row = document.querySelector('#app .qgrid'), out = [], t0 = performance.now()
+      window.__ytFire(0)
+      const tick = () => { out.push(row.offsetHeight, row.querySelector('.poster').offsetHeight); if (performance.now() - t0 < 700) requestAnimationFrame(tick); else done(out) }
+      requestAnimationFrame(tick)
+    })`)
+    const rows = heights.filter((_, i) => i % 2 === 0), posters = heights.filter((_, i) => i % 2 === 1)
+    assert.ok(rows.every((h) => h === rowH), `the row stays ${rowH} px on every frame: ${[...new Set(rows)].join(', ')}`)
+    assert.ok(posters.every((h) => h === 252), `and the picture 252 px: ${[...new Set(posters)].join(', ')}`)
   } finally { await p.close() }
 })
 
@@ -282,5 +332,17 @@ test('a refused embed falls back to the artwork, and the refusal is recorded', {
     const refused = diags.filter((d) => d?.ctx?.code === 150)
     assert.deepEqual(refused.map((d) => d?.ctx?.video), ['vid1', 'vid2'], 'one line per attempt, each naming its video')
     assert.equal(refused[0].ctx?.where, 'preview')
+  } finally { await p.close() }
+})
+
+test('the trailer player tells YouTube which site it is on, and the page sends its origin (no error 153)', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    const got = await p.evaluate(() => ({ vars: (window as any).__ytLast?.opts?.playerVars, origin: location.origin, meta: document.querySelector('meta[name="referrer"]')?.getAttribute('content'), policy: document.referrerPolicy ?? null }))
+    assert.equal(got.vars?.origin, got.origin, 'the player is given the site it is on: ' + JSON.stringify(got.vars))
+    assert.equal(got.vars?.widget_referrer, got.origin + '/')
+    assert.equal(got.meta, 'strict-origin-when-cross-origin', 'the page itself says to send its origin')
   } finally { await p.close() }
 })

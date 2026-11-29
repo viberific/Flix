@@ -71,6 +71,9 @@ app.setErrorHandler((err: any, req: any, reply) => {
 const QUIET_4XX = new Set([401])
 const LONG_BY_DESIGN = /\/(raw|offline\/file)(\?|$)|\/api\/(events|art)\//
 app.addHook('onSend', async (req: any, reply, payload) => {
+  // The origin, and only the origin, goes out with requests to other sites: YouTube's embedded player refuses to play
+  // (error 153) when no Referer arrives, and a proxy in front of Flix (Umbrel's) may otherwise set a stricter policy.
+  if (!reply.getHeader('referrer-policy')) reply.header('referrer-policy', 'strict-origin-when-cross-origin')
   if (reply.statusCode >= 400 && typeof payload === 'string' && payload.length < 2000) req.flixBody = payload
   return payload
 })

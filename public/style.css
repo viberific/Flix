@@ -125,7 +125,11 @@ img.fade.in { opacity: 1; }
 @media (hover: none) and (pointer: coarse) {
   html:not(.tv) .row-scroll { scroll-snap-type: none; scroll-behavior: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
   html:not(.tv) .tile { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  /* A held finger lands on the link, never on the picture in it: Chrome on Android picks a held image up to drag it, and
+     that drag cancels the touch, which is how holding a show used to do nothing at all. */
+  html:not(.tv) .tile img { pointer-events: none; }
 }
+.tile img { -webkit-user-drag: none; }
 .arrow { position: absolute; top: 38%; z-index: 5; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter: blur(8px);
   display: grid; place-items: center; opacity: 0; transition: opacity .3s, transform .25s var(--ease); }
 .rowwrap:hover .arrow:not(.off) { opacity: 1; } .arrow.off { pointer-events: none; } .arrow:hover { transform: scale(1.1); } .arrow:active { transform: scale(.94); } .arrow.l { left: -14px; } .arrow.r { right: -14px; }
@@ -1322,7 +1326,16 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 /* Grown, a card is a 16:9 box exactly as tall as a poster was: 448 x 252 is 16/9, and 252 is what the poster was, so the
    row's height never changes and the tiles beside it only shift sideways. A wide card is 16:9 to begin with, so it gets its
    own grown width and its own height (450 x 253) rather than the poster's. */
+/* The Queue's card carries the width, so it needs the grown width too: without it a plain Queue card (Ready to watch) grew to
+   var() of nothing, fell back to its content's width and shrank to a 68 px sliver instead of opening out. */
+.qcard { --pv-w: 448px; }
 .tile.wide, .qcard.wide { --pv-w: 450px; }
+/* On a phone a poster is 134 x 201, so its 16:9 box is 357 wide: still as tall as the poster, and narrower than the screen.
+   A wide card there is already 16:9 (246 px), so it keeps its size and the trailer plays in it as it is. */
+@media (max-width: 640px) {
+  .tile, .qcard { --pv-w: 357px; }
+  .tile.wide, .qcard.wide { --pv-w: 246px; }
+}
 .tile.pv-grow, .qcard.pv-grow { width: var(--pv-w); }
 /* The Queue sizes its card, not the tile (168 for a poster, 300 for a wide one, 134 and 246 on a phone): these win on
    specificity, so the grown width holds there too and never depends on where in this file a rule happens to sit. */
@@ -1331,7 +1344,10 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 .qcard { transition: width .3s var(--ease); }
 .qcard > .tile.pv-grow { width: 100%; } /* the card around it animates instead, so the width grows once and smoothly */
 .tile.pv-grow .poster { aspect-ratio: 16 / 9; }
-.tile.pv-grow .poster img { object-fit: cover; } /* the still crops to the wider box rather than squatting in it */
+.tile.pv-grow .poster img { object-fit: cover; }
+/* A poster card's picture stays exactly as tall as it was (--pv-h, measured in app.js) while its width grows and while it
+   comes back: only the width ever animates, so the row and the rows under it never move up or down. */
+.tile.pv-hold .poster { aspect-ratio: auto; height: var(--pv-h); } /* the still crops to the wider box rather than squatting in it */
 .row-scroll.pv-row { scroll-snap-type: none; }
 .pv-stage { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: transparent; z-index: 2; }
 .pv-stage > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0; transition: opacity .45s ease; }
