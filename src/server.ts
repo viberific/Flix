@@ -8,7 +8,7 @@ import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
 import { createInvite, createUser, hasPin, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, isChild, hasPassword } from './auth.ts'
-import { RATINGS, META_JOIN, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
+import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
@@ -32,7 +32,7 @@ import { parseEpisodeTag } from './btn/parse.ts'
 import { artPathSql, getArt, getCastPhoto, getPosterThumb, getStill, POSTER_WIDTHS } from './art.ts'
 import { episodeInfoFor, queueEpisodeInfo } from './episodeinfo.ts'
 import { buildEpisodes, continueWatching, currentEpisode, episodeOfFile } from './episodes.ts'
-import { catalogChanged, listable, seasonsOf, unsyncedCount } from './seasons.ts'
+import { catalogChanged, listable, releasesVersion, seasonsOf, unsyncedCount } from './seasons.ts'
 import { unplayableSeries, unavailableSeries } from './candidates.ts'
 import { hiddenList, hiddenSeries, hiddenShows, hideSeries, unhideSeries } from './hidden.ts'
 import { ensurePackFiles } from './packs.ts'
@@ -213,6 +213,42 @@ const auth = { preHandler: requireUser }
 const seriesCols = `series_id AS id, series AS name, ${artPathSql('series_poster', 'poster', 'poster')}, ${artPathSql('series_banner', 'banner', 'banner')},
   COUNT(*) AS releases, MAX(time) AS latest`
 
+/**
+ * Every show once, newest upload first, with its genres: the home screen's starting point. Grouping every release row is
+ * a scan of the whole table (~4 KB a row, about half a gigabyte on the box), and Home used to run it on every load, so
+ * it is kept until a release row is written (releasesVersion). Ratings are not part of it: they change on their own as
+ * lookups finish, and are joined from the small series_meta table on every call (homeRows).
+ */
+let showsCache: { v: number; rows: any[] } | null = null
+function allShows(): any[] {
+  const v = releasesVersion()
+  if (showsCache?.v !== v) showsCache = { v, rows: db.prepare(`SELECT ${seriesCols}, MAX(genres) AS genres FROM releases GROUP BY series_id ORDER BY latest DESC`).all() as any[] }
+  return showsCache.rows
+}
+/** allShows() with each show's rating and score, keeping only the ratings this viewer may see (ratingClause, in this process). */
+function homeRows(u: Parameters<typeof canView>[0]): any[] {
+  const meta = new Map((db.prepare('SELECT series_id, rating, imdb_score FROM series_meta').all() as any[]).map((m) => [m.series_id, m]))
+  const out: any[] = []
+  for (const r of allShows()) {
+    const m = meta.get(r.id)
+    const rating = m?.rating ?? 'Unrated'
+    if (canView(u, rating)) out.push({ ...r, rating, score: m?.imdb_score ?? null })
+  }
+  return out
+}
+/**
+ * The most peers BTN last reported on any live, seeded release of each show, counting only reports from the last week:
+ * what the Queue's suggestions lead with. Another scan of every release row, so it is kept until a release row is
+ * written, and for a minute at most so the week's window moves on.
+ */
+let peersCache: { v: number; at: number; map: Map<number, number> } | null = null
+function peersByShow(): Map<number, number> {
+  const v = releasesVersion()
+  if (peersCache?.v !== v || peersCache.at < Date.now() - 60_000)
+    peersCache = { v, at: Date.now(), map: new Map((db.prepare(`SELECT series_id AS id, MAX(leechers) AS n FROM releases WHERE leechers > 0 AND COALESCE(seeders, 0) > 0 AND fetched_at > ? AND dead_at IS NULL GROUP BY series_id`).all(now() - 7 * 86400) as { id: number; n: number }[]).map((r) => [r.id, r.n])) }
+  return peersCache.map
+}
+
 const notFound = (m = 'Series not found') => Object.assign(new Error(m), { statusCode: 404 })
 
 /** Only shows whose first season is complete are listed; see seasons.ts. */
@@ -333,13 +369,14 @@ app.get('/api/series/:id', auth, async (req) => {
   if (!have || !synced) await sync
   if (!seasonsOf(id)) throw notFound('This show is not available yet')
   queueRating(id) // no-op when its rating and score are recent; otherwise the next visit shows the IMDb score
-  // Reading a season pack's .torrent can be slow; the page does not wait on it past a few seconds (it carries on in the background).
-  await Promise.race([ensurePackFiles(id), new Promise((r) => setTimeout(r, 4000))])
+  // Two slow things a first visit gives a moment to, AT ONCE and under one 4-second limit (they used to be waited on one
+  // after the other, up to 8 s): reading a season pack's .torrent for its episode list, and the details lookup, so the
+  // trailer is already there. Whatever is not done by then carries on in the background for the next visit.
+  const packs = ensurePackFiles(id)
+  const looking = Promise.all([queueDetails(id), queueEpisodeInfo(id)])
+  await Promise.race([Promise.all([packs, !getDetails(id) || !episodeInfoFor(id).size ? looking : null]), new Promise((r) => setTimeout(r, 4000).unref())])
   const info = db.prepare(`SELECT ${seriesCols}, MAX(genres) AS genres, MAX(youtube_trailer) AS trailer FROM releases WHERE series_id = ? GROUP BY series_id`).get(id) as any
   if (!info) throw notFound()
-  // First visit: give the lookup a moment so the trailer is already there; otherwise it finishes in the background.
-  const looking = Promise.all([queueDetails(id), queueEpisodeInfo(id)])
-  if (!getDetails(id) || !episodeInfoFor(id).size) await Promise.race([looking, new Promise((r) => setTimeout(r, 4000))])
   const d = getDetails(id)
   db.prepare('UPDATE my_list SET seen_at = ? WHERE user_id = ? AND series_id = ?').run(info.latest, req.user!.id, id) // clears the "new episode" badge
   let genres: string[] = []
@@ -391,10 +428,8 @@ const genresOf = (r: any): string[] => { try { return (JSON.parse(r.genres ?? '[
  * (Netflix, Disney+, Prime Video) are left off the discovery rows; see HIDDEN_STREAMERS in networks.ts. Discovery rows hold ten shows (see home.ts).
  */
 app.get('/api/home', auth, async (req) => {
-  const f = ratingClause(req.user)
   const net = netInfo()
-  const all = (db.prepare(`SELECT ${seriesCols}, MAX(genres) AS genres, MAX(COALESCE(m.m_rating, 'Unrated')) AS rating, MAX(m.m_score) AS score FROM releases ${META_JOIN}releases.series_id
-      WHERE ${f.sql} GROUP BY series_id ORDER BY latest DESC`).all(...f.params) as any[]).filter(isListed).slice(0, 1500)
+  const all = homeRows(req.user).filter(isListed).slice(0, 1500)
   all.forEach((r) => { r.genres = genresOf(r) })
   all.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id))
   const taste = tasteOf(req.user!.id, (id) => all.find((r) => r.id === id)?.genres ?? [])
@@ -443,7 +478,7 @@ app.get('/api/home', auth, async (req) => {
   // and a torrent with a crowd on it is the one that uploads. Only a show somebody could actually start (a seeder, or one the
   // viewer has not begun or finished) qualifies, and BTN's count is ignored once it is a week old. These shows are held
   // back from every other row so none is drawn twice.
-  const peers = new Map((db.prepare(`SELECT series_id AS id, MAX(leechers) AS n FROM releases WHERE leechers > 0 AND COALESCE(seeders, 0) > 0 AND fetched_at > ? AND dead_at IS NULL GROUP BY series_id`).all(now() - 7 * 86400) as { id: number; n: number }[]).map((r) => [r.id, r.n]))
+  const peers = peersByShow()
   // (Only for a viewer who has a Queue to put them in; see queueOf in app.js.)
   const hasQueue = resume.size > 0 || myList.length > 0 || ready.length > 0
   const grab = !hasQueue ? [] : pickable.filter((r) => peers.has(r.id) && !taken.has(r.id) && !started.has(r.id) && !finished.has(r.id) && !taste.hidden.has(r.id) && !isHiddenService(net.get(r.id)?.streamer))
@@ -1669,6 +1704,8 @@ export async function start() {
     else app.log.fatal(`Could not start the web server: ${e.message}`)
     process.exit(1)
   }
+  // Work out the cached listings now rather than on the first person's Home: building them reads every release row.
+  try { listable(); unavailableSeries(); hiddenShows(); allShows(); peersByShow() } catch (e: any) { app.log.warn(`could not warm the listings: ${e.message}`) }
   startCrawler()
   startNetworkCrawler()
   startRatingSweeper() // the shows nobody has opened a page for get their score in the background, inside OMDb's daily cap

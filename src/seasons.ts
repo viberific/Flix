@@ -55,17 +55,44 @@ export const NET_VER = 4
 
 let version = 0
 let cache: { v: number; map: Map<number, Map<number, SeasonSource>> } | null = null
-/** Call whenever releases, sync state or what we know about a show change, so the next listing recomputes. */
-export const catalogChanged = () => { version++ }
-/** The catalog's revision: anything caching an answer about releases keys on this and recomputes when it moves. */
+/** The version of the last change that named no shows: everything cached before it has to be worked out again in full. */
+let fullAt = 0
+/** The version at which each show last changed, for a change that named its shows. */
+const changedAt = new Map<number, number>()
+/**
+ * Call whenever releases, sync state or what we know about a show change, so the next listing recomputes.
+ *
+ * Pass the shows it touched when that is known. The network crawler reads one show every two seconds, and a change with
+ * no shows named makes every cache keyed on the catalog version rescan every release row (~0.5 s on a fast machine, far
+ * more on the box) -- which the next Home or show page then sat through. A named change lets those caches redo only
+ * the shows in it (see changedSince).
+ */
+export const catalogChanged = (seriesIds?: Iterable<number | null | undefined>) => {
+  version++
+  if (!seriesIds) { fullAt = version; return }
+  for (const id of seriesIds) if (id != null) changedAt.set(id, version)
+}
+/** Past this many shows, a whole rescan is about as quick as redoing them one at a time. */
+const PATCH_MAX = 200
+/**
+ * The shows that changed after version `v`, for a cache to redo just those; null when it has to start again in full
+ * (a change that named no shows came after `v`, or too many shows changed to be worth patching).
+ */
+export function changedSince(v: number): Set<number> | null {
+  if (fullAt > v) return null
+  const out = new Set<number>()
+  for (const [id, at] of changedAt) if (at > v && out.add(id).size > PATCH_MAX) return null
+  return out
+}
 export const catalogVersion = () => version
 
 let relVersion = 0
-/** Bumped when the release rows themselves are written (see storeTorrents), which is the only thing that changes "the
- *  newest upload per show". Kept apart from catalogChanged so a crawl learning a show's network does not make the
- *  crawler re-read every release row on its next tick. */
+/** Bumped when the release rows themselves are written (see storeTorrents, and markDead in streaming.ts), which is the
+ *  only thing that changes "the newest upload per show". Kept apart from catalogChanged so a crawl learning a show's
+ *  network does not make the crawler re-read every release row on its next tick. */
 export const releasesChanged = () => { relVersion++ }
-/** Released rows' revision, for anything caching an answer built from them (see latestBySeries in networks.ts). */
+/** Released rows' revision, for anything caching an answer built from them (see latestBySeries in networks.ts, and
+ *  allShows / peersByShow in server.ts). */
 export const releasesVersion = () => relVersion
 
 /** True when a show is in English: TMDB's original language, or TVmaze's. A show whose language nobody could tell is let through. */
@@ -79,18 +106,21 @@ export function isAnime(genres: string[], lang?: string | null): boolean {
   const g = genres.map((x) => String(x).trim().toLowerCase())
   return g.includes('anime') || (/^(ja|japanese)$/i.test((lang ?? '').trim()) && g.includes('animation'))
 }
-const genresBySeries = (): Map<number, string[]> => {
+/** A WHERE clause keeping only these ids (one `?` each), or none at all when no ids are given. */
+const whereIn = (col: string, ids: number[] | null) => ids ? ` WHERE ${col} IN (${ids.map(() => '?').join(',')})` : ''
+
+const genresBySeries = (ids: number[] | null = null): Map<number, string[]> => {
   const m = new Map<number, string[]>()
-  for (const r of db.prepare('SELECT series_id, MAX(genres) AS genres FROM releases GROUP BY series_id').all() as any[]) {
+  for (const r of db.prepare(`SELECT series_id, MAX(genres) AS genres FROM releases${whereIn('series_id', ids)} GROUP BY series_id`).all(...(ids ?? [])) as any[]) {
     try { m.set(r.series_id, (JSON.parse(r.genres ?? '[]') as unknown[]).map(String)) } catch { /* none */ }
   }
   return m
 }
 
 /** What the crawler learned per show: its language and how many episodes each season has. Absent = not read yet. */
-function netFacts(): Map<number, { lang: string | null; counts: Map<number, number> }> {
+function netFacts(ids: number[] | null = null): Map<number, { lang: string | null; counts: Map<number, number> }> {
   const m = new Map<number, { lang: string | null; counts: Map<number, number> }>()
-  for (const r of db.prepare('SELECT series_id, lang, season_counts FROM series_net').all() as any[]) {
+  for (const r of db.prepare(`SELECT series_id, lang, season_counts FROM series_net${whereIn('series_id', ids)}`).all(...(ids ?? [])) as any[]) {
     const counts = new Map<number, number>()
     try { for (const [k, v] of Object.entries(JSON.parse(r.season_counts ?? '{}'))) if (Number(v) > 0) counts.set(Number(k), Number(v)) } catch { /* unknown */ }
     m.set(r.series_id, { lang: r.lang, counts })
@@ -105,22 +135,27 @@ function netFacts(): Map<number, { lang: string | null; counts: Map<number, numb
  */
 export function listable(): Map<number, Map<number, SeasonSource>> {
   if (cache?.v === version) return cache.map
+  const only = cache ? changedSince(cache.v) : null
+  const ids = only ? [...only] : null
   const by = new Map<number, SeasonRow[]>()
   // The same rule as isAlive() in pick.ts: a release BTN no longer serves (dead_at) is not alive however many seeders its
   // stale listing still shows, or a dead pack would keep a season on it and lock every episode that whole singles could play.
   for (const r of db.prepare(`SELECT series_id, season, episode, episode_end, is_pack,
         ((dead_at IS NULL AND COALESCE(seeders, 0) > 0) OR EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active')) AS alive FROM releases
-      WHERE series_id IN (SELECT series_id FROM series_sync)`).all() as any[]) {
+      WHERE series_id IN (SELECT series_id FROM series_sync)${ids ? ` AND series_id IN (${ids.map(() => '?').join(',')})` : ''}`).all(...(ids ?? [])) as any[]) {
     const l = by.get(r.series_id) ?? by.set(r.series_id, []).get(r.series_id)!
     l.push({ ...r, alive: !!r.alive })
   }
-  const facts = netFacts()
+  const facts = netFacts(ids)
   let genres: Map<number, string[]> | null = null // read only if a non-English show turns up
-  const map = new Map<number, Map<number, SeasonSource>>()
+  // Only some shows changed: start from the last answer, drop those shows from it and work them out again. A new Map, not
+  // the old one changed in place, so whoever still holds the last answer keeps a consistent one.
+  const map = only ? new Map(cache!.map) : new Map<number, Map<number, SeasonSource>>()
+  for (const id of only ?? []) map.delete(id)
   for (const [id, rows] of by) {
     const f = facts.get(id)
     if (!f) continue
-    if (!isEnglish(f.lang) && !isAnime((genres ??= genresBySeries()).get(id) ?? [], f.lang)) continue
+    if (!isEnglish(f.lang) && !isAnime((genres ??= genresBySeries(ids)).get(id) ?? [], f.lang)) continue
     const s = visibleSeasons(rows, f.counts)
     if (s.has(1)) map.set(id, s)
   }

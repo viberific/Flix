@@ -717,7 +717,9 @@ function wireRows(root) {
     l.onclick = () => sc.scrollBy({ left: -sc.clientWidth * 0.85, behavior: smooth() })
     r.onclick = () => sc.scrollBy({ left: sc.clientWidth * 0.85, behavior: smooth() })
     const edges = () => { const end = sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 8; l.classList.toggle('off', sc.scrollLeft < 8); r.classList.toggle('off', end); w.classList.toggle('more', !end) }
-    sc.addEventListener('scroll', edges, { passive: true }); edges()
+    // Once a frame at most: a swipe fires scroll far more often than that, and each call reads the row's layout.
+    let queued = false
+    sc.addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; edges() }) } }, { passive: true }); edges()
     // Rows already on screen use the normal rise; rows further down cascade in when scrolled to.
     if (io && w.getBoundingClientRect().top > innerHeight * 0.9) { w.classList.add('reveal'); io.observe(w); const h = w.previousElementSibling; if (h?.matches('h2.sec')) { h.classList.add('rv'); io.observe(h) } }
   })
@@ -975,11 +977,14 @@ function heroTrailer(hero, seriesId) {
  * the player and only a picture that is really moving is shown.
  * One player at a time, made only after the rest and torn down on leaving, so nothing runs while you browse. Trailers come
  * from YouTube (the privacy-friendly nocookie host), so it is the Profile page's "Play trailer previews" switch that turns
- * it off. Never on a phone (no hover, and data), never with reduced motion, never in a hidden tab.
+ * it off. On a phone (no hover, and data) only when asked for, by pressing and holding a show; never with reduced motion,
+ * never in a hidden tab.
  */
 const PREVIEW_REST_MS = 5000
 /** A player that has shown no moving picture by now is not going to: the card shrinks back to its poster. */
 const PREVIEW_GIVE_UP_MS = 8000
+/** How long a finger rests on a show on a phone before its trailer plays (see tilePreviews). */
+const PREVIEW_HOLD_MS = 450
 /**
  * The grown card is wider than the poster it was, so at the right-hand end of a row its far edge is past what the row shows.
  * Bring the row round to it once, after the width has finished growing -- never on a frame, and instantly on a television,
@@ -1013,12 +1018,13 @@ function tilePreviews() {
     if (t) { t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row') }
   }
   const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
-  const arm = (t) => {
-    if (t === tile) return
+  const arm = (t, now = false) => {
+    if (t === tile && !now) return
     close(); tile = t
     const id = idOf(t)
     if (!id || noTrailer.has(id) || !allowed()) return
-    timer = setTimeout(() => open(t, id, ++seq), PREVIEW_REST_MS)
+    if (now) open(t, id, ++seq)
+    else timer = setTimeout(() => open(t, id, ++seq), PREVIEW_REST_MS)
   }
   async function open(t, id, mine) {
     if (!t.isConnected || !allowed()) return
@@ -1069,6 +1075,27 @@ function tilePreviews() {
   for (const ev of ['keydown', 'wheel', 'touchstart', 'pointerdown']) document.addEventListener(ev, () => { if (stage || timer) { const t = tile; close(); tile = null; if (ev === 'keydown' && isTv && t) setTimeout(() => { if (document.activeElement === t) arm(t) }, 0) } }, { passive: true })
   addEventListener('scroll', () => { if (stage) { tile = null; close() } }, { passive: true })
   addEventListener('hashchange', () => { tile = null; close() })
+  // A phone has no hover and no focus to rest on: pressing and holding a show plays its trailer in the row, as resting on it
+  // does on the TV. Moving the finger first is a scroll, not a hold. The tap that ends a hold does not open the show, and
+  // the next touch anywhere (or a scroll) puts the trailer away, through the listeners above.
+  if (!isTv) {
+    let press = null, held = null
+    const cancel = () => { if (press) { clearTimeout(press.timer); press = null } }
+    document.addEventListener('touchstart', (e) => {
+      cancel(); held = null
+      const t = e.touches.length === 1 ? tileOf(e) : null
+      if (!t) return
+      const { clientX: x, clientY: y } = e.touches[0]
+      press = { t, x, y, timer: setTimeout(() => { press = null; held = t; try { navigator.vibrate?.(12) } catch { /* not offered */ } arm(t, true) }, PREVIEW_HOLD_MS) }
+    }, { passive: true })
+    document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (press && p && Math.hypot(p.clientX - press.x, p.clientY - press.y) > 10) cancel() }, { passive: true })
+    document.addEventListener('touchend', cancel, { passive: true })
+    document.addEventListener('touchcancel', () => { cancel(); held = null }, { passive: true })
+    // Captured on the document, so neither the link nor a tile's own onclick sees the click that ends the hold.
+    document.addEventListener('click', (e) => { if (held && held.contains(e.target)) { e.preventDefault(); e.stopPropagation() } held = null }, true)
+    // Android's long-press menu for a link ("Open in new tab") would cover the trailer.
+    document.addEventListener('contextmenu', (e) => { if (held || press || (e.pointerType !== 'mouse' && tileOf(e))) e.preventDefault() })
+  }
 }
 tilePreviews()
 
@@ -4390,7 +4417,7 @@ function profileView() {
       <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${id}">${avSvg(id)}</button>`).join('')}</div>
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Tap one to use it beside your name.</p>
       <h2 class="sec">On this device</h2>
-      <label class="prefrow"><input type="checkbox" id="pprev"${store.get('previews', !isTv) ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <label class="prefrow"><input type="checkbox" id="pprev"${store.get('previews', !isTv) ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds (on a phone, press and hold it). They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       <h2 class="sec">Name</h2>
       <form id="nform" class="pform"><input class="field" name="name" value="${esc(me.name)}" autocomplete="username" maxlength="32" required><button class="btn">Save name</button><div class="err" id="nerr" role="alert"></div></form>

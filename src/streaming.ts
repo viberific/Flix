@@ -12,7 +12,7 @@ import { isVideo, parseEpisodeTag } from './btn/parse.ts'
 import { assertSpace } from './health.ts'
 import { SUBFILE } from './transcode.ts'
 import { diag, hitch } from './diag.ts'
-import { catalogChanged } from './seasons.ts'
+import { catalogChanged, releasesChanged } from './seasons.ts'
 import { candidatesFor } from './candidates.ts'
 import { unhideSeries } from './hidden.ts'
 
@@ -59,7 +59,7 @@ async function ensureAdded(rel: Release, origin: 'flix' | 'auto' = 'flix', needB
   }
   db.prepare(`INSERT INTO downloads (torrent_id, info_hash, state, added_at, origin) VALUES (?,?, 'active', ?, ?)
     ON CONFLICT(torrent_id) DO UPDATE SET origin = CASE WHEN state = 'active' THEN origin ELSE excluded.origin END, state='active', removed_at=NULL, remove_reason=NULL`).run(rel.torrent_id, hash, now(), from)
-  catalogChanged() // a release on the server counts as alive and playable: the cached listings must see it
+  catalogChanged([rel.series_id]) // a release on the server counts as alive and playable: the cached listings must see it
   // Asking for a show to be downloaded is asking for it back: a hidden one stops being hidden.
   if (rel.series_id != null) unhideSeries(rel.series_id)
 }
@@ -95,7 +95,8 @@ const MAX_DEAD_SKIPS = 2
 /** BTN no longer serves this release's .torrent: remember it, so the picker never chooses it again. */
 function markDead(rel: Release, why: string) {
   db.prepare('UPDATE releases SET dead_at = ? WHERE torrent_id = ?').run(now(), rel.torrent_id)
-  catalogChanged() // a dead release stops counting as available, so the cached listings have to see it
+  catalogChanged([rel.series_id]) // a dead release stops counting as available, so the cached listings have to see it
+  releasesChanged() // and stops counting toward the Queue's most-wanted list (peersByShow in server.ts)
   diag('play', `release ${rel.torrent_id} is dead: ${why}`, { torrentId: rel.torrent_id, series: rel.series, label: rel.label }, 'warn')
 }
 

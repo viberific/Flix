@@ -22,6 +22,11 @@ const int = (v: unknown) => (v === undefined || v === null || v === '' ? null : 
 
 export function storeTorrents(list: BtnTorrent[]) {
   const t = now()
+  // The shows these rows belong to, and the ones they belonged to before (a torrent BTN has moved to another series), so
+  // the listings redo just those shows rather than the whole catalog.
+  const touched = new Set(list.map((x) => int(x.SeriesID)))
+  const before = db.prepare('SELECT series_id FROM releases WHERE torrent_id = ?')
+  for (const x of list) touched.add((before.get(int(x.TorrentID)) as { series_id: number | null } | undefined)?.series_id ?? null)
   db.exec('BEGIN')
   try {
     for (const x of list) {
@@ -34,7 +39,7 @@ export function storeTorrents(list: BtnTorrent[]) {
         JSON.stringify(x.Genres ?? []), t, youtubeUrl(x.YoutubeTrailer), p.episodeEnd, int(x.Leechers))
     }
     db.exec('COMMIT')
-    catalogChanged()
+    catalogChanged(touched)
     releasesChanged() // the newest-upload-per-show order is built from these rows: it has to be built again
     for (const id of new Set(list.map((x) => Number(x.SeriesID)).filter(Boolean))) queueRating(id)
   } catch (e) { db.exec('ROLLBACK'); throw e }
@@ -81,7 +86,7 @@ export async function syncSeries(seriesId: number, force = false) {
     if ((page + 1) * 1000 >= total) break
   }
   db.prepare('INSERT OR REPLACE INTO series_sync VALUES (?,?)').run(seriesId, now())
-  catalogChanged()
+  catalogChanged([seriesId])
 }
 
 /** API calls the background crawl leaves free for searches and show pages. */

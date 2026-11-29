@@ -118,6 +118,14 @@ img.fade.in { opacity: 1; }
 .rowwrap { position: relative; }
 .row-scroll { display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x proximity; padding: 8px 24px 22px 4px; margin: 0 -4px; scrollbar-width: none; scroll-behavior: smooth; }
 .row-scroll::-webkit-scrollbar { display: none; }
+/* A finger flicks a row and it glides on and slows down by itself. Snapping is for a mouse and the arrows: on a phone it
+   grabbed every flick at the next poster's edge, so a row only ever moved in short, sticky steps. A sideways swipe stays
+   in the row rather than turning into the browser's back gesture, and holding a show (its trailer, see tilePreviews in
+   app.js) brings up no link menu or text selection. */
+@media (hover: none) and (pointer: coarse) {
+  html:not(.tv) .row-scroll { scroll-snap-type: none; scroll-behavior: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  html:not(.tv) .tile { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
 .arrow { position: absolute; top: 38%; z-index: 5; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter: blur(8px);
   display: grid; place-items: center; opacity: 0; transition: opacity .3s, transform .25s var(--ease); }
 .rowwrap:hover .arrow:not(.off) { opacity: 1; } .arrow.off { pointer-events: none; } .arrow:hover { transform: scale(1.1); } .arrow:active { transform: scale(.94); } .arrow.l { left: -14px; } .arrow.r { right: -14px; }
