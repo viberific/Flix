@@ -651,7 +651,9 @@ function authView(needsSetup) {
 }
 
 /* ---------- home ---------- */
-const tile = (s, i) => `<a class="tile rise" style="--i:${Math.min(i, 12)}" href="#/series/${s.id}">${art(s.poster, s.name)}${s.hasNew ? '<span class="new-badge upd">New episode</span>' : s.isNew ? '<span class="new-badge">New</span>' : ''}<div class="tt">${esc(s.name)}</div>${s.score || s.leechers ? `<div class="ts">${[s.score ? `<span class="star" title="IMDb rating">★ ${s.score.toFixed(1)}</span>` : '', s.leechers ? `${s.leechers} leeching` : ''].filter(Boolean).join(' · ')}</div>` : ''}</a>`
+/** Who a star score came from: IMDb when OMDb had it, else TMDB's or TVmaze's own audience score. */
+const SCORE_NAME = { imdb: 'IMDb', tmdb: 'TMDB', tvmaze: 'TVmaze' }
+const tile = (s, i) => `<a class="tile rise" style="--i:${Math.min(i, 12)}" href="#/series/${s.id}">${art(s.poster, s.name)}${s.hasNew ? '<span class="new-badge upd">New episode</span>' : s.isNew ? '<span class="new-badge">New</span>' : ''}<div class="tt">${esc(s.name)}</div>${s.score || s.leechers ? `<div class="ts">${[s.score ? `<span class="star" title="Rating">★ ${s.score.toFixed(1)}</span>` : '', s.leechers ? `${s.leechers} leeching` : ''].filter(Boolean).join(' · ')}</div>` : ''}</a>`
 const contTile = (c, i) => `<button class="tile rise" style="--i:${Math.min(i, 12)}" data-s="${c.seriesId}" data-season="${c.season ?? ''}" data-label="${esc(c.label)}">
   <div style="position:relative">${art(c.poster, c.series)}${c.next ? '' : `<div class="prog"><b style="width:${pct(c.position, c.duration)}%"></b></div>`}</div><div class="tt">${esc(c.series)}</div><div class="ts">${c.next ? 'Up next · ' : ''}${esc(c.label)}</div></button>`
 
@@ -1178,7 +1180,7 @@ async function seriesView(id) {
     
     app.innerHTML = `<section class="s-hero"><div class="bd" id="sbd"></div><div class="s-in pad">${art(series.poster, series.name)}
       <div class="s-meta"><h1 class="rise">${esc(series.name)}</h1>
-      <div class="line rise" style="--i:1"><span class="chip" id="rchip" title="${series.source === 'imdb' ? 'From IMDb' : series.source === 'tmdb' ? 'From TMDB' : 'No rating known'}">${esc(series.rating || 'Unrated')}</span>${series.score ? `<span title="IMDb rating"><span class="star">★ ${esc(series.score.toFixed(1))}</span> IMDb</span>` : ''}${series.year ? `<span>${series.year}</span>` : ''}<span>${episodes.length} episode${episodes.length === 1 ? '' : 's'}</span>${keys.length > 1 ? `<span>${keys.length} seasons</span>` : ''}${series.genres.length ? `<span>${esc(series.genres.slice(0, 3).join(' · '))}</span>` : ''}${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
+      <div class="line rise" style="--i:1"><span class="chip" id="rchip" title="${series.source === 'imdb' ? 'From IMDb' : series.source === 'tmdb' ? 'From TMDB' : 'No rating known'}">${esc(series.rating || 'Unrated')}</span>${series.score ? `<span title="${esc(SCORE_NAME[series.scoreSource] ?? 'IMDb')} rating"><span class="star">★ ${esc(series.score.toFixed(1))}</span> ${esc(SCORE_NAME[series.scoreSource] ?? 'IMDb')}</span>` : ''}${series.year ? `<span>${series.year}</span>` : ''}<span>${episodes.length} episode${episodes.length === 1 ? '' : 's'}</span>${keys.length > 1 ? `<span>${keys.length} seasons</span>` : ''}${series.genres.length ? `<span>${esc(series.genres.slice(0, 3).join(' · '))}</span>` : ''}${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
         </div>
       <div class="rise" style="--i:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
         ${hero ? `<button class="btn primary" id="hp">${I.play} ${started ? 'Resume' : 'Play'} ${esc(epShort(hero))}${minsLeft(hero) ? `<span class="btn-sub">${minsLeft(hero)} min left</span>` : ''}</button>` : `<span class="dim">Nothing is available to play right now.</span>`}
@@ -4085,6 +4087,20 @@ function paceSection(pc) {
         <div class="dim" id="pcm" role="status"></div></form></div>`
 }
 
+/** How well the box has done at rating its shows, and what is feeding it: the answer to "why does this show have no stars". */
+async function ratingStatus(el) {
+  if (!el) return
+  const n = (x) => Number(x).toLocaleString()
+  try {
+    const r = await api('/api/admin/ratings')
+    const sources = [r.omdb.configured ? `OMDb (${n(r.omdb.today)} of ${n(r.omdb.cap)} lookups used today)` : 'OMDb: no key', r.tmdb ? 'TMDB' : 'TMDB: no key', r.tvmaze ? 'TVmaze' : ''].filter(Boolean).join(' · ')
+    const pct = (a) => (r.shows ? Math.round((a / r.shows) * 100) : 0)
+    el.innerHTML = `<div class="sub-h" style="margin:0">Ratings coverage</div>
+      <div class="meters"><div class="meter wide${r.missingScores ? '' : ' met'}"><span><b>${n(r.scored)}</b> of ${n(r.shows)} shows have a star score (${pct(r.scored)}%)</span><div class="m"><i style="width:${pct(r.scored)}%"></i></div></div>
+      <div class="meter wide${r.missingAges ? '' : ' met'}"><span><b>${n(r.rated)}</b> of ${n(r.shows)} have an age rating (${pct(r.rated)}%)</span><div class="m"><i style="width:${pct(r.rated)}%"></i></div></div></div>
+      <div class="dim sm">Asking: ${esc(sources)}. Stars come from IMDb through OMDb first, then TMDB or TVmaze for any show OMDb can’t cover; age ratings come from OMDb or TMDB, so a show stays “Unrated” only when neither knows it. The rest fill in over the next days, at a pace that stays inside OMDb’s daily limit.${!r.omdb.configured && !r.tmdb ? ' <b>Add an OMDb or TMDB key to get age ratings.</b>' : ''}</div>`
+  } catch { el.innerHTML = '' }
+}
 function settingsPanel(data, root) {
   let btn = data.btn, qbs = data.qb, tm = data.tmdb, om = data.omdb, os = data.opensubtitles, tc = data.transcode, pc = data.pace
   const paint = () => keepFocus(root, paintNow)
@@ -4102,6 +4118,7 @@ function settingsPanel(data, root) {
         <div class="row-form"><input class="field" name="key" type="password" placeholder="Paste OMDb API key" autocomplete="off" spellcheck="false">
           <button class="btn primary">Save</button><button type="button" class="btn" id="ot" ${om.configured ? '' : 'disabled'}>Test connection</button>${om.source === 'settings' ? '<button type="button" class="btn" id="oc">Remove saved key</button>' : ''}</div>
         <div class="dim" id="om" role="status"></div></form>
+      <div class="panel" id="rstat" aria-live="polite"><div class="dim sm">Checking how many shows have ratings…</div></div>
       </div><div id="s-tmdb" class="ssec"><h2 class="stitle2">TMDB (recommended)</h2>
       <p class="dim" style="max-width:66ch">A free TMDB v3 API key tells Flix which service each show is on, its language and season lengths, what is trending, and supplies summaries and artwork. It is also the fallback for content ratings.</p>
       <form id="tf" class="person"><div class="dim">${tm.configured ? `Key set (ends in <code>${esc(tm.hint)}</code>)${tm.source === 'environment' ? ', from the server environment' : ''}` : 'No key set yet'}</div>
@@ -4125,6 +4142,7 @@ function settingsPanel(data, root) {
     wire()
   }
   const wire = () => {
+    ratingStatus($('#rstat'))
     const pmsg = (t) => { const el = $('#tm2'); if (el) el.textContent = t }
     const ps = $('#tprofile')
     if (ps) ps.onchange = async () => {
@@ -4810,7 +4828,7 @@ async function route() {
       // in the error colour. Anything else -- a server that did not answer, a timeout -- is worth trying again.
       if (e.status === 404) {
         const notYet = /not available yet/i.test(e.message)
-        app.innerHTML = `<div class="pad page-msg"><div class="empty fill"><b class="gone-h">${notYet ? 'This show isn’t ready yet' : 'This show isn’t here any more'}</b><span class="dim">${notYet ? 'Flix is still checking which of its seasons can be played. Try it again in a few minutes.' : 'It may have been removed from Flix, or it isn’t available on this profile.'}</span><div class="empty-acts"><a class="btn primary" href="#/" id="retry">Home</a><a class="btn" href="#/" id="tobrowse">Browse all shows</a></div></div></div>`
+        app.innerHTML = `<div class="pad page-msg"><div class="empty fill"><b class="gone-h">${notYet ? 'This show isn’t available right now' : 'This show isn’t here any more'}</b><span class="dim">${notYet ? 'BTN doesn’t have all of its first season at the moment, or Flix hasn’t finished reading it. It comes back by itself when it does. Nothing needs to be downloaded for a show to open.' : 'It may have been removed from Flix, or it isn’t available on this profile.'}</span><div class="empty-acts"><a class="btn primary" href="#/" id="retry">Home</a><a class="btn" href="#/" id="tobrowse">Browse all shows</a></div></div></div>`
         $('#tobrowse').onclick = () => { try { sessionStorage.setItem('flix.toDisc', '1') } catch { /* ignore */ } }
       } else {
         app.innerHTML = `<div class="pad page-msg"><div class="empty err">${esc(e.message)}<div class="empty-acts"><button class="btn primary" id="retry">Try again</button><a class="btn" href="#/">Home</a></div></div></div>`

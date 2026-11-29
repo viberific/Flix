@@ -32,12 +32,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS rating_tries (
 // How many OMDb lookups have been spent on each day (UTC). The free plan is 1,000 and going over it is not polite.
 db.exec(`CREATE TABLE IF NOT EXISTS rating_calls (day TEXT PRIMARY KEY, calls INTEGER NOT NULL)`)
 try { db.exec('ALTER TABLE series_meta ADD COLUMN imdb_id TEXT') } catch { /* already present */ }
+// Where the score came from: 'imdb' (through OMDb), else 'tmdb' or 'tvmaze' when those are all that knew. NULL on a row with a score is 'imdb'.
+try { db.exec('ALTER TABLE series_meta ADD COLUMN score_src TEXT') } catch { /* already present */ }
 // Ratings are always automatic now: a rating an admin once set by hand is dropped and looked up again.
 db.exec(`DELETE FROM series_meta WHERE source = 'admin'`)
 
-export function getRating(seriesId: number): { rating: Rating; source: string; score: number | null } {
-  const r = db.prepare('SELECT rating, source, imdb_score FROM series_meta WHERE series_id = ?').get(seriesId) as any
-  return r ? { rating: r.rating, source: r.source, score: r.imdb_score ?? null } : { rating: 'Unrated', source: 'none', score: null }
+export function getRating(seriesId: number): { rating: Rating; source: string; score: number | null; scoreSource: string | null } {
+  const r = db.prepare('SELECT rating, source, imdb_score, score_src FROM series_meta WHERE series_id = ?').get(seriesId) as any
+  return r ? { rating: r.rating, source: r.source, score: r.imdb_score ?? null, scoreSource: r.imdb_score == null ? null : r.score_src ?? 'imdb' } : { rating: 'Unrated', source: 'none', score: null, scoreSource: null }
 }
 
 /** null = no restriction. An empty array blocks everything. */
@@ -127,15 +129,17 @@ async function lookupImdbTitle(title: string, at = now()): Promise<{ rating: Rat
   return j ? splitOmdb(j) : { rating: null, score: null }
 }
 
-async function lookupTmdb(tvdbId: number): Promise<Rating | null> {
+/** TMDB's US certificate and its audience score (only when enough people voted for it to mean something), by TMDB id or else TVDB id. */
+async function lookupTmdb(ids: { tmdb: number | null; tvdb: number | null }): Promise<{ rating: Rating | null; score: number | null }> {
   const { apiKey, apiUrl } = config.tmdb
   const j = (path: string) => getJson(`${apiUrl}${path}${path.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(apiKey)}`)
-  const found = await j(`/find/${tvdbId}?external_source=tvdb_id`)
-  const id = found.tv_results?.[0]?.id
-  if (!id) return null
-  const cr = await j(`/tv/${id}/content_ratings`)
-  const us = (cr.results ?? []).find((x: any) => x.iso_3166_1 === 'US')
-  return us?.rating ? normalizeRating(us.rating) : null
+  let id = ids.tmdb
+  if (!id && ids.tvdb) id = (await j(`/find/${ids.tvdb}?external_source=tvdb_id`)).tv_results?.[0]?.id ?? null
+  if (!id) return { rating: null, score: null }
+  const d = await j(`/tv/${id}?append_to_response=content_ratings`)
+  const us = (d.content_ratings?.results ?? []).find((x: any) => x.iso_3166_1 === 'US')
+  const avg = Number(d.vote_average)
+  return { rating: us?.rating ? normalizeRating(us.rating) : null, score: Number.isFinite(avg) && avg > 0 && Number(d.vote_count) >= 50 ? Math.round(avg * 10) / 10 : null }
 }
 
 /** BTN gives either "tt0903747" or the bare number. */
@@ -157,11 +161,15 @@ interface Looked { rating: Rating | null; score: number | null; source: string; 
  */
 async function lookUp(seriesId: number, at: number): Promise<Looked> {
   const row = db.prepare('SELECT series, tvdb_id, imdb_id FROM releases WHERE series_id = ? ORDER BY tvdb_id IS NULL LIMIT 1').get(seriesId) as any
-  const stored = db.prepare('SELECT imdb_id FROM series_meta WHERE series_id = ?').get(seriesId) as any
+  const stored = db.prepare('SELECT imdb_id, rating, source, imdb_score, score_src FROM series_meta WHERE series_id = ?').get(seriesId) as any
+  const tmdbId = Number((db.prepare('SELECT tmdb_id FROM series_net WHERE series_id = ?').get(seriesId) as any)?.tmdb_id) || null
   const title = row?.series ?? null
   const tvdb = Number(row?.tvdb_id) || null
   let imdb = imdbId(stored?.imdb_id) ?? imdbId(row?.imdb_id)
   let rating: Rating | null = null, score: number | null = null, source = 'imdb', error: string | null = null, asked = false, paused = false
+  let tmdbScore: number | null = null, tvmazeScore: number | null = null
+  let tv: any | null | undefined // TVmaze's record of the show, fetched once
+  const tvmaze = async () => (tv === undefined ? (tv = (config.art.tvmazeUrl && (tvdb || title) ? await tvmazeLookup({ series: title ?? '', tvdb_id: tvdb, imdb_id: imdb }).catch(() => null) : null)) : tv)
   const ask = async (fn: () => Promise<{ rating: Rating | null; score: number | null }>) => {
     try { const r = await fn(); asked = true; rating = rating ?? r.rating; score = score ?? r.score } catch (e: any) { asked = true; if (e?.paused) paused = true; error ??= String(e?.message ?? e) }
   }
@@ -169,19 +177,34 @@ async function lookUp(seriesId: number, at: number): Promise<Looked> {
     if (imdb) await ask(() => lookupImdb(imdb!, at))
     // No id on any release: TVmaze knows one for most shows and asks nothing of the OMDb budget.
     if (!score && !rating && !imdb && (tvdb || title)) {
-      const found = await tvmazeLookup({ series: title ?? '', tvdb_id: tvdb, imdb_id: null }).catch(() => null)
-      imdb = imdbId(found?.externals?.imdb)
+      imdb = imdbId((await tvmaze())?.externals?.imdb)
       if (imdb) await ask(() => lookupImdb(imdb!, at))
     }
     // Still nothing known about it: ask OMDb about the title itself (`?t=`).
     if (!score && !rating && !imdb && title) await ask(() => lookupImdbTitle(title, at))
   }
-  if (!rating && tvdb && config.tmdb.apiKey) {
-    try { const r = await lookupTmdb(tvdb); if (r) { rating = r; source = 'tmdb' } } catch (e: any) { error ??= String(e?.message ?? e) }
+  // What the free sources know, for whatever OMDb did not give (or was not asked, with no key or no budget left): TMDB's certificate
+  // and audience score, by its own id when the crawler has it, and TVmaze's score. Without these a show had no stars at all whenever
+  // OMDb's thousand a day were spent or there was no OMDb key, which is what looked like ratings "flaking".
+  if (config.tmdb.apiKey && (tmdbId || tvdb) && (!rating || score == null)) {
+    try { const r = await lookupTmdb({ tmdb: tmdbId, tvdb }); if (!rating && r.rating) { rating = r.rating; source = 'tmdb' } tmdbScore = r.score; asked = true } catch (e: any) { error ??= String(e?.message ?? e) }
   }
+  if (score == null && (await tvmaze())) {
+    const avg = Number((await tvmaze())?.rating?.average)
+    if (Number.isFinite(avg) && avg > 0) tvmazeScore = Math.round(avg * 10) / 10
+    asked = true
+    imdb ??= imdbId((await tvmaze())?.externals?.imdb) // kept, so OMDb can be asked by id later
+  }
+  let scoreSrc: string | null = score != null ? 'imdb' : null
+  if (score == null) { if (tmdbScore != null) { score = tmdbScore; scoreSrc = 'tmdb' } else if (tvmazeScore != null) { score = tvmazeScore; scoreSrc = 'tvmaze' } }
   if ((rating || score) && !paused) {
-    db.prepare(`INSERT OR REPLACE INTO series_meta (series_id, rating, source, fetched_at, imdb_score, imdb_id) VALUES (?,?,?,?,?,?)`)
-      .run(seriesId, rating ?? 'Unrated', rating ? source : 'imdb', at, score, imdb)
+    // What is already known is never made worse by a lookup that knew less: an IMDb score is kept over a fallback, and a real
+    // certificate over "Unrated" when this answer had a score but no certificate.
+    const keepScore = stored?.imdb_score != null && (stored.score_src ?? 'imdb') === 'imdb' && scoreSrc !== 'imdb'
+    const finalRating = rating ?? (stored?.rating && stored.rating !== 'Unrated' ? stored.rating : 'Unrated')
+    const finalSource = rating ? source : (stored?.rating && stored.rating !== 'Unrated' ? stored.source : 'imdb')
+    db.prepare(`INSERT OR REPLACE INTO series_meta (series_id, rating, source, fetched_at, imdb_score, imdb_id, score_src) VALUES (?,?,?,?,?,?,?)`)
+      .run(seriesId, finalRating, finalSource, at, keepScore ? stored.imdb_score : score, imdb, keepScore ? 'imdb' : scoreSrc)
   }
   return { rating, score, source, asked, error, paused }
 }
@@ -194,7 +217,7 @@ export function nextRatingCandidates(limit: number, at = now()) {
     FROM releases r
     LEFT JOIN series_meta m ON m.series_id = r.series_id
     LEFT JOIN rating_tries t ON t.series_id = r.series_id
-    WHERE r.series_id IS NOT NULL AND m.imdb_score IS NULL
+    WHERE r.series_id IS NOT NULL AND (m.imdb_score IS NULL OR m.rating = 'Unrated' OR (m.score_src IS NOT NULL AND m.score_src <> 'imdb' AND ${config.omdb.apiKey ? 1 : 0} = 1))
       AND (t.last_try IS NULL OR t.last_try + 86_400 * CASE WHEN t.tries <= 1 THEN 1 WHEN t.tries = 2 THEN 2 WHEN t.tries = 3 THEN 4 WHEN t.tries = 4 THEN 8 ELSE 16 END <= ?)
     GROUP BY r.series_id
     ORDER BY COALESCE(t.last_try, 0) ASC, r.series_id ASC
@@ -214,7 +237,7 @@ export interface SweepReport { tried: number; filled: number; unrated: number; l
  */
 export async function sweepRatings(opts: { limit?: number; at?: number } = {}): Promise<SweepReport | null> {
   const at = opts.at ?? now()
-  if (!config.omdb.apiKey && !config.tmdb.apiKey) return null
+  if (!config.omdb.apiKey && !config.tmdb.apiKey && !config.art.tvmazeUrl) return null
   if (!backgroundRunAllowed({ low: true })) {
     // Once an hour at most: a line per sweep would be noise while a show is on.
     if (Date.now() - heldLoggedAt > 3600_000) { heldLoggedAt = Date.now(); console.log('[ratings] sweep: held, somebody is watching') }
@@ -263,11 +286,15 @@ export function startRatingSweeper() {
  * while OMDb was rate limited used to look fresh for a week and was never asked again).
  */
 export function queueRating(seriesId: number, force = false) {
-  if ((!config.omdb.apiKey && !config.tmdb.apiKey) || pending.has(seriesId)) return
+  if ((!config.omdb.apiKey && !config.tmdb.apiKey && !config.art.tvmazeUrl) || pending.has(seriesId)) return
   const have = db.prepare('SELECT fetched_at, imdb_score FROM series_meta WHERE series_id = ?').get(seriesId) as any
   const keep = have && have.imdb_score != null ? 7 * 86_400 : 86_400
   if (!force && have && have.fetched_at > now() - keep) return
   if (!force && (failedAt.get(seriesId) ?? 0) > Date.now() - 6 * 3600_000) return
+  // A show nobody knows anything about is asked again on the sweep's schedule (a day, two, four ... sixteen), not every time a page that
+  // lists it is drawn: that spent OMDb's daily thousand on hopeless titles, so the shows that could have had stars did not.
+  const tried = db.prepare('SELECT tries, last_try FROM rating_tries WHERE series_id = ?').get(seriesId) as any
+  if (!force && tried && tried.last_try + retryAfterSec(tried.tries) > now()) return
   pending.add(seriesId); queue.push(seriesId); pump()
 }
 function pump() {
@@ -297,4 +324,17 @@ export function refreshRatings() {
   const n = missingScores()
   void sweepRatings()
   return n
+}
+
+/** What the admin sees: how many shows have stars and an age rating, and what is feeding them. */
+export function ratingsStatus() {
+  const shows = (db.prepare('SELECT COUNT(DISTINCT series_id) AS n FROM releases WHERE series_id IS NOT NULL').get() as any).n as number
+  const by = Object.fromEntries((db.prepare(`SELECT COALESCE(score_src, 'imdb') AS src, COUNT(*) AS n FROM series_meta WHERE imdb_score IS NOT NULL AND series_id IN (SELECT series_id FROM releases) GROUP BY src`).all() as any[]).map((r) => [r.src, r.n as number]))
+  const rated = (db.prepare(`SELECT COUNT(*) AS n FROM series_meta WHERE rating <> 'Unrated' AND series_id IN (SELECT series_id FROM releases)`).get() as any).n as number
+  const scored = Object.values(by).reduce((a: number, b) => a + (b as number), 0)
+  return {
+    shows, scored, rated, scoredBy: by, missingScores: shows - scored, missingAges: shows - rated,
+    omdb: { configured: !!config.omdb.apiKey, today: omdbCallsToday(), cap: config.ratings.omdbDailyCap },
+    tmdb: !!config.tmdb.apiKey, tvmaze: !!config.art.tvmazeUrl,
+  }
 }

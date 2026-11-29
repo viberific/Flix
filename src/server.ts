@@ -8,7 +8,7 @@ import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
 import { createInvite, createUser, hasPin, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, isChild, hasPassword } from './auth.ts'
-import { RATINGS, META_JOIN, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, ratingClause, refreshRatings, startRatingSweeper } from './ratings.ts'
+import { RATINGS, META_JOIN, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
@@ -297,7 +297,10 @@ app.get('/api/discover', auth, async (req) => {
   // without converting (see unplayableSeries). The genre pills are built from the same list, so a pill never opens an
   // empty grid.
   const empty = unavailableSeries(), unplayable = hidden()
-  const browsable = rows.filter((r) => isBrowsableService(net.get(r.id)?.streamer) && !empty.has(r.id) && !unplayable.has(r.id))
+  // And only what the show page itself would open (listable: read in full from BTN, English, season 1 whole). Discover alone skipped
+  // that test -- Home, search and the show page all apply it -- so it offered posters the page then refused with "This show isn't
+  // ready yet": shows BTN has only a few uploads of, or whose first season is not all there.
+  const browsable = rows.filter((r) => isListed(r) && isBrowsableService(net.get(r.id)?.streamer) && !empty.has(r.id) && !unplayable.has(r.id))
   // A show watched all the way through does not come back here either: this is the same rule the home rows follow.
   // ...unless something new has come out for it since (see returningShows): then it is back, badged.
   const finished = finishedShows(req.user!.id)
@@ -314,7 +317,9 @@ app.get('/api/discover', auth, async (req) => {
     : sort === 'rating' ? (a, b) => (b.score ?? 0) - (a.score ?? 0) || b.latest - a.latest
     : (a, b) => heat(b.id) - heat(a.id) || b.latest - a.latest)
   const genres = [...new Set(browsable.flatMap((r) => r.genres.map((g: string) => String(g).trim())))].filter(Boolean).sort((a, b) => a.localeCompare(b))
-  return { total: list.length, page, per, sort, genre: q.genre ?? null, genres, series: list.slice(page * per, page * per + per) }
+  const slice = list.slice(page * per, page * per + per)
+  slice.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id)) // Home and search did this; Discover did not, so what only Discover showed never got stars
+  return { total: list.length, page, per, sort, genre: q.genre ?? null, genres, series: slice }
 })
 
 app.get('/api/series/:id', auth, async (req) => {
@@ -1351,6 +1356,7 @@ app.post('/api/admin/reports/resolve', admin, async (req) => {
   else db.prepare('UPDATE reports SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL').run(now(), Number(id))
   return { ok: true }
 })
+app.get('/api/admin/ratings', admin, async () => ratingsStatus())
 app.get('/api/admin/health', admin, async () => ({ issues: await health(), backup: lastBackup() }))
 app.get('/api/admin/storage', admin, async () => {
   const h = storageHistory(), disk = diskInfo()

@@ -45,7 +45,7 @@ header#top > .search { flex: 1; }
 @media (max-width: 480px) { header#top { gap: 10px; } .brand span { display: none; } }
 .search svg { flex: none; width: 20px; height: 20px; margin: 0 12px; color: var(--dim); }
 .search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--fg); font: inherit; outline: none; padding-right: 14px; }
-.avatar { width: 40px; height: 40px; border-radius: 50%; border: 0; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 700; display: grid; place-items: center; transition: transform .25s var(--ease); }
+.avatar { position: relative; width: 40px; height: 40px; border-radius: 50%; border: 0; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 700; display: grid; place-items: center; transition: transform .25s var(--ease); }
 .avatar:hover { transform: scale(1.07); } .avatar:active { transform: scale(.94); transition-duration: .1s; }
 /* A chosen creature replaces the initial in the header, filling the whole circle: every creature is drawn on a disc
    that reaches the edge of its own viewBox, so at full size the colour runs to the button's rounded edge and no dark
@@ -1170,7 +1170,8 @@ html.tv #ambient i:nth-child(3) { display: none; }
    few that sit still and are small get a real blur (menus, dialogs, the top bar when it is solid); the rest are translucent
    over patterns that are already soft, which looks the same and is free. */
 :root { --glass-fill: color-mix(in srgb, var(--surface) 42%, transparent); }
-.panel, .tcard, .stat, .fg-show, .trow, .pill, .fchip, .chip, .st-sum, .auth, .tgrp, .person, .notice, .preset { background-color: var(--glass-fill); }
+.panel, .tcard, .stat, .fg-show, .trow, .pill, .fchip, .chip, .st-sum, .auth, .tgrp, .person, .notice, .preset, .search { background-color: var(--glass-fill); }
+.search { background-image: var(--glass); box-shadow: var(--glass-edge); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .person, .notice { background-image: var(--glass); box-shadow: var(--glass-edge); }
 .pill[aria-selected="true"], .fchip.on { background-color: var(--fg); }
 .st-sum { background-color: color-mix(in srgb, var(--ok) 10%, var(--glass-fill)); }
@@ -1199,6 +1200,23 @@ html.tv .person, html.tv .notice, html.tv .panel, html.tv .tcard, html.tv .stat,
 /* The billboard's artwork and its shading fade out into the light behind the page, instead of ending on a hard edge; the text and
    buttons are not under the mask. */
 .hero .bd, .hero .hero-tr, .hero::after { -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent); mask-image: linear-gradient(to bottom, #000 72%, transparent); }
+
+/* ---------- the user icon, in the logo's glass ----------
+   The same material as the Flix logo beside it: dark frosted glass with a sheen down from the top-left, a bright hairline along the
+   edge and a little pink in the lower corner, and in the top bar the same soft orange-red glow behind it. A creature the person
+   chose keeps its picture and sits in the same glass. All painted once; nothing here moves except the glow's slow breath. */
+.avatar { background-color: color-mix(in srgb, #0b0d14 52%, transparent);
+  background-image: radial-gradient(circle at 22% 0%, rgba(255,255,255,.28), rgba(255,255,255,0) 58%), radial-gradient(circle at 90% 105%, rgba(255,61,110,.42), rgba(255,61,110,0) 62%);
+  box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.17), inset 0 1.5px 0 rgba(255,255,255,.34), 0 8px 20px -8px rgba(0,0,0,.8);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.avatar.has-art { background-color: color-mix(in srgb, #0b0d14 40%, transparent); }
+.avatar.has-art::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.2), inset 0 2px 5px rgba(255,255,255,.18);
+  background: radial-gradient(circle at 22% 0%, rgba(255,255,255,.22), rgba(255,255,255,0) 52%); }
+header#top .avatar::before { content: ""; position: absolute; left: 50%; top: 50%; width: 74px; height: 74px; margin: -37px 0 0 -37px; pointer-events: none; z-index: -1;
+  background: radial-gradient(closest-side, rgba(255,96,64,.55), rgba(255,61,100,.2) 50%, transparent 72%); animation: auraBreath 6s ease-in-out infinite; }
+html.tv .avatar, html.tv .avatar.has-art { backdrop-filter: none; -webkit-backdrop-filter: none; }
+html.tv header#top .avatar::before { animation: none; }
+@media (prefers-reduced-motion: reduce) { header#top .avatar::before { animation: none; } }
 
 /* ---------- the logo's glow, in the top bar ----------
    The same orange-red spotlight as behind the logo on the loading screen, small, so the glass logo reads as one mark everywhere. */

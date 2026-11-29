@@ -170,6 +170,24 @@ test('a show the person has finished is not "ready to watch", even while a copy 
   assert.ok(!(body.sections ?? []).some((x: any) => x.series.some((t: any) => t.id === FIN)), 'nor as a pick')
 })
 
+test('Discover offers only shows whose page opens: one that is not listable is left out, and its page says so', async () => {
+  // A show BTN has only a few uploads of: it has releases and a network row, but its catalog has never been read in full
+  // (no series_sync), so it is not listable. It used to appear in Discover and then open onto "This show isn't ready yet".
+  const NOSYNC = 91301
+  db.prepare(`INSERT INTO releases (torrent_id, series_id, series, series_poster, group_name, release_name, season, episode, label, is_pack,
+      resolution, codec, size, seeders, time, info_hash, genres, dead_at, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(NOSYNC, NOSYNC, 'Half Read Show', '/poster.jpg', 'Show.S01.1080p', 'Half.Read.Show.S01E02', 1, 2, 'S01E02', 0, '1080p', 'x264', 1e9, 9, now(), `hash-${NOSYNC}`, JSON.stringify(['Drama']), null, now())
+  db.prepare(`INSERT OR REPLACE INTO series_net (series_id, tmdb_id, streamer, network, first_air, popularity, notable, fetched_at, lang, season_counts, ver) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(NOSYNC, NOSYNC, 'HBO', 'HBO', '2024-01-01', 50, 1, now(), 'en', JSON.stringify({ 1: 8 }), 4)
+  const { catalogChanged } = await import('../src/seasons.ts')
+  catalogChanged()
+  const d = await get('/api/discover')
+  assert.ok(!d.series.some((s: any) => s.id === NOSYNC), 'a show that is not listable is not in Discover')
+  assert.ok(d.series.some((s: any) => s.id === LIVE), 'while a listable one still is')
+  const page = await app.inject({ method: 'GET', url: `/api/series/${NOSYNC}`, headers: { cookie } })
+  assert.equal(page.statusCode, 404, 'and its page would not have opened')
+})
+
 test('the download plan says what a request would fetch and what it needs, before anything starts', async () => {
   const plan = await get(`/api/series/${LIVE}/download-plan`)
   assert.equal(plan.episodes, 1, 'one episode to fetch')
