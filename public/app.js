@@ -150,7 +150,7 @@ const I = {
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="8.5" y="8.5" width="7" height="7" rx="1.2"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>',
   // The F's middle arm is a play button. Same artwork as /icon.svg.
-  logo: '<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a4c"/><stop offset=".5" stop-color="#ff3d6e"/><stop offset="1" stop-color="#b8155a"/></linearGradient><radialGradient id="fxl-hl" cx=".25" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-hl)"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>',
+  logo: '<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232838" stop-opacity=".7"/><stop offset="1" stop-color="#06070b" stop-opacity=".86"/></linearGradient><radialGradient id="fxl-hl" cx=".2" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient><radialGradient id="fxl-gl" cx=".88" cy="1" r=".95"><stop offset="0" stop-color="#ff3d6e" stop-opacity=".4"/><stop offset=".65" stop-color="#ff3d6e" stop-opacity="0"/></radialGradient><linearGradient id="fxl-ed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#ff8a4c" stop-opacity=".5"/></linearGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-gl)"/><rect width="512" height="512" rx="118" fill="url(#fxl-hl)"/><rect x="2" y="2" width="508" height="508" rx="116" fill="none" stroke="url(#fxl-ed)" stroke-width="4"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>',
 }
 
 /** On a television a poster tile is asked for at 342px (src/art.ts getPosterThumb): a hundred full-size posters were
@@ -4513,6 +4513,7 @@ function restoreView(v) {
 }
 let staleShell = false
 async function route() {
+  document.documentElement.classList.toggle('in-player', location.hash.startsWith('#/play/') || location.hash.startsWith('#/offplay/')) // the light behind the glass is off while an episode plays
   if (staleShell && !location.hash.startsWith('#/play/')) return location.reload()
   if (lastHash != null && !$('.player')) viewState.set(lastHash, captureView())
   // A new page is a new history entry with no state; Back and Forward arrive with the number this code gave them.

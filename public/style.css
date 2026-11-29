@@ -1145,6 +1145,40 @@ video::-webkit-media-controls-start-playback-button, video::-webkit-media-contro
 @media (orientation: portrait) { .p-why, .p-hint { display: none; } .p-glass p { -webkit-line-clamp: 2; } }
 @media (prefers-reduced-motion: reduce) { .p-glass, .p-why, .pin-modal, .pin-box, .fg-eps, .fg-seasons { animation: none; } .p-art, .p-hint { transition: none; } }
 
+/* ---------- the light behind the glass ----------
+   Three very large, soft patterns of colour drift behind everything and slowly change shape, and every surface in the app is
+   dark frosted glass over them. It costs next to nothing: each pattern is one radial gradient (soft by nature, so no blur
+   filter is ever computed), moved only by transform, which the graphics chip does by itself without redrawing a pixel. It is
+   switched off while an episode plays (the picture is the show), kept to two patterns on a television, and still for anyone
+   who has asked for reduced motion. */
+#ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--bg); contain: strict; }
+#ambient i { position: absolute; display: block; border-radius: 50%; will-change: transform; }
+#ambient i:nth-child(1) { width: 88vmax; height: 62vmax; left: -30vmax; top: -30vmax; background: radial-gradient(closest-side, rgba(255,107,74,.30), rgba(255,107,74,.10) 55%, transparent); animation: ambA 70s ease-in-out infinite alternate; }
+#ambient i:nth-child(2) { width: 84vmax; height: 70vmax; right: -32vmax; bottom: -36vmax; background: radial-gradient(closest-side, rgba(122,44,255,.30), rgba(122,44,255,.09) 55%, transparent); animation: ambB 90s ease-in-out infinite alternate; }
+#ambient i:nth-child(3) { width: 62vmax; height: 48vmax; left: 28vw; top: 22vh; background: radial-gradient(closest-side, rgba(255,61,113,.18), rgba(255,61,113,.05) 60%, transparent); animation: ambC 110s ease-in-out infinite alternate; }
+@keyframes ambA { to { transform: translate3d(34vmax, 20vmax, 0) rotate(38deg) scale(1.25, .8); } }
+@keyframes ambB { to { transform: translate3d(-30vmax, -24vmax, 0) rotate(-42deg) scale(.8, 1.25); } }
+@keyframes ambC { to { transform: translate3d(-26vmax, 18vmax, 0) rotate(60deg) scale(1.3, .75); } }
+html.in-player #ambient { display: none; }
+html.tv #ambient i:nth-child(3) { display: none; }
+@media (prefers-reduced-motion: reduce) { #ambient i { animation: none !important; } }
+
+/* Dark frosted glass: the surfaces let the light through (a fill, not a wall), with the sheen and edge defined above. Only the
+   few that sit still and are small get a real blur (menus, dialogs, the top bar when it is solid); the rest are translucent
+   over patterns that are already soft, which looks the same and is free. */
+:root { --glass-fill: color-mix(in srgb, var(--surface) 56%, transparent); }
+.panel, .tcard, .stat, .fg-show, .trow, .pill, .fchip, .chip, .st-sum, .auth, .tgrp { background-color: var(--glass-fill); }
+.pill[aria-selected="true"], .fchip.on { background-color: var(--fg); }
+.st-sum { background-color: color-mix(in srgb, var(--ok) 10%, var(--glass-fill)); }
+header#top.solid { background: color-mix(in srgb, var(--bg) 52%, transparent); }
+.snav { background: color-mix(in srgb, var(--bg) 58%, transparent); }
+.auth-wrap::before, .auth-wrap::after { display: none; }
+.brand svg { box-shadow: 0 8px 20px -8px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.05); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.mark svg { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 26px 60px -14px rgba(0,0,0,.85), 0 0 40px -6px color-mix(in srgb, var(--accent-2) 35%, transparent); }
+html.tv .mark svg { box-shadow: none; }
+html.tv .snav { background: var(--bg); }
+html.tv .panel, html.tv .tcard, html.tv .stat, html.tv .fg-show { background-color: color-mix(in srgb, var(--surface) 72%, transparent); }
+
 /* ---------- a television's GPU budget ----------
    A TV's WebView runs on a chip a fraction of a phone's, drawing a 1080p (or larger) surface, and it is the one device where
    the pretty-but-expensive effects above made the app crawl. Each rule here swaps an effect for one that costs nothing per
