@@ -145,6 +145,8 @@ const I = {
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:scaleY(-1)"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0 0 1 2 2v4h6a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7"/></svg>',
   info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
   dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>',
+  // Save to this phone for offline viewing: a phone with an arrow going into it. Not the plain arrow, which is Flix fetching a show.
+  phoneDl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 7.5v6"/><path d="m9.4 11.2 2.6 2.6 2.6-2.6"/><path d="M10 17.5h4"/></svg>',
   // Saved on this device: a phone with a tick on it, the way Netflix marks a downloaded episode.
   saved: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="m9.2 12.2 2 2 3.8-4.2"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="8.5" y="8.5" width="7" height="7" rx="1.2"/></svg>',
@@ -279,7 +281,7 @@ function renderTop() {
     const old = $('.menu'); if (old) return closeMenu(old)
     const m = document.createElement('div'); m.className = 'menu'
     const many = profiles().length > 1 || (profiles().length === 1 && profiles()[0].name !== me.name)
-    m.innerHTML = `<div class="who">Signed in as <b>${esc(me.name)}</b></div><a href="#/profile">Profile</a>${many ? '<button id="sw">Switch profile</button>' : ''}${canDownload ? '<a href="#/downloads">Downloads</a>' : ''}${me.is_admin ? '<a href="#/settings">Settings</a>' : ''}${!isTv && !isCar && matchMedia('(hover: hover) and (pointer: fine)').matches ? '<button id="keys">Keyboard shortcuts</button>' : ''}<button id="lo">Sign out</button>`
+    m.innerHTML = `<div class="who">Signed in as <b>${esc(me.name)}</b></div><a href="#/profile">Profile</a>${many ? '<button id="sw">Switch profile</button>' : ''}${canDownload ? '<a href="#/downloads">Saved on this device</a>' : ''}${me.is_admin ? '<a href="#/settings">Settings</a>' : ''}${!isTv && !isCar && matchMedia('(hover: hover) and (pointer: fine)').matches ? '<button id="keys">Keyboard shortcuts</button>' : ''}<button id="lo">Sign out</button>`
     top.appendChild(m)
     $('#lo').onclick = async () => {
       await api('/api/logout', {}).catch(() => {})
@@ -502,6 +504,73 @@ function askPin(name, error = '', locked = false) {
   })
 }
 
+/**
+ * Download: the one place a show is fetched. A glass sheet that says what Flix will get -- the whole show, or the seasons chosen --
+ * and how much of it is already here, then asks the server to start. Resolves with the number of episodes started, or 0 when
+ * cancelled. This fetches onto the Flix server so every episode starts at once; it never puts anything on this device (that is the
+ * phone icon beside an episode on the show page).
+ */
+function downloadSheet({ seriesId, name, season }) {
+  return new Promise((done) => {
+    const m = document.createElement('div'); m.className = 'pin-modal'
+    m.innerHTML = `<div class="pin-box dl-sheet" role="dialog" aria-modal="true" aria-labelledby="dst">
+      <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it from the internet now, so every episode starts instantly. Nothing is saved on ${isTv ? 'the TV' : 'this device'}.</span></div></div>
+      <div class="dl-opts" id="dopts" role="group" aria-label="What to download"><div class="dl-load">Checking what is available…</div></div>
+      <div class="row-form"><button type="button" class="btn" id="pc">Cancel</button><button type="button" class="btn primary" id="pok" disabled>Download</button></div></div>`
+    document.body.appendChild(m)
+    const end = (v) => { m.remove(); done(v) }
+    m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(0) } })
+    $('#pc', m).onclick = () => end(0)
+    m.addEventListener('click', (e) => { if (e.target === m) end(0) })
+    const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>'
+    api(`/api/series/${seriesId}`).then((d) => {
+      if (!m.isConnected) return
+      const by = new Map()
+      for (const e of d.episodes ?? []) { const k = e.season ?? 'x'; (by.get(k) ?? by.set(k, []).get(k)).push(e) }
+      const rows = [...by.entries()].sort((a, b) => (a[0] === 'x' ? 1e9 : a[0]) - (b[0] === 'x' ? 1e9 : b[0])).map(([k, list]) => ({
+        k, name: k === 'x' ? 'All episodes' : 'Season ' + k, total: list.length,
+        ready: list.filter((e) => e.onServer).length, going: list.filter((e) => !e.onServer && e.fileProgress > 0).length,
+        watched: list.filter((e) => e.watched && !e.onServer).length,
+        todo: list.filter((e) => e.available && !e.watched && !e.onServer).length,
+      }))
+      const pickable = rows.filter((r) => r.todo > 0)
+      const sel = new Set(season !== undefined && pickable.some((r) => r.k === (season ?? 'x')) ? [season ?? 'x'] : pickable.map((r) => r.k))
+      const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
+      const note = (r) => !r.todo ? (r.ready ? 'All ready to watch' : r.watched ? 'All watched' : 'Not available yet')
+        : [eps(r.total), r.ready ? `${r.ready} ready` : '', r.going ? `${r.going} on the way` : '', `${r.todo} to download`].filter(Boolean).join(' · ')
+      const multi = rows.length > 1
+      const opt = (k, title, sub, on, off) => `<button type="button" class="dl-opt${on ? ' on' : ''}" data-k="${k}" aria-pressed="${on}"${off ? ' disabled' : ''}><span class="dl-ck">${tick}</span><span class="dl-t"><b>${title}</b><small>${sub}</small></span></button>`
+      const draw = () => {
+        const all = pickable.length > 0 && pickable.every((r) => sel.has(r.k))
+        $('#dopts', m).innerHTML = (multi ? opt('all', 'Whole show', pickable.length ? `${rows.length} seasons · ${eps(pickable.reduce((n, r) => n + r.todo, 0))} to download` : 'Everything is already here', all, !pickable.length) : '')
+          + rows.map((r) => opt(r.k, r.name, note(r), sel.has(r.k), !r.todo)).join('')
+        const n = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + r.todo, 0)
+        const ok = $('#pok', m)
+        ok.disabled = !n
+        ok.textContent = !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
+          : all && multi ? `Download whole show · ${eps(n)}` : sel.size === 1 && multi ? `Download ${pickable.find((r) => sel.has(r.k)).name} · ${eps(n)}` : `Download ${eps(n)}`
+        $('#dopts', m).querySelectorAll('.dl-opt').forEach((b) => b.onclick = () => {
+          if (b.dataset.k === 'all') { if (all) sel.clear(); else pickable.forEach((r) => sel.add(r.k)) }
+          else { const k = b.dataset.k === 'x' ? 'x' : +b.dataset.k; if (sel.has(k)) sel.delete(k); else sel.add(k) }
+          const at = b.dataset.k; draw(); $('#dopts', m).querySelector(`.dl-opt[data-k="${at}"]`)?.focus({ preventScroll: true })
+        })
+      }
+      draw()
+      $('#pok', m).onclick = async () => {
+        const b = $('#pok', m); b.disabled = true; b.textContent = 'Starting…'
+        let n = 0
+        try {
+          if (pickable.every((r) => sel.has(r.k))) n = (await api(`/api/series/${seriesId}/download-all`, {})).episodes
+          else for (const k of sel) n += (await api(`/api/series/${seriesId}/download-all`, { season: k === 'x' ? null : k })).episodes
+        } catch (e) { flashNote(e.message); draw(); return }
+        end(n || 1)
+      }
+      ;($('.dl-opt:not([disabled])', m) || $('#pc', m)).focus({ preventScroll: true })
+    }).catch((e) => { if (m.isConnected) $('#dopts', m).innerHTML = `<div class="dl-load">${esc(e.message || 'Could not read this show right now.')}</div>` })
+    $('#pc', m).focus({ preventScroll: true })
+  })
+}
+
 /** A yes/no box for something that cannot be undone. Resolves true only on the confirming button. Uses the PIN box's
     frame, so the remote's focus stays inside it and Android's Back closes it. */
 function askConfirm({ title, body, confirm }) {
@@ -592,7 +661,7 @@ const wideTile = (c, i) => {
   <div class="tt">${esc(c.series)}</div><div class="ts">${esc(c.label)}${c.next ? '' : ' · resume'}</div></button>`
 }
 /** A tile in the Queue. The add / remove button sits beside the tile, not in it: a link cannot hold a button. */
-const qcard = (inner, id, kind = '') => `<div class="qcard${kind ? ' ' + kind : ''}" data-id="${id}">${inner}${kind ? `<button class="qact" aria-label="${kind === 'list' ? 'Remove from' : 'Add to'} My List">${I.plus}${I.check.replace('<svg', '<svg class="ck"')}</button>` : ''}</div>`
+const qcard = (inner, id, kind = '') => `<div class="qcard${kind ? ' ' + kind : ''}" data-id="${id}">${inner}${kind ? `<button class="qact" aria-label="Download this show" title="Download">${I.plus}</button>` : ''}</div>`
 const QUEUE_SUGGESTIONS = 8
 
 /**
@@ -603,7 +672,7 @@ const QUEUE_SUGGESTIONS = 8
  */
 function queueOf(cont, home) {
   const list = home.myList ?? [], ready = home.ready ?? []
-  if (!cont.length && !list.length && !ready.length) return null
+  if (!cont.length && !ready.length) return null
   let pool = [], title = 'Suggested for you', used = null
   if (home.picked?.length) { pool = home.picked; used = 'picked' }
   else if (home.because?.series?.length) { pool = home.because.series; title = `Because you ${home.because.liked ? 'liked' : 'watched'} ${home.because.name}`; used = 'because' }
@@ -617,14 +686,14 @@ function queueOf(cont, home) {
 }
 function queueHtml(st) {
   // Rails, like every other row on this screen: a name, then cards you swipe or arrow along, left to right. Keep watching leads
-  // with wide cards (the picture, how much is left and a play button), then what is ready to play, then your list and the picks.
-  // Your list and the suggestions are the two groups wireQueue keeps moving cards between (the data-k on each rail).
+  // with wide cards (the picture, how much is left and a play button), then what is ready to play, then the suggestions, each with a
+  // + that opens the Download sheet (wireQueue). There is no list to keep: a show is something you are watching, something Flix
+  // has ready, or something you can ask it to download.
   const group = (name, cards, k = '', hide = false, wide = false) => `<section class="qsec"${k ? ` data-k="${k}"` : ''}${hide ? ' hidden' : ''}><h2 class="sec">${name}</h2>${rowShell(cards.join(''), 'qgrid' + (wide ? ' qwide' : ''), k ? ` data-k="${k}"` : '')}</section>`
   const resume = st.resume.map((c, i) => qcard(wideTile(c, i), c.seriesId).replace('class="qcard"', 'class="qcard wide"'))
   const ready = st.ready.map((s, i) => qcard(tile(s, i), s.id))
   return `<div class="queue-wrap">${resume.length ? group('Keep watching', resume, '', false, true) : ''}${ready.length ? group('Ready to watch', ready) : ''}`
-    + group('My List', st.list.map((s, i) => qcard(tile(s, i), s.id, 'list')), 'list')
-    + group(st.title, st.sugg.map((s, i) => qcard(tile(s, st.list.length + i), s.id, 'sugg')), 'sugg', !st.sugg.length) + '</div>'
+    + group(st.title, st.sugg.map((s, i) => qcard(tile(s, st.resume.length + i), s.id, 'sugg')), 'sugg', !st.sugg.length) + '</div>'
 }
 function wireRows(root) {
   const io = 'IntersectionObserver' in window && !rmq.matches ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) } }), { rootMargin: '0px 0px -8% 0px' }) : null
@@ -646,79 +715,46 @@ function wireRows(root) {
  * moves for a change that did not happen. Cards are moved, never redrawn, so the highlight a remote has on one is kept.
  */
 function wireQueue(root, st) {
-  const boxes = { list: root.querySelector('.qgrid[data-k="list"]'), sugg: root.querySelector('.qgrid[data-k="sugg"]') }
-  if (!boxes.list || !boxes.sugg) return
-  const els = new Map([...root.querySelectorAll('.qgrid .qcard[data-id]')].map((e) => [Number(e.dataset.id), e]))
-  const byId = new Map([...st.list, ...st.sugg, ...st.pool].map((s) => [s.id, s]))
-  const empty = document.createElement('div')
-  empty.className = 'qcard empty'
-  empty.innerHTML = '<span><b>Your list is empty</b>Tap + on a suggestion to add it here</span>'
-  const label = (el, id, on) => { el.classList.toggle('list', on); el.classList.toggle('sugg', !on); el.querySelector('.qact')?.setAttribute('aria-label', `${on ? 'Remove' : 'Add'} ${byId.get(id)?.name ?? 'this show'} ${on ? 'from' : 'to'} My List`) }
-  const fill = (box, cards) => {
-    cards.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] ?? null) })
-    while (box.children.length > cards.length) box.lastElementChild.remove() // the empty-list note, once there is a list
-  }
-  const place = () => {
-    st.list.forEach((s) => label(els.get(s.id), s.id, true))
-    st.sugg.forEach((s) => label(els.get(s.id), s.id, false))
-    fill(boxes.list, st.list.length ? st.list.map((s) => els.get(s.id)) : [empty])
-    fill(boxes.sugg, st.sugg.map((s) => els.get(s.id)))
-    boxes.sugg.closest('.qsec').hidden = !st.sugg.length
-    trim()
-  }
-  // Suggestions fill whole rows: one left alone on a row of its own read as a mistake, so past the first row a part-filled
-  // last row is left out. They are only suggestions; adding one brings the next one up.
-  const trim = () => {
-    // How many fit on a line, measured: the groups wrap as flex rows now (a rail on a phone, where every card is on one line).
-    const cards = [...boxes.sugg.children]
-    cards.forEach((el) => el.classList.remove('qtrim'))
-    const top0 = cards[0]?.offsetTop, cols = cards.filter((el) => el.offsetTop === top0).length || 1
-    const keep = cards.length > cols ? cards.length - (cards.length % cols) : cards.length
-    cards.forEach((el, i) => el.classList.toggle('qtrim', i >= keep))
-  }
-  if ('ResizeObserver' in window) new ResizeObserver(trim).observe(boxes.sugg)
-  const flip = (mutate) => {
-    const before = new Map()
-    if (!rmq.matches) els.forEach((e, id) => before.set(id, e.getBoundingClientRect()))
-    mutate(); place()
-    if (rmq.matches) return
-    els.forEach((e, id) => {
-      if (typeof e.animate !== 'function') return
-      const b = before.get(id), a = e.getBoundingClientRect()
-      if (!b) e.animate([{ opacity: 0, transform: 'translateX(28px) scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 260, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' })
-      else if (b.left !== a.left || b.top !== a.top) e.animate([{ transform: `translate(${b.left - a.left}px, ${b.top - a.top}px)` }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.16,1,.3,1)' })
-    })
-  }
-  const bind = (el) => { const id = Number(el.dataset.id); const b = el.querySelector('.qact'); if (b) b.onclick = () => toggle(id) }
-  const make = (s) => {
-    const t = document.createElement('template')
-    t.innerHTML = qcard(tile(s, 0), s.id, 'sugg').trim()
-    const el = t.content.firstElementChild
-    el.querySelectorAll('.rise').forEach((n) => n.classList.remove('rise'))
-    els.set(s.id, el); bind(el)
-    return el
+  const box = root.querySelector('.qgrid[data-k="sugg"]')
+  if (!box) return
+  const els = new Map([...box.querySelectorAll('.qcard[data-id]')].map((e) => [Number(e.dataset.id), e]))
+  const byId = new Map([...st.sugg, ...st.pool].map((s) => [s.id, s]))
+  // The + opens the Download sheet; once the show is on its way the card slides out and the next pick takes its place. The show
+  // itself turns up under Ready to watch as soon as its first episode is on the server.
+  const take = (id) => {
+    const el = els.get(id); if (!el) return
+    const next = st.pool.shift()
+    st.sugg = st.sugg.filter((x) => x.id !== id)
+    const done = () => {
+      el.remove(); els.delete(id)
+      box.closest('.qsec').hidden = !st.sugg.length && !next
+      if (next) {
+        const t = document.createElement('template')
+        t.innerHTML = qcard(tile(next, 0), next.id, 'sugg').trim()
+        const n = t.content.firstElementChild
+        n.querySelectorAll('.rise').forEach((x) => x.classList.remove('rise'))
+        st.sugg.push(next); els.set(next.id, n); box.appendChild(n); bind(n)
+        if (!rmq.matches && n.animate) n.animate([{ opacity: 0, transform: 'translateX(28px) scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.16,1,.3,1)' })
+      }
+      box.dispatchEvent(new Event('scroll'))
+    }
+    if (rmq.matches || !el.animate) return done()
+    el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.92)' }], { duration: 260, easing: 'ease-in', fill: 'forwards' }).onfinish = done
   }
   let busy = false
-  async function toggle(id) {
-    if (busy) return
-    const el = els.get(id), adding = el.classList.contains('sugg'), s = byId.get(id)
-    busy = true
-    try { await api('/api/mylist', { seriesId: id, on: adding }) } catch (e) { busy = false; flashNote(e.message || 'That did not work'); return }
-    busy = false
-    const refocus = el.contains(document.activeElement)
-    el.querySelectorAll('.rise').forEach((n) => n.classList.remove('rise')) // a moved element would replay its entrance
-    flip(() => {
-      if (adding) {
-        st.sugg = st.sugg.filter((x) => x.id !== id); st.list = [...st.list, s]
-        const next = st.pool.shift()
-        if (next) { make(next); st.sugg = [...st.sugg, next] }
-      } else { st.list = st.list.filter((x) => x.id !== id); st.sugg = [s, ...st.sugg] }
-    })
-    if (refocus) el.querySelector('.qact')?.focus({ preventScroll: true }) // moving a node drops focus
-    flashNote(adding ? `Added ${s.name} to My List` : `Removed ${s.name} from My List`)
+  const bind = (el) => {
+    const b = el.querySelector('.qact'); if (!b) return
+    b.onclick = async () => {
+      if (busy) return
+      const id = Number(el.dataset.id), s = byId.get(id)
+      busy = true
+      const n = await downloadSheet({ seriesId: id, name: s?.name ?? 'this show' })
+      busy = false
+      if (n) { flashNote(`Downloading ${s?.name ?? 'the show'}. It shows up under Ready to watch as it arrives.`); take(id) }
+      else b.focus({ preventScroll: true })
+    }
   }
   els.forEach(bind)
-  place()
 }
 
 /* ---------- the soft "Leaving soon" prompt ---------- */
@@ -794,7 +830,7 @@ async function homeView(q, local = false) {
       html += `<section class="hero"><div class="bd" id="hbd"></div><div class="hero-in pad"><div class="eyebrow rise">Featured</div>
         <h1 class="rise" style="--i:1">${esc(s.name)}</h1><div class="hmeta rise" id="hmeta" style="--i:2"></div><p class="hov rise" id="hov" style="--i:2"></p>
         <div class="actions rise" style="--i:3"><a class="btn primary" id="hwatch" href="#/series/${s.id}">${I.play} <span>Watch now</span></a>
-        <button class="btn" id="hml" aria-pressed="${listIds.has(s.id)}">${listIds.has(s.id) ? '✓ In My List' : '+ My List'}</button>
+        <button class="btn" id="hdl">${I.dl} <span>Download</span></button>
         ${isTv ? '' : `<a class="btn" href="#/series/${s.id}">${I.info} Details</a>`}</div></div></section>`
     } else html += '<div class="page-top"></div>'
     html += '<div class="pad">'
@@ -894,10 +930,7 @@ async function homeView(q, local = false) {
       const { resume, hero: ep } = nextEpisode(episodes, current)
       if (ep) { const w = $('#hwatch'); w.href = playHref(hs.id, ep); $('span', w).textContent = `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` }
     }).catch(() => {})
-    const hml = $('#hml'); if (hml) hml.onclick = async () => {
-      const on = hml.getAttribute('aria-pressed') !== 'true'
-      try { await api('/api/mylist', { seriesId: hs.id, on }); hml.setAttribute('aria-pressed', String(on)); hml.textContent = on ? '✓ In My List' : '+ My List' } catch (e) { flashNote(e.message) }
-    }
+    const hdl = $('#hdl'); if (hdl) hdl.onclick = async () => { const n = await downloadSheet({ seriesId: hs.id, name: hs.name }); if (n) flashNote(`Downloading ${hs.name}. It shows up under Ready to watch as it arrives.`) }
   }, { key })
 }
 
@@ -1113,11 +1146,11 @@ async function seriesView(id) {
         </div>
       <div class="rise" style="--i:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
         ${hero ? `<button class="btn primary" id="hp">${I.play} ${started ? 'Resume' : 'Play'} ${esc(epShort(hero))}${minsLeft(hero) ? `<span class="btn-sub">${minsLeft(hero)} min left</span>` : ''}</button>` : `<span class="dim">Nothing is available to play right now.</span>`}
-        <button class="btn" id="ml" aria-pressed="${!!series.inList}">${series.inList ? '✓ In My List' : '+ My List'}</button>
+        ${episodes.some((e) => e.available) ? `<button class="btn" id="sdl" title="Have Flix download this show so every episode starts instantly">${I.dl} <span>Download</span></button>` : ''}
         <span class="thumbs" role="group" aria-label="Rate this show"><button class="btn icon-thumb" id="tu" aria-label="Thumbs up" title="I like this" aria-pressed="${series.vote === 1}">${I.up}</button><button class="btn icon-thumb" id="td" aria-label="Thumbs down" title="Not for me" aria-pressed="${series.vote === -1}">${I.down}</button></span>
         </div></div></div></section>
       <div class="pad">${series.overview ? `<p class="summary">${esc(series.overview)}</p>` : ''}
-      <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns">${wanted(episodes) ? `<button class="btn hdl-all" id="hseason" title="Fetch every episode of this season to the server, so each one starts at once" hidden>${I.dl} <span></span></button><button class="btn hdl-all" id="hall" title="Fetch every episode to the server, so each one starts at once">${I.dl} <span>Get all episodes ready</span></button>` : ''}</span></div><div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
+      <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns"><span class="eps-sum" id="epsum"></span>${wanted(episodes) ? `<button class="btn hdl-all" id="hseason" title="Choose what Flix downloads">${I.dl} <span>Download…</span></button>` : ''}</span></div>${canDownload ? `<p class="dl-note">${I.phoneDl}<span>Tap the phone icon on an episode to save it to this device and watch without a connection. <b>Download</b> is different: it has Flix fetch episodes so they start instantly.</span></p>` : ''}<div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
       ${series.trailerId || series.cast.length ? `<div class="s-extra${series.trailerId && series.cast.length ? ' two' : ''}">${series.trailerId ? `<section><h2 class="sec">Trailer</h2><div class="trailer" id="tr"><button class="tr-play" id="trb" aria-label="Play trailer on YouTube">${series.trailerThumb ? `<img class="tr-thumb fade" src="${esc(series.trailerThumb)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}${I.play}<span>Watch trailer</span></button></div></section>` : ''}
       ${series.cast.length ? `<section><h2 class="sec">Cast</h2><div class="cast">${series.cast.map((c) => `<div class="actor"${isTv ? ' tabindex="0"' : ''}><span class="ph" style="--h:${hue(c.name)}">${esc(c.name[0])}${c.photo ? `<img class="fade" loading="lazy" src="${esc(c.photo)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span><b>${esc(c.name)}</b><small>${esc(c.role)}</small></div>`).join('')}</div></section>` : ''}</div>` : ''}</div>`
     backdrop($('#sbd'), `/api/art/${id}/banner`, `/api/art/${id}/poster`, series.trailerThumb)
@@ -1129,7 +1162,7 @@ async function seriesView(id) {
       const did = dl.idOf(id, e.season, e.label), a = dl.active.get(did)
       if (a?.error) return `<span class="dlb err" role="button" tabindex="0" title="${esc(a.text)} Tap to try again." aria-label="${esc(a.text)} Try again">${I.dl}<span class="dlt">${esc(a.text)}</span></span>`
       if (a) return `<span class="dlb busy${armed.has(did) ? ' armed' : ''}" role="button" tabindex="0" title="${armed.has(did) ? 'Tap again to cancel' : esc(a.text)}" aria-label="${esc(a.text)}. ${armed.has(did) ? 'Press again to cancel' : 'Press to cancel'}">${ring(a)}${I.stop}<span class="dlt">${armed.has(did) ? 'Cancel?' : Math.round(a.pct * 100) + '%'}</span></span>`
-      return saved.has(did) ? `<span class="dlb done" role="button" tabindex="0" title="Downloaded to this device. Open Downloads" aria-label="Downloaded. Open Downloads">${I.saved}<span class="dlt">Downloaded</span></span>` : `<span class="dlb" role="button" tabindex="0" title="Download to this device to watch offline" aria-label="Download to this device">${I.dl}</span>`
+      return saved.has(did) ? `<span class="dlb done" role="button" tabindex="0" title="Saved on this device. Open Saved on this device" aria-label="Saved on this device. Open Saved on this device">${I.saved}<span class="dlt">On this device</span></span>` : `<span class="dlb" role="button" tabindex="0" title="Save to this device to watch offline" aria-label="Save to this device to watch offline">${I.phoneDl}</span>`
     }
     // Tap a download in progress once and it asks; tap again within four seconds and it is cancelled.
     const armed = new Set()
@@ -1150,7 +1183,7 @@ async function seriesView(id) {
       $('#eps').innerHTML = (seasons.get(cur) ?? []).map((e, i) => `<button class="ep rise" style="--i:${Math.min(i, 14)}" data-i="${i}" ${e.available ? '' : 'disabled'}>
         <span class="thumb">${e.still ? `<img class="fade" loading="lazy" src="${esc(e.still)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}<span class="play">${I.play}</span>${e.position > 30 && !e.watched ? `<span class="bar"><b style="width:${pct(e.position, e.duration)}%"></b></span>` : ''}</span>
         <span class="etxt"><span class="en">${e.title ? `${e.episode ?? ''}${e.episode !== null ? '. ' : ''}${esc(e.title)}` : esc(e.label)}</span>
-          <span class="es">${((rest) => (e.title ? `<span class="elab">${esc(e.label)}${rest ? ' · ' : ''}</span>` : '') + rest)([minsLeft(e) ? `<b class="eleft">${minsLeft(e)} min left</b>` : e.runtime ? e.runtime + ' min' : '', epState(e)].filter(Boolean).join(' · '))}</span>
+          <span class="es">${((rest) => (e.title ? `<span class="elab">${esc(e.label)}${rest ? ' · ' : ''}</span>` : '') + rest)([minsLeft(e) ? `<b class="eleft">${minsLeft(e)} min left</b>` : e.runtime ? e.runtime + ' min' : '', stateChip(e)].filter(Boolean).join(' · '))}</span>
           ${e.overview ? `<span class="eo">${esc(e.overview)}</span>` : ''}</span>
         <span class="eside">${e.available ? '' : `<span class="lock" aria-label="Not available yet" title="Not available yet">${I.lock}</span>`}${e.watched ? `<span class="tick">${I.check} Watched</span>` : ''}${dlButton(e)}</span></button>`).join('')
       $('#eps').querySelectorAll('.ep').forEach((b) => b.onclick = () => {
@@ -1182,27 +1215,23 @@ async function seriesView(id) {
       })
     }
     paint()
-    // Asks the server to fetch every episode that can be played (on a television too: this is the server's disk, not the device's).
-    const torrentBtn = (b, body, idle) => b.onclick = async () => {
-      const label = $('span', b)
-      b.disabled = true; label.textContent = 'Starting…'
-      try {
-        const r = await api(`/api/series/${id}/download-all`, body())
-        b.classList.add('done'); b.innerHTML = `${I.saved} <span>${r.episodes ? `Getting ${r.episodes} episode${r.episodes === 1 ? '' : 's'} ready` : 'All episodes are ready'}</span>`
-      } catch (e) { b.disabled = false; label.textContent = idle(); flashNote(e.message) }
+    // What is already on Flix for the season on screen, and the one Download button: it opens the same sheet as everywhere else, with
+    // this season ticked. (This is the server's disk, so it is on a television too; saving to the device is the phone icon on an episode.)
+    const paintSum = () => {
+      const list = seasons.get(cur) ?? [], ready = list.filter((e) => e.onServer).length
+      const el = $('#epsum'); if (el) el.textContent = list.length ? `${ready} of ${list.length} ready on Flix` : ''
     }
-    const hall = $('#hall'); if (hall) torrentBtn(hall, () => ({}), () => 'Get all episodes ready')
-    // The season button follows the season pill, and only shows when that season has something left to fetch.
-    const hseason = $('#hseason')
-    const paintSeasonBtn = () => {
-      if (!hseason) return
-      // Shown only when it fetches something the other button would not: this season has something left, and so does another one.
-      hseason.hidden = !wanted(seasons.get(cur) ?? []) || wantedN(seasons.get(cur) ?? []) === wantedN(episodes)
-      hseason.disabled = false; hseason.classList.remove('done')
-      hseason.innerHTML = `${I.dl} <span>Get season ready</span>`
+    const openSheet = async (season) => {
+      const n = await downloadSheet({ seriesId: +id, name: series.name, season })
+      if (!n) return
+      flashNote(`Downloading ${series.name}. Each episode says when it is ready.`)
+      // Episodes switch to "Downloading" as the server reports progress; read it again now rather than on the next visit.
+      try { const d = await api('/api/series/' + id); for (const e of d.episodes) { const mine = episodes.find((x) => x.season === e.season && x.label === e.label); if (mine) Object.assign(mine, { onServer: e.onServer, fileProgress: e.fileProgress }) } } catch { /* the next visit shows it */ }
+      if (alive) { paint(); paintSum() }
     }
-    if (hseason) torrentBtn(hseason, () => ({ season: cur === 'x' ? null : cur }), () => 'Get season ready')
-    paintSeasonBtn()
+    const hseason = $('#hseason'); if (hseason) hseason.onclick = () => openSheet(cur)
+    const sdl = $('#sdl'); if (sdl) sdl.onclick = () => openSheet(undefined)
+    paintSum()
     const onDl = async () => { for (const m of await dl.list()) saved.add(m.id); if (alive) paintDl() }
     let alive = true
     addEventListener('flix-dl', onDl)
@@ -1210,16 +1239,12 @@ async function seriesView(id) {
     app.querySelectorAll('.pill').forEach((p) => p.onclick = () => {
       cur = p.dataset.k === 'x' ? 'x' : +p.dataset.k
       app.querySelectorAll('.pill').forEach((x) => x.setAttribute('aria-selected', String(x === p)))
-      paint(); paintSeasonBtn()
+      paint(); paintSum()
     })
     const hp = $('#hp'); if (hp) hp.onclick = () => go1(hero)
     // A remote has nothing to point at on a page that has just drawn, so Play (else My List) is already highlighted: one
     // press of OK starts the show, and the first arrow press moves from somewhere real rather than from a guess.
-    if (isTv && !document.activeElement?.closest?.('#app, main')) (hp || $('#ml'))?.focus({ preventScroll: true })
-    const ml = $('#ml'); if (ml) ml.onclick = async () => {
-      const on = ml.getAttribute('aria-pressed') !== 'true'
-      try { await api('/api/mylist', { seriesId: +id, on }); ml.setAttribute('aria-pressed', String(on)); ml.textContent = on ? '✓ In My List' : '+ My List' } catch (e) { flashNote(e.message) }
-    }
+    if (isTv && !document.activeElement?.closest?.('#app, main')) (hp || $('#sdl'))?.focus({ preventScroll: true })
     const tu = $('#tu'), td = $('#td')
     const vote = async (b, v) => {
       const next = b.getAttribute('aria-pressed') === 'true' ? 0 : v // tapping the same thumb again takes it back
@@ -3345,6 +3370,13 @@ const dur = (sec) => { if (sec == null || sec < 0 || sec >= 8640000) return ''; 
  * only said when qBittorrent reports that file at 1: a release that merely exists -- or a pack that has just started --
  * is downloading, and a file in the pack nobody has asked for is waiting in the pack.
  */
+/** Where an episode stands on the Flix server, as a small coloured label: Ready (here, plays at once), a percentage while it arrives,
+    or nothing special. Not the phone: whether it is saved on this device is the icon on the right of the row. */
+const stateChip = (e) => {
+  const t = epState(e)
+  const cls = !e.available ? 'off' : e.onServer ? 'ready' : e.fileProgress > 0 ? 'going' : ''
+  return `<span class="est${cls ? ' ' + cls : ''}">${esc(e.onServer ? 'Ready on Flix' : t)}</span>`
+}
 const epState = (e) => {
   if (!e.available) return 'Not available right now'
   if (e.onServer) return 'Ready to watch'
@@ -4127,14 +4159,14 @@ async function downloadsView(offline = false) {
     const paint = async (list) => {
       const bySeries = new Map()
       for (const m of list) { if (!bySeries.has(m.seriesId)) bySeries.set(m.seriesId, { name: m.seriesName, eps: [] }); bySeries.get(m.seriesId).eps.push(m) }
-      app.innerHTML = `<div class="pad page-top"><h1 class="stitle">Downloads</h1>
+      app.innerHTML = `<div class="pad page-top"><h1 class="stitle">Saved on this device</h1>
         <p class="dim" style="margin:4px 0 18px">${offline ? 'Flix can’t be reached, so this is what is saved on this device.' : 'Saved on this device in 1080p or lower, to watch without a connection.'}${space && list.length ? ` Using ${mb(space.used)}.` : ''}</p>
         ${offline ? '<div class="notice" role="status">You’re offline. <button class="btn" id="rt" style="margin-left:8px;padding:6px 14px">Try to reconnect</button></div>' : ''}
         ${list.length ? [...bySeries.values()].map((g) => `<h2 class="sec">${esc(g.name || 'Show')}</h2><div class="eps">${g.eps.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })).map((m) => `
           <div class="ep dl-item" data-id="${esc(m.id)}" role="button" tabindex="0"><span class="thumb"><img class="fade" src="${dl.imgUrl(m.id)}" alt="" onload="this.classList.add('in')" onerror="this.remove()"><span class="play">${I.play}</span>${m.position > 30 && !m.watched ? `<span class="bar"><b style="width:${pct(m.position, m.duration)}%"></b></span>` : ''}</span>
             <span class="etxt"><span class="en">${esc(m.label)}${m.episodeTitle ? ' · ' + esc(m.episodeTitle) : ''}</span><span class="es">${mb(m.size)} · 1080p or lower${m.watched ? ' · Watched' : ''}</span></span>
             <span class="eside"><button class="btn dl-rm" data-id="${esc(m.id)}" aria-label="Delete from this device">Delete</button></span></div>`).join('')}</div>`).join('')
-          : `<div class="empty fill">Nothing is downloaded to this device yet.<br><span class="dim" style="font-size:14px">Open a show and tap <b>Download</b>, or the ${I.dl.replace('<svg', '<svg class="inl"')} next to an episode.${dl.active.size ? ` ${dl.active.size === 1 ? 'One episode is' : dl.active.size + ' episodes are'} on the way.` : ''}</span></div>`}</div>`
+          : `<div class="empty fill">Nothing is saved on this device yet.<br><span class="dim" style="font-size:14px">Open a show and tap the ${I.phoneDl.replace('<svg', '<svg class="inl"')} next to an episode to watch it without a connection.${dl.active.size ? ` ${dl.active.size === 1 ? 'One episode is' : dl.active.size + ' episodes are'} on the way.` : ''}</span></div>`}</div>`
       app.querySelectorAll('.dl-item').forEach((el) => {
         const open = () => go('#/offplay/' + el.dataset.id)
         el.onclick = open; el.onkeydown = (e) => { if (e.key === 'Enter' && e.target === el) open() }
