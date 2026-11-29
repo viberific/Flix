@@ -12,10 +12,13 @@ const skip = !EXE ? 'needs a Chromium (CHROMIUM_PATH or /usr/bin/chromium)' : fa
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url))
 const UA = 'Mozilla/5.0 (Linux; Android 12; AFTKA) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Android TV FlixApp'
 const ID = 501
-const tile = (id: number) => ({ id, name: `Show ${id}`, poster: null, score: 7.5 })
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+const tile = (id: number) => ({ id, name: `Show ${id}`, poster: `/api/art/${id}/poster`, score: 7.5 })
 const HOME = {
   featured: { seriesId: ID, name: 'Show 501', overview: '', poster: null },
-  sections: [{ title: 'Row', series: [tile(ID), tile(502), tile(503), tile(504)] }],
+  // Nine of them, so the row is wider than the 1280 window and a grown card at its right-hand end really has to be
+  // scrolled round to rather than merely fitting.
+  sections: [{ title: 'Row', series: Array.from({ length: 9 }, (_, i) => tile(ID + i)) }],
   myList: [], ready: [], picked: [], because: null, grab: [], listIds: [], checking: 0,
 }
 // YouTube's player script, as far as Flix uses it: an iframe that keeps the id it was handed, and the events the app
@@ -43,6 +46,8 @@ const YT_STUB = `(() => {
 })()`
 
 let server: Server | null = null, base = '', browser: Browser | null = null
+/** Every diagnostic the page posted, so what it says about a trailer that failed can be read rather than assumed. */
+const diags: any[] = []
 
 before(async () => {
   if (skip) return
@@ -52,10 +57,18 @@ before(async () => {
     const send = (type: string, body: string | Buffer) => { res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body) }
     const json = (v: unknown) => send('application/json', JSON.stringify(v))
     if (p.startsWith('/api/')) {
+      if (p === '/api/diag/client') {
+        let raw = ''
+        req.on('data', (c) => { raw += c })
+        req.on('end', () => { try { diags.push(JSON.parse(raw || '{}')) } catch { /* a line we cannot read is still a line */ } ; json({ ok: true }) })
+        return
+      }
       if (p === '/api/me') return json({ user: { id: 1, name: 'Viewer', is_admin: 0, avatar: null }, needsSetup: false, profiles: [] })
       if (p === '/api/device-token') return json({ token: 'stub' })
+      // A real (1x1) picture, so a tile really has a still in it and how that still fills the grown box can be read.
+      if (p.startsWith('/api/art/')) { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }); return res.end(PNG) }
       if (p === '/api/home') return json(HOME)
-      if (p === `/api/trailer/${ID}`) return json({ ids: ['vid1', 'vid2'] })
+      if (/^\/api\/trailer\/\d+$/.test(p)) return json({ ids: ['vid1', 'vid2'] })
       if (/^\/api\/series\/\d+$/.test(p)) return json({ series: { id: ID, name: 'Show 501', overview: '' }, episodes: [], leavesAt: null, current: null })
       if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) return json({})
       return json({ items: [] })
@@ -91,11 +104,24 @@ const firstTile = (p: Page) => p.evaluate(() => {
   if (t) t.focus()
   return !!t
 })
+/** Focus the card at the far end of the row, where growing it has to bring the row round. */
+const lastTile = (p: Page) => p.evaluate(() => {
+  const tiles = [...document.querySelectorAll('#app .row-scroll .tile')] as HTMLElement[]
+  const t = tiles[tiles.length - 1]
+  if (t) t.focus()
+  return !!t
+})
 const snap = (p: Page) => p.evaluate(() => {
   const t = document.activeElement as HTMLElement | null
   const stage = t?.querySelector('.pv-stage') as HTMLElement | null
   const ifr = stage?.querySelector('iframe') as HTMLIFrameElement | null
   const poster = t?.querySelector('.poster') as HTMLElement | null
+  const row = t?.closest('.row-scroll') as HTMLElement | null
+  // No nested functions in here: tsx's esbuild wraps a named function in a __name() helper that does not exist in the page.
+  // Layout sizes only (offset*), never the rect: on a television the focused card's picture is scaled 1.07 by a transform,
+  // which would report a 448 px card as 479 and its 252 px box as 270.
+  const b = t?.getBoundingClientRect(), rb = row?.getBoundingClientRect()
+  const posterImg = poster?.querySelector('img') as Element | null
   return {
     grown: !!t?.classList.contains('pv-grow'),
     live: !!t?.classList.contains('pv-live'),
@@ -104,28 +130,84 @@ const snap = (p: Page) => p.evaluate(() => {
     ifrId: ifr?.id ?? null,
     ifrOpacity: ifr ? getComputedStyle(ifr).opacity : null,
     errs: ((window as any).__errs || []).slice(-3),
-    width: Math.round(t?.getBoundingClientRect().width ?? 0),
+    width: t?.offsetWidth ?? 0,
+    height: t?.offsetHeight ?? 0,
+    posterW: poster?.offsetWidth ?? 0,
+    posterH: poster?.offsetHeight ?? 0,
+    posterRatio: poster ? getComputedStyle(poster).aspectRatio : null,
+    posterFit: posterImg ? getComputedStyle(posterImg).objectFit : null,
+    rowH: row?.offsetHeight ?? 0,
+    rowRight: Math.round(rb?.right ?? 0),
+    cardRight: Math.round(b?.right ?? 0),
     posterVisible: !!poster && !!poster.querySelector('img, .ph-t'),
     ifrCount: document.querySelectorAll('.pv-stage iframe').length,
     stub: Array.isArray((window as any).__ytLog),
   }
 })
 
-test('the card waits five seconds, then grows in its own row', { skip }, async () => {
+test('the card waits five seconds, then grows in its own row to a 16:9 box as tall as the poster', { skip }, async () => {
   const p = await page()
   try {
     assert.ok(await firstTile(p), 'a tile of the first row')
     await p.waitForTimeout(3500)
     assert.equal((await snap(p)).grown, false, 'nothing before the rest')
+    const before = await snap(p)
+    assert.equal(before.width, 168, 'a poster is 168 wide')
+    assert.equal(before.posterH, 252, 'and its picture 252 tall (2/3)')
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 6000 })
+    await p.waitForTimeout(600) // the width transition is .3s and the row is brought round after it
     const s = await snap(p)
     assert.ok(s.grown, 'the tile itself grows')
     assert.ok(s.rowGrown, 'its row knows')
-    assert.ok(s.width > 200, `wider than a poster (${s.width}px)`)
+    assert.equal(s.width, 448, 'grown, the card is 448 wide -- exactly 252 x 16/9')
+    assert.equal(s.posterW, 448, 'the picture fills the card')
+    assert.equal(s.posterH, 252, 'and is still exactly as tall as the poster it was, so the row does not grow')
+    assert.equal(s.rowH, before.rowH, `the row never changes height (${before.rowH}px -> ${s.rowH}px)`)
+    assert.match(s.posterRatio ?? '', /16\s*\/\s*9/, 'the box is 16:9: ' + s.posterRatio)
+    assert.equal(s.posterFit, 'cover', 'the still crops into the wider box rather than squashing')
     assert.ok(s.stage, 'a stage in the tile: ' + JSON.stringify(s))
     assert.ok(s.stub, 'the stub player is in use: ' + JSON.stringify(s))
-    await p.waitForTimeout(600)
     assert.equal(s.ifrId, 'pvt', 'the player keeps the id it was handed -- the id-selector trap: ' + JSON.stringify(s))
+  } finally { await p.close() }
+})
+
+test('a card at the far end of a row is brought into view when it grows', { skip }, async () => {
+  const p = await page()
+  try {
+    assert.ok(await lastTile(p), 'the last tile of the row')
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
+    await p.waitForTimeout(800) // transition .3s, then the one scroll
+    const s = await snap(p)
+    assert.equal(s.width, 448, 'grown: ' + JSON.stringify({ w: s.width, h: s.height }))
+    assert.ok(s.cardRight <= s.rowRight + 1, `the whole card is inside the row (${s.cardRight} <= ${s.rowRight})`)
+  } finally { await p.close() }
+})
+
+test('a wide card in the Queue grows to a 16:9 box of its own, not to a poster\'s', { skip }, async () => {
+  const p = await page()
+  try {
+    // A queue card, built the way public/app.js builds one: the .qcard is the flex item that carries the width (300 px for a
+    // wide one), so growing the tile inside it without growing the card would put it over its neighbours.
+    const before = await p.evaluate(() => {
+      const w = document.createElement('div')
+      w.className = 'rowwrap'
+      w.innerHTML = '<div class="row-scroll qgrid qwide"><div class="qcard wide" data-id="501"><button class="tile wide rise" data-s="501" data-season="1" data-label="S1E1"><div class="poster ph" style="--h:200"><img class="fade in" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><span class="wide-play"></span></div><div class="tt">Show 501</div><div class="ts">S1E1</div></button></div></div>'
+      document.querySelector('#app')!.append(w)
+      const t = w.querySelector('.tile') as HTMLElement
+      t.focus()
+      const r = t.getBoundingClientRect(), pr = t.querySelector('.poster') as HTMLElement
+      return { w: Math.round(r.width), h: pr.offsetHeight }
+    })
+    assert.deepEqual(before, { w: 300, h: 169 }, 'a wide card is 300 x 169 to begin with')
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
+    await p.waitForTimeout(600)
+    const s = await snap(p)
+    assert.ok(s.grown, 'the wide card grows too')
+    assert.equal(s.width, 450, 'its own width, 1.5 x 300')
+    assert.equal(s.posterW, 450, 'the picture fills it')
+    assert.equal(s.posterH, 253, 'its own height: 450 x 9/16')
+    assert.ok(Math.abs(s.posterW / s.posterH - 16 / 9) < 0.02, `still 16:9 (${s.posterW}x${s.posterH})`)
+    assert.equal(s.posterVisible, true, 'and the artwork is what is behind the player')
   } finally { await p.close() }
 })
 
@@ -145,37 +227,60 @@ test('it contracts to poster size when the trailer ends', { skip }, async () => 
   const p = await page(1)
   try {
     await firstTile(p)
+    const beforeRow = (await snap(p)).rowH
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
-    const wide = (await snap(p)).width
+    await p.waitForTimeout(400)
+    const wide = await snap(p)
+    assert.equal(wide.width, 448, 'grown first')
     await p.evaluate(() => (window as any).__ytFire(0))
     await p.waitForFunction(() => !document.activeElement?.classList.contains('pv-grow'), null, { timeout: 4000 })
+    await p.waitForTimeout(500) // the width has .3s to come back
     const s = await snap(p)
     assert.equal(s.grown, false)
     assert.equal(s.stage, false, 'the player is gone')
-    assert.ok(s.width < wide, `back to a poster (${s.width}px, was ${wide}px)`)
+    assert.equal(s.width, 168, 'back to a 168 px poster')
+    assert.equal(s.posterH, 252, 'and a 252 px tall picture')
+    assert.equal(s.rowH, beforeRow, 'the row is the height it was')
     assert.ok(s.posterVisible, 'the artwork is what is left')
   } finally { await p.close() }
 })
 
-test('a player that never plays is put away after a while, leaving the artwork', { skip }, async () => {
+test('a player that never plays is put away after a while, leaving the artwork, and says so once in the log', { skip }, async () => {
   const p = await page(-1)
   try {
+    diags.length = 0
     await firstTile(p)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
     await p.waitForFunction(() => !document.activeElement?.classList.contains('pv-grow'), null, { timeout: 12_000 })
     const s = await snap(p)
     assert.equal(s.stage, false, 'no player left behind')
     assert.ok(s.posterVisible, 'the poster is showing, never a black box')
+    await p.waitForTimeout(200)
+    const mine = diags.filter((d) => d?.area === 'trailer')
+    assert.equal(mine.length, 1, 'one line per attempt, not one per frame: ' + JSON.stringify(diags))
+    assert.equal(mine[0].kind, 'trailer')
+    assert.equal(mine[0].ctx?.where, 'preview', 'the row trailer, not the billboard')
+    assert.equal(mine[0].ctx?.video, 'vid1', 'which video it was')
+    assert.equal(mine[0].ctx?.state, null, 'the stub never reported a state, so the player had none to give')
+    assert.equal(mine[0].ctx?.code, null, 'no error was reported: the wait simply ran out')
   } finally { await p.close() }
 })
 
-test('a refused embed falls back to the artwork', { skip }, async () => {
+test('a refused embed falls back to the artwork, and the refusal is recorded', { skip }, async () => {
   const p = await page(-1)
   try {
+    diags.length = 0
     await firstTile(p)
     await p.waitForFunction(() => !!(window as any).__ytLast, null, { timeout: 12_000 })
-    await p.evaluate(() => { (window as any).__ytError(150); (window as any).__ytError(150) })
+    await p.evaluate(() => (window as any).__ytError(150))
+    await p.waitForTimeout(150)
+    assert.equal(diags.filter((d) => d?.ctx?.code === 150).length, 1, 'one line for the first attempt: ' + JSON.stringify(diags))
+    await p.evaluate(() => (window as any).__ytError(150)) // the second video is refused too, which is the end of the list
     await p.waitForFunction(() => !document.activeElement?.classList.contains('pv-grow'), null, { timeout: 5000 })
     assert.ok((await snap(p)).posterVisible, 'still the show, not a black box')
+    await p.waitForTimeout(200)
+    const refused = diags.filter((d) => d?.ctx?.code === 150)
+    assert.deepEqual(refused.map((d) => d?.ctx?.video), ['vid1', 'vid2'], 'one line per attempt, each naming its video')
+    assert.equal(refused[0].ctx?.where, 'preview')
   } finally { await p.close() }
 })

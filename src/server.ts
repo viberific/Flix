@@ -1331,7 +1331,7 @@ app.post('/api/diag/client', auth, async (req) => {
   // The picture on screen ran dry: whatever is being cut ahead for the next episode gives the disk back at once.
   if (kind === 'stall' || kind === 'stalled') noteStall()
   const at = Number(b.at) || null
-  diag('client', kind, {
+  diag(b.area === 'trailer' ? 'trailer' : 'client', kind, {
     // File 0 is the first file of a torrent, not a missing one; and what a client sends is cut short before it is kept.
     torrent: Number(b.torrentId) || null, file: Number.isInteger(b.fileIndex) ? b.fileIndex : null, at, bufferedAhead: Number(b.bufferedAhead) || 0,
     height: Number(b.height) || null, readyState: Number(b.readyState) || null, paused: !!b.paused,

@@ -905,6 +905,15 @@ async function homeView(q, local = false) {
 
 /* ---------- the billboard's trailer ---------- */
 /**
+ * A trailer that never plays leaves nothing behind: this is the one line per attempt in the device's own log, through the same
+ * client diag path the player already uses, under the area 'trailer'. It carries why YouTube refused (its own error code, or
+ * null when the wait simply ran out), the player's state at that moment, which video, and which of the two trailers it was, so
+ * the next "it does nothing on the television" can be read off the box instead of guessed at. Once per attempt, never per frame.
+ */
+function trailerDiag(where, videoId, code, state) {
+  try { api('/api/diag/client', { kind: 'trailer', area: 'trailer', ctx: { where, video: String(videoId ?? '').slice(0, 24), code: code ?? null, state: state ?? null, tv: isTv } }).catch(() => {}) } catch { /* logging must never break the page */ }
+}
+/**
  * A few seconds after the billboard has been on screen, the show's trailer fades in behind the title -- muted, no controls,
  * just the picture moving -- and fades back to the still when it ends. It runs only where there is a screen to watch from
  * (a television or a big window), never with reduced motion, never in a hidden tab, and it pauses whenever the billboard
@@ -913,7 +922,11 @@ async function homeView(q, local = false) {
  */
 function heroTrailer(hero, seriesId) {
   if (!hero || rmq.matches || !bigScreen() || !store.get('previews', !isTv) || !navigator.onLine) return null
-  let dead = false, player = null, box = null, io = null, visible = true, shown = false, watch = null, timer = setTimeout(start, 5000)
+  let dead = false, player = null, box = null, io = null, visible = true, shown = false, watch = null, timer = setTimeout(start, 5000), cur = null, last = null, said = false
+  /** The player's own answer to "what were you doing", with the last state it reported as the fallback: a player that never
+      got as far as reporting one has no getPlayerState to ask. */
+  const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
+  const say = (code) => { if (said) return; said = true; trailerDiag('billboard', cur, code, pstate()) }
   const fade = (on) => box?.classList.toggle('on', on)
   async function start() {
     if (dead || document.hidden) return
@@ -926,15 +939,16 @@ function heroTrailer(hero, seriesId) {
     box.innerHTML = '<div id="htp"></div>'
     $('.bd', hero)?.after(box)
     let n = 0
-    const next = () => { if (++n < ids.length) player.loadVideoById({ videoId: ids[n] }); else gone() }
+    cur = ids[0]
+    const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; player.loadVideoById({ videoId: ids[n] }) } else gone() }
     player = new YT.Player('htp', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
       playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The iframe is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (visible) e.target.playVideo() },
         // Only a picture that is really moving is shown; the still stays up through buffering and any error.
-        onStateChange: (e) => { if (e.data === 1) { clearTimeout(watch); watch = null; if (!shown) { shown = true; trailerStarted() } fade(true) } else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) } },
-        onError: next,
+        onStateChange: (e) => { last = e.data; if (e.data === 1) { clearTimeout(watch); watch = null; if (!shown) { shown = true; trailerStarted() } fade(true) } else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) } },
+        onError: (e) => { say(e?.data); next() },
       } })
     // Off screen, it stops: nothing plays under the rows, and it picks up again when the billboard is back.
     io = new IntersectionObserver(([en]) => {
@@ -944,7 +958,7 @@ function heroTrailer(hero, seriesId) {
     io.observe(hero)
     document.addEventListener('visibilitychange', onVis)
     // A player that has shown no picture is not going to: put it away rather than leave an invisible one running under the billboard.
-    watch = setTimeout(() => { if (!shown) gone() }, 15000)
+    watch = setTimeout(() => { if (!shown) { say(null); gone() } }, 15000)
   }
   const onVis = () => { try { document.hidden ? player?.pauseVideo?.() : visible && player?.playVideo?.() } catch { /* not ready */ } }
   function gone() { clearTimeout(watch); watch = null; if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
@@ -966,6 +980,21 @@ function heroTrailer(hero, seriesId) {
 const PREVIEW_REST_MS = 5000
 /** A player that has shown no moving picture by now is not going to: the card shrinks back to its poster. */
 const PREVIEW_GIVE_UP_MS = 8000
+/**
+ * The grown card is wider than the poster it was, so at the right-hand end of a row its far edge is past what the row shows.
+ * Bring the row round to it once, after the width has finished growing -- never on a frame, and instantly on a television,
+ * where a smooth scroll under the remote's own movement reads as a stutter.
+ */
+function revealGrown(t) {
+  const row = t.closest?.('.row-scroll')
+  if (!row) return
+  setTimeout(() => {
+    if (!t.isConnected || !t.classList.contains('pv-grow')) return
+    const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 12
+    const dx = b.right > r.right - pad ? b.right - r.right + pad : b.left < r.left + pad ? b.left - r.left - pad : 0
+    if (dx) row.scrollBy({ left: dx, behavior: isTv || rmq.matches ? 'instant' : 'smooth' })
+  }, 360)
+}
 const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
 function tilePreviews() {
   let timer = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false
@@ -981,7 +1010,7 @@ function tilePreviews() {
     if (stage) { stage.remove(); stage = null }
     if (playing) { playing = false; trailerStopped() }
     const t = tile
-    if (t) { t.classList.remove('pv-grow', 'pv-live'); t.closest?.('.row-scroll')?.classList.remove('pv-row') }
+    if (t) { t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row') }
   }
   const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
   const arm = (t) => {
@@ -1005,19 +1034,28 @@ function tilePreviews() {
     stage.innerHTML = '<span id="pvt"></span>'
     poster.append(stage)
     t.classList.add('pv-grow')
+    // The Queue sizes its own card, not the tile inside it (168 or 300 px in style.css), so the card grows too or the tile
+    // would grow out of it and over its neighbours.
+    const card = t.parentElement
+    if (card?.classList.contains('qcard')) card.classList.add('pv-grow')
     t.closest('.row-scroll')?.classList.add('pv-row')
-    let n = 0
-    const next = () => { if (++n < ids.length) { try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else close() }
+    revealGrown(t)
+    let n = 0, cur = ids[0], last = null, said = false
+    /** The player's own answer to "what were you doing", else the last state it reported. */
+    const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
+    const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else close() }
+    /** One line per attempt, on the error YouTube reported or when the wait runs out with no picture (see trailerDiag). */
+    const say = (code) => { if (said) return; said = true; trailerDiag('preview', cur, code, pstate()) }
     /** Nothing is revealed until the player says it is playing: buffering, refused embeds and a silent codec all look the same from here. */
     const live = () => { clearTimeout(giveUp); giveUp = null; if (!playing) { playing = true; t.classList.add('pv-live'); trailerStarted() } }
-    giveUp = setTimeout(() => { if (!t.classList.contains('pv-live')) close() }, PREVIEW_GIVE_UP_MS)
+    giveUp = setTimeout(() => { if (!t.classList.contains('pv-live')) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
     player = new YT.Player('pvt', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
       playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
-        onStateChange: (e) => { if (e.data === 1) live(); else if (e.data === 0) close() },
-        onError: next,
+        onStateChange: (e) => { last = e.data; if (e.data === 1) live(); else if (e.data === 0) close() },
+        onError: (e) => { say(e?.data); next() },
       } })
   }
   const tileOf = (e) => e.target?.closest?.('#app .tile')

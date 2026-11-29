@@ -85,7 +85,10 @@ public class MainActivity extends Activity {
             s.setJavaScriptEnabled(true);
             s.setDomStorageEnabled(true);
             s.setDatabaseEnabled(true);
-            s.setMediaPlaybackRequiresUserGesture(false); // the intro chime and autoplay of the next episode
+            // Autoplay without a gesture: the trailer previews (a row's card and the billboard) start on a five-second timer
+            // with no button pressed, and Android's default is to block exactly that. Before this the episode's intro chime and
+            // the next episode autoplay were silent, and a trailer on the television never started at all.
+            s.setMediaPlaybackRequiresUserGesture(false);
             s.setLoadWithOverviewMode(true);
             s.setUseWideViewPort(true);
             web.setOverScrollMode(View.OVER_SCROLL_NEVER); // no glow at the ends of a long page

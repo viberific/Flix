@@ -1310,14 +1310,29 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    These selectors are CLASSES ONLY, deliberately: YouTube gives its iframe the id it was handed (#pvt), and one id
    selector outranks any chain of classes -- `.pv-stage #pvp { opacity: 0 }` used to outrank `.pv.live .pv-stage iframe
    { opacity: 1 }`, which is how a trailer that was really playing stayed invisible behind a black stage. */
-.tile { transition: width .3s var(--ease); }
-.tile.pv-grow { width: 272px; }
+.tile { --pv-w: 448px; transition: width .3s var(--ease); }
+/* Grown, a card is a 16:9 box exactly as tall as a poster was: 448 x 252 is 16/9, and 252 is what the poster was, so the
+   row's height never changes and the tiles beside it only shift sideways. A wide card is 16:9 to begin with, so it gets its
+   own grown width and its own height (450 x 253) rather than the poster's. */
+.tile.wide, .qcard.wide { --pv-w: 450px; }
+.tile.pv-grow, .qcard.pv-grow { width: var(--pv-w); }
+/* The Queue sizes its card, not the tile (168 for a poster, 300 for a wide one, 134 and 246 on a phone): these win on
+   specificity, so the grown width holds there too and never depends on where in this file a rule happens to sit. */
+.row-scroll.qgrid > .qcard.pv-grow { width: var(--pv-w); }
+.row-scroll.qgrid > .qcard.wide.pv-grow { width: var(--pv-w); }
+.qcard { transition: width .3s var(--ease); }
+.qcard > .tile.pv-grow { width: 100%; } /* the card around it animates instead, so the width grows once and smoothly */
+.tile.pv-grow .poster { aspect-ratio: 16 / 9; }
+.tile.pv-grow .poster img { object-fit: cover; } /* the still crops to the wider box rather than squatting in it */
 .row-scroll.pv-row { scroll-snap-type: none; }
 .pv-stage { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: transparent; z-index: 2; }
 .pv-stage > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0; transition: opacity .45s ease; }
 .tile.pv-live .pv-stage > * { opacity: 1; }
 @media (hover: hover) { .tile.pv-grow:hover .poster { transform: none; } }
-@media (prefers-reduced-motion: reduce) { .tile { transition: none; } }
+/* A grown card is showing a 16:9 picture: scaling it up 7% for the highlight would push it into the tile beside it and
+   soften a trailer that is already the right size. */
+html.tv .tile.pv-grow .poster, html.tv .tile.pv-grow:focus .poster { transform: none; }
+@media (prefers-reduced-motion: reduce) { .tile, .qcard { transition: none; } }
 
 /* ---------- the episode list on a wide screen ----------
    One episode per row, as before, but the description is given room: no 78-character cap on a television, a size you can read from a sofa. */
