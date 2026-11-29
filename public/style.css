@@ -1239,9 +1239,11 @@ html.tv .brand::before, .brand.static::before { animation: none; }
 .eps-sum { font-size: 13px; color: var(--dim); margin-right: 4px; }
 .hdl-btns { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .hdl-btns .btn { flex: 0 0 auto; width: auto; }
-.dl-note { display: flex; gap: 10px; align-items: flex-start; margin: -6px 0 14px; padding: 10px 14px; max-width: 70ch; border-radius: 12px; font-size: 13px; line-height: 1.5; color: var(--dim);
+.dl-note { display: flex; gap: 10px; align-items: center; margin: -6px 0 14px; padding: 8px 14px; width: fit-content; max-width: 100%; border-radius: 99px; font-size: 12.5px; line-height: 1.4; color: var(--dim);
   background-color: color-mix(in srgb, var(--surface) 50%, transparent); background-image: var(--glass); box-shadow: var(--glass-edge); }
-.dl-note svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--fg); }
+.dl-note svg { flex: none; width: 16px; height: 16px; color: var(--fg); }
+.dl-note span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .dl-note i { font-style: normal; opacity: .5; margin: 0 4px; }
+html.tv .dlb, html.tv .dl-note { display: none !important; }
 .dl-note b { color: var(--fg); font-weight: 600; }
 .qcard .qact { top: 8px; right: 8px; }
 

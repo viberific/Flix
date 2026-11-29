@@ -357,7 +357,7 @@ function flixSting() {
 /* ---------- platform ---------- */
 // Declared before anything can render, because the header and the account menu both ask "is this a television?"
 // (a TV is the one place with no install button).
-const isTv = /SMART-?TV|Tizen|Web0S|WebOS|AFT[A-Z]|Android TV|GoogleTV|BRAVIA|CrKey/i.test(navigator.userAgent)
+const isTv = /SMART-?TV|Tizen|Web0S|WebOS|AFT[A-Z]|Android TV|Google ?TV|BRAVIA|CrKey|TV FlixApp/i.test(navigator.userAgent)
 if (isTv) document.documentElement.classList.add('tv')
 // The car screen of the Android app (Android Auto, android/.../car/FlixScreen.java): the same pages on a wide, short screen
 // the car shares with its own buttons, and sound that reaches the car's speakers later than the picture reaches its screen.
@@ -514,7 +514,7 @@ function downloadSheet({ seriesId, name, season }) {
   return new Promise((done) => {
     const m = document.createElement('div'); m.className = 'pin-modal'
     m.innerHTML = `<div class="pin-box dl-sheet" role="dialog" aria-modal="true" aria-labelledby="dst">
-      <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it from the internet now, so every episode starts instantly. Nothing is saved on ${isTv ? 'the TV' : 'this device'}.</span></div></div>
+      <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it ready, so episodes start instantly.</span></div></div>
       <div class="dl-opts" id="dopts" role="group" aria-label="What to download"><div class="dl-load">Checking what is available…</div></div>
       <div class="row-form"><button type="button" class="btn" id="pc">Cancel</button><button type="button" class="btn primary" id="pok" disabled>Download</button></div></div>`
     document.body.appendChild(m)
@@ -686,14 +686,13 @@ function queueOf(cont, home) {
 }
 function queueHtml(st) {
   // Rails, like every other row on this screen: a name, then cards you swipe or arrow along, left to right. Keep watching leads
-  // with wide cards (the picture, how much is left and a play button), then what is ready to play, then the suggestions, each with a
-  // + that opens the Download sheet (wireQueue). There is no list to keep: a show is something you are watching, something Flix
-  // has ready, or something you can ask it to download.
+  // with wide cards (the picture, how much is left and a play button), then what is ready to play, then the suggestions as
+  // plain tiles. Downloading is done from a show's own page (its Download button opens the sheet), not from here.
   const group = (name, cards, k = '', hide = false, wide = false) => `<section class="qsec"${k ? ` data-k="${k}"` : ''}${hide ? ' hidden' : ''}><h2 class="sec">${name}</h2>${rowShell(cards.join(''), 'qgrid' + (wide ? ' qwide' : ''), k ? ` data-k="${k}"` : '')}</section>`
   const resume = st.resume.map((c, i) => qcard(wideTile(c, i), c.seriesId).replace('class="qcard"', 'class="qcard wide"'))
   const ready = st.ready.map((s, i) => qcard(tile(s, i), s.id))
   return `<div class="queue-wrap">${resume.length ? group('Keep watching', resume, '', false, true) : ''}${ready.length ? group('Ready to watch', ready) : ''}`
-    + group(st.title, st.sugg.map((s, i) => qcard(tile(s, st.resume.length + i), s.id, 'sugg')), 'sugg', !st.sugg.length) + '</div>'
+    + group(st.title, st.sugg.map((s, i) => qcard(tile(s, st.resume.length + i), s.id)), 'sugg', !st.sugg.length) + '</div>'
 }
 function wireRows(root) {
   const io = 'IntersectionObserver' in window && !rmq.matches ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) } }), { rootMargin: '0px 0px -8% 0px' }) : null
@@ -714,48 +713,6 @@ function wireRows(root) {
  * it; the check takes a show back off and sends it to the front of the suggestions. The server is asked first, so a card never
  * moves for a change that did not happen. Cards are moved, never redrawn, so the highlight a remote has on one is kept.
  */
-function wireQueue(root, st) {
-  const box = root.querySelector('.qgrid[data-k="sugg"]')
-  if (!box) return
-  const els = new Map([...box.querySelectorAll('.qcard[data-id]')].map((e) => [Number(e.dataset.id), e]))
-  const byId = new Map([...st.sugg, ...st.pool].map((s) => [s.id, s]))
-  // The + opens the Download sheet; once the show is on its way the card slides out and the next pick takes its place. The show
-  // itself turns up under Ready to watch as soon as its first episode is on the server.
-  const take = (id) => {
-    const el = els.get(id); if (!el) return
-    const next = st.pool.shift()
-    st.sugg = st.sugg.filter((x) => x.id !== id)
-    const done = () => {
-      el.remove(); els.delete(id)
-      box.closest('.qsec').hidden = !st.sugg.length && !next
-      if (next) {
-        const t = document.createElement('template')
-        t.innerHTML = qcard(tile(next, 0), next.id, 'sugg').trim()
-        const n = t.content.firstElementChild
-        n.querySelectorAll('.rise').forEach((x) => x.classList.remove('rise'))
-        st.sugg.push(next); els.set(next.id, n); box.appendChild(n); bind(n)
-        if (!rmq.matches && n.animate) n.animate([{ opacity: 0, transform: 'translateX(28px) scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.16,1,.3,1)' })
-      }
-      box.dispatchEvent(new Event('scroll'))
-    }
-    if (rmq.matches || !el.animate) return done()
-    el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.92)' }], { duration: 260, easing: 'ease-in', fill: 'forwards' }).onfinish = done
-  }
-  let busy = false
-  const bind = (el) => {
-    const b = el.querySelector('.qact'); if (!b) return
-    b.onclick = async () => {
-      if (busy) return
-      const id = Number(el.dataset.id), s = byId.get(id)
-      busy = true
-      const n = await downloadSheet({ seriesId: id, name: s?.name ?? 'this show' })
-      busy = false
-      if (n) { flashNote(`Downloading ${s?.name ?? 'the show'}. It shows up under Ready to watch as it arrives.`); take(id) }
-      else b.focus({ preventScroll: true })
-    }
-  }
-  els.forEach(bind)
-}
 
 /* ---------- the soft "Leaving soon" prompt ---------- */
 const LP_KEY = 'flix.leaving.asked'
@@ -830,7 +787,6 @@ async function homeView(q, local = false) {
       html += `<section class="hero"><div class="bd" id="hbd"></div><div class="hero-in pad"><div class="eyebrow rise">Featured</div>
         <h1 class="rise" style="--i:1">${esc(s.name)}</h1><div class="hmeta rise" id="hmeta" style="--i:2"></div><p class="hov rise" id="hov" style="--i:2"></p>
         <div class="actions rise" style="--i:3"><a class="btn primary" id="hwatch" href="#/series/${s.id}">${I.play} <span>Watch now</span></a>
-        <button class="btn" id="hdl">${I.dl} <span>Download</span></button>
         ${isTv ? '' : `<a class="btn" href="#/series/${s.id}">${I.info} Details</a>`}</div></div></section>`
     } else html += '<div class="page-top"></div>'
     html += '<div class="pad">'
@@ -901,7 +857,6 @@ async function homeView(q, local = false) {
         dmore.onclick = () => { dpage++; loadDiscover(true) }
         loadDiscover(false)
       }
-    if (queue) wireQueue(app, queue)
     wireLeavingPrompt()
     const tb = $('#tobrowse'); if (tb) tb.onclick = () => { try { sessionStorage.setItem('flix.toDisc', '1') } catch { /* ignore */ } }
     let toDisc = false; try { toDisc = sessionStorage.getItem('flix.toDisc') === '1'; sessionStorage.removeItem('flix.toDisc') } catch { /* ignore */ }
@@ -930,7 +885,6 @@ async function homeView(q, local = false) {
       const { resume, hero: ep } = nextEpisode(episodes, current)
       if (ep) { const w = $('#hwatch'); w.href = playHref(hs.id, ep); $('span', w).textContent = `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` }
     }).catch(() => {})
-    const hdl = $('#hdl'); if (hdl) hdl.onclick = async () => { const n = await downloadSheet({ seriesId: hs.id, name: hs.name }); if (n) flashNote(`Downloading ${hs.name}. It shows up under Ready to watch as it arrives.`) }
   }, { key })
 }
 
@@ -1150,7 +1104,7 @@ async function seriesView(id) {
         <span class="thumbs" role="group" aria-label="Rate this show"><button class="btn icon-thumb" id="tu" aria-label="Thumbs up" title="I like this" aria-pressed="${series.vote === 1}">${I.up}</button><button class="btn icon-thumb" id="td" aria-label="Thumbs down" title="Not for me" aria-pressed="${series.vote === -1}">${I.down}</button></span>
         </div></div></div></section>
       <div class="pad">${series.overview ? `<p class="summary">${esc(series.overview)}</p>` : ''}
-      <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns"><span class="eps-sum" id="epsum"></span>${wanted(episodes) ? `<button class="btn hdl-all" id="hseason" title="Choose what Flix downloads">${I.dl} <span>Download…</span></button>` : ''}</span></div>${canDownload ? `<p class="dl-note">${I.phoneDl}<span>Tap the phone icon on an episode to save it to this device and watch without a connection. <b>Download</b> is different: it has Flix fetch episodes so they start instantly.</span></p>` : ''}<div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
+      <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns"><span class="eps-sum" id="epsum"></span></span></div>${canDownload ? `<p class="dl-note">${I.phoneDl}<span>Watch offline <i>·</i> <b>Download</b> = instant start</span></p>` : ''}<div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
       ${series.trailerId || series.cast.length ? `<div class="s-extra${series.trailerId && series.cast.length ? ' two' : ''}">${series.trailerId ? `<section><h2 class="sec">Trailer</h2><div class="trailer" id="tr"><button class="tr-play" id="trb" aria-label="Play trailer on YouTube">${series.trailerThumb ? `<img class="tr-thumb fade" src="${esc(series.trailerThumb)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}${I.play}<span>Watch trailer</span></button></div></section>` : ''}
       ${series.cast.length ? `<section><h2 class="sec">Cast</h2><div class="cast">${series.cast.map((c) => `<div class="actor"${isTv ? ' tabindex="0"' : ''}><span class="ph" style="--h:${hue(c.name)}">${esc(c.name[0])}${c.photo ? `<img class="fade" loading="lazy" src="${esc(c.photo)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span><b>${esc(c.name)}</b><small>${esc(c.role)}</small></div>`).join('')}</div></section>` : ''}</div>` : ''}</div>`
     backdrop($('#sbd'), `/api/art/${id}/banner`, `/api/art/${id}/poster`, series.trailerThumb)
@@ -1229,7 +1183,6 @@ async function seriesView(id) {
       try { const d = await api('/api/series/' + id); for (const e of d.episodes) { const mine = episodes.find((x) => x.season === e.season && x.label === e.label); if (mine) Object.assign(mine, { onServer: e.onServer, fileProgress: e.fileProgress }) } } catch { /* the next visit shows it */ }
       if (alive) { paint(); paintSum() }
     }
-    const hseason = $('#hseason'); if (hseason) hseason.onclick = () => openSheet(cur)
     const sdl = $('#sdl'); if (sdl) sdl.onclick = () => openSheet(undefined)
     paintSum()
     const onDl = async () => { for (const m of await dl.list()) saved.add(m.id); if (alive) paintDl() }
@@ -3375,7 +3328,7 @@ const dur = (sec) => { if (sec == null || sec < 0 || sec >= 8640000) return ''; 
 const stateChip = (e) => {
   const t = epState(e)
   const cls = !e.available ? 'off' : e.onServer ? 'ready' : e.fileProgress > 0 ? 'going' : ''
-  return `<span class="est${cls ? ' ' + cls : ''}">${esc(e.onServer ? 'Ready on Flix' : t)}</span>`
+  return `<span class="est${cls ? ' ' + cls : ''}">${esc(e.onServer ? 'Ready on Flix' : t === 'Not downloaded yet' ? 'Not on Flix yet' : t)}</span>`
 }
 const epState = (e) => {
   if (!e.available) return 'Not available right now'
