@@ -2236,7 +2236,6 @@ function playView(seriesId, season, label) {
       tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in')
       tipT = setInterval(() => { if (!alive || started) { clearInterval(tipT); return } show() }, 8000)
       w.hidden = false
-      $('#wait')?.classList.add('first') // the logo and the lines under it rise together to make room for the card
     }
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)

@@ -1116,15 +1116,16 @@ video::-webkit-media-controls-start-playback-button, video::-webkit-media-contro
 
 /* ---------- the first-time download screen ---------- */
 .p-wait > .mark, .p-wait > .p-under { position: relative; z-index: 1; }
-.p-wait > .mark { position: relative; }
+/* The mark's own bottom margin sat inside its grid row and pulled it 10px above the middle: the gap moves to the text under it. */
+.p-wait > .mark { margin-bottom: 0; }
+.p-wait > .p-under { padding-top: 42px; }
+/* Short screens (a phone on its side, a TV app at 540 px): the logo is still in the middle -- the old lift for a TV is gone -- and the lines under it pack tighter. */
+@media (max-height: 520px) { .p-wait > .p-under { padding-top: 16px; } html.tv .p-wait { grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr); } }
 .p-art { position: absolute; inset: 0; z-index: 0; opacity: 0; transition: opacity 1.2s ease; pointer-events: none; }
 .p-art.in { opacity: 1; }
 .p-art img { width: 100%; height: 100%; object-fit: cover; opacity: .6; }
 .p-art::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 30%, rgba(0,0,0,.15) 10%, rgba(0,0,0,.88) 90%), linear-gradient(to bottom, rgba(0,0,0,.3), #000 96%); }
 .p-wait.gone .p-art { opacity: 0; transition: opacity .5s ease; }
-.p-wait > .p-under { transition: transform .9s var(--ease-out); }
-.p-wait > .mark { transition: transform .9s var(--ease-out), opacity .7s var(--ease), filter .7s var(--ease); }
-.p-wait.first > .mark, .p-wait.first > .p-under { transform: translateY(calc(-1 * min(19vh, 150px))); }
 .p-why { max-width: 46ch; font-size: 13.5px; line-height: 1.5; color: rgba(255,255,255,.68); margin-top: -10px; animation: waitIn .5s var(--ease-out) .2s backwards; }
 .p-glass { width: min(440px, 84vw); display: grid; gap: 8px; text-align: left; padding: 16px 18px; border-radius: 18px;
   background: linear-gradient(155deg, rgba(255,255,255,.12), rgba(255,255,255,.04) 70%); box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.07), 0 18px 40px -18px rgba(0,0,0,.8);
@@ -1135,12 +1136,13 @@ video::-webkit-media-controls-start-playback-button, video::-webkit-media-contro
 .p-hint { min-height: 1.4em; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.1); font-size: 12.5px; color: rgba(255,255,255,.55); opacity: 0; transition: opacity .35s ease; }
 .p-hint.in { opacity: 1; }
 .p-hint::before { content: "Tip  "; font-weight: 700; color: var(--accent); letter-spacing: .06em; text-transform: uppercase; font-size: 10.5px; margin-right: 4px; }
-/* The logo stays centred on a television and on a phone held sideways, where the screen is wide and short: the lift above is for
-   a portrait screen, and for a window that is neither (a desktop browser). A 1080p television has room for the card under a
-   centred logo; a shorter screen shows the headline alone, exactly as the wait screen always looked. */
-@media (max-height: 560px) { .p-glass, .p-why { display: none; } .p-wait.first > .mark, .p-wait.first > .p-under { transform: none; } }
-@media (orientation: landscape) and (min-height: 880px) { .p-wait.first > .mark, .p-wait.first > .p-under { transform: none; } .p-why { display: none; } }
-@media (max-height: 879px) { html.tv .p-glass, html.tv .p-why { display: none; } html.tv .p-wait.first > .mark, html.tv .p-wait.first > .p-under { transform: none; } }
+/* The logo is always in the middle of the screen, whatever the screen is: what goes under it is fitted to the room there is, and
+   never the other way round. A 1080p television or a tall phone has room for the episode's summary; anything shorter shows
+   the headline and the bar alone, exactly as the wait screen always looked. */
+@media (max-height: 699px) { .p-glass, .p-why { display: none; } }
+@media (orientation: landscape) and (max-height: 879px) { .p-glass, .p-why { display: none; } }
+@media (orientation: landscape) and (min-height: 880px) { .p-why { display: none; } }
+@media (orientation: portrait) { .p-why, .p-hint { display: none; } .p-glass p { -webkit-line-clamp: 2; } }
 @media (prefers-reduced-motion: reduce) { .p-glass, .p-why, .pin-modal, .pin-box, .fg-eps, .fg-seasons { animation: none; } .p-art, .p-hint { transition: none; } }
 
 /* ---------- a television's GPU budget ----------
