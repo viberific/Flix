@@ -1135,7 +1135,12 @@ video::-webkit-media-controls-start-playback-button, video::-webkit-media-contro
 .p-hint { min-height: 1.4em; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.1); font-size: 12.5px; color: rgba(255,255,255,.55); opacity: 0; transition: opacity .35s ease; }
 .p-hint.in { opacity: 1; }
 .p-hint::before { content: "Tip  "; font-weight: 700; color: var(--accent); letter-spacing: .06em; text-transform: uppercase; font-size: 10.5px; margin-right: 4px; }
-@media (max-height: 560px) { .p-glass, .p-why { display: none; } }
+/* The logo stays centred on a television and on a phone held sideways, where the screen is wide and short: the lift above is for
+   a portrait screen, and for a window that is neither (a desktop browser). A 1080p television has room for the card under a
+   centred logo; a shorter screen shows the headline alone, exactly as the wait screen always looked. */
+@media (max-height: 560px) { .p-glass, .p-why { display: none; } .p-wait.first > .mark, .p-wait.first > .p-under { transform: none; } }
+@media (orientation: landscape) and (min-height: 880px) { .p-wait.first > .mark, .p-wait.first > .p-under { transform: none; } .p-why { display: none; } }
+@media (max-height: 879px) { html.tv .p-glass, html.tv .p-why { display: none; } html.tv .p-wait.first > .mark, html.tv .p-wait.first > .p-under { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .p-glass, .p-why, .pin-modal, .pin-box, .fg-eps, .fg-seasons { animation: none; } .p-art, .p-hint { transition: none; } }
 
 /* ---------- a television's GPU budget ----------
