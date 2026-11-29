@@ -175,3 +175,39 @@ test('on a phone the rows glide under a flick instead of snapping at each poster
     assert.equal(css.behavior, 'auto')
   } finally { await p.context().close() }
 })
+
+test('a hold the phone itself cancels (its own long-press, or a drag of the picture) still plays the trailer', { skip }, async () => {
+  const p = await page()
+  try {
+    const before = (await state(p)).hash
+    const at = await spot(p)
+    const cdp = await p.context().newCDPSession(p)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    // Android's long-press is 400 ms, before the hold's own 450: the browser takes the touch over and cancels it.
+    await p.waitForTimeout(400)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 5000 })
+    const s = await state(p)
+    assert.ok(s.grown && s.live, 'the trailer plays: ' + JSON.stringify(s))
+    assert.equal(s.hash, before, 'and the show did not open')
+    // On a phone the 16:9 box is as tall as the 134 x 201 poster, so it fits on the screen.
+    await p.waitForTimeout(500)
+    const size = await p.evaluate(() => { const t = document.querySelector('#app .tile.pv-grow') as HTMLElement; return { w: t.offsetWidth, h: (t.querySelector('.poster') as HTMLElement).offsetHeight, vw: innerWidth } })
+    assert.equal(size.w, 357, 'grown on a phone: ' + JSON.stringify(size))
+    assert.ok(size.w < size.vw, 'narrower than the screen')
+    assert.ok(Math.abs(size.h - 201) <= 1, 'as tall as the poster was: ' + JSON.stringify(size))
+  } finally { await p.context().close() }
+})
+
+test('a touch cancelled at once is not a hold', { skip }, async () => {
+  const p = await page()
+  try {
+    const at = await spot(p)
+    const cdp = await p.context().newCDPSession(p)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await p.waitForTimeout(60)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+    await p.waitForTimeout(900)
+    assert.equal((await state(p)).players, 0, 'no trailer')
+  } finally { await p.context().close() }
+})

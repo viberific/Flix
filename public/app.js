@@ -1015,7 +1015,12 @@ function tilePreviews() {
     if (stage) { stage.remove(); stage = null }
     if (playing) { playing = false; trailerStopped() }
     const t = tile
-    if (t) { t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row') }
+    if (t) {
+      t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row')
+      // The picture keeps the height it had until the width has finished coming back (.3s): given its 2:3 shape back at once,
+      // a card still 448 wide is 672 tall for a moment, and the row and everything under it bounced down and up again.
+      if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 380) }
+    }
   }
   const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
   const arm = (t, now = false) => {
@@ -1039,6 +1044,9 @@ function tilePreviews() {
     stage = document.createElement('span'); stage.className = 'pv-stage'; stage.setAttribute('aria-hidden', 'true')
     stage.innerHTML = '<span id="pvt"></span>'
     poster.append(stage)
+    // A poster card holds the height it has now while it widens to 16:9 (see style.css), rather than dipping to a 16:9 box
+    // of its old width first. A wide card is 16:9 already and keeps its shape.
+    if (!t.classList.contains('wide')) { clearTimeout(t._pvHold); t.style.setProperty('--pv-h', poster.offsetHeight + 'px'); t.classList.add('pv-hold') }
     t.classList.add('pv-grow')
     // The Queue sizes its own card, not the tile inside it (168 or 300 px in style.css), so the card grows too or the tile
     // would grow out of it and over its neighbours.
@@ -1081,16 +1089,22 @@ function tilePreviews() {
   if (!isTv) {
     let press = null, held = null
     const cancel = () => { if (press) { clearTimeout(press.timer); press = null } }
+    const fire = (t) => { cancel(); held = t; try { navigator.vibrate?.(12) } catch { /* not offered */ } arm(t, true) }
     document.addEventListener('touchstart', (e) => {
       cancel(); held = null
       const t = e.touches.length === 1 ? tileOf(e) : null
       if (!t) return
       const { clientX: x, clientY: y } = e.touches[0]
-      press = { t, x, y, timer: setTimeout(() => { press = null; held = t; try { navigator.vibrate?.(12) } catch { /* not offered */ } arm(t, true) }, PREVIEW_HOLD_MS) }
+      press = { t, x, y, at: Date.now(), timer: setTimeout(() => fire(t), PREVIEW_HOLD_MS) }
     }, { passive: true })
     document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (press && p && Math.hypot(p.clientX - press.x, p.clientY - press.y) > 10) cancel() }, { passive: true })
     document.addEventListener('touchend', cancel, { passive: true })
-    document.addEventListener('touchcancel', () => { cancel(); held = null }, { passive: true })
+    // A real phone takes a held finger over for its own long-press (Android's is 400 ms, before this hold's 450) and cancels
+    // the touch: a finger that has not moved and has been down that long is a hold, so the trailer starts now rather than
+    // never. A cancel that early in a touch is something else (a second finger, the system) and is not a hold.
+    document.addEventListener('touchcancel', () => { const p = press; if (p && Date.now() - p.at >= 250 && p.t.isConnected) fire(p.t); else { cancel(); held = null } }, { passive: true })
+    // Nor is a held show something to drag: that drag is one of the things that cancels the touch.
+    document.addEventListener('dragstart', (e) => { if (tileOf(e)) e.preventDefault() })
     // Captured on the document, so neither the link nor a tile's own onclick sees the click that ends the hold.
     document.addEventListener('click', (e) => { if (held && held.contains(e.target)) { e.preventDefault(); e.stopPropagation() } held = null }, true)
     // Android's long-press menu for a link ("Open in new tab") would cover the trailer.
