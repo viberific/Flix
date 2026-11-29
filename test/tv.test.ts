@@ -147,7 +147,7 @@ test('a television eases its own scrolling and animates the focus ring on the co
 test('a television has no downloads: no page, no buttons, nothing kept in its storage', () => {
   assert.match(app, /const canDownload = !isTv && dl\.supported\(\)/)
   assert.match(app, /if \(isTv\) dl\.clear\(\)/)
-  assert.match(app, /\$\{canDownload \? '<a href="#\/downloads">Downloads<\/a>' : ''\}/)
+  assert.match(app, /\$\{canDownload \? '<a href="#\/downloads">Saved on this device<\/a>' : ''\}/)
   assert.match(app, /const canSave = \(e\) => canDownload && /)
   assert.match(app, /\(parts\[0\] === 'downloads' \|\| parts\[0\] === 'offplay'\) && !canDownload\) \{ clearTimeout\(slow\); go\('#\/'\); return \}/)
   assert.match(app, /if \(!e\.gate && canDownload && \(await dl\.list\(\)\)\.length\)/)

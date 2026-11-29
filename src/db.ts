@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS episode_info (
   name TEXT, overview TEXT, still TEXT, runtime INTEGER, PRIMARY KEY (series_id, season, episode)
 );
 CREATE TABLE IF NOT EXISTS episode_info_sync (series_id INTEGER PRIMARY KEY, fetched_at INTEGER NOT NULL);
+-- "Did you know" facts for the first-download screen, read from the show's Wikipedia article (src/facts.ts). Kept so it is read once.
+CREATE TABLE IF NOT EXISTS show_facts (series_id INTEGER PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
 -- "Something's wrong" taps and automatic playback failures, for the admin.
 CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, torrent_id INTEGER, series_id INTEGER, label TEXT,

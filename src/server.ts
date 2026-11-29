@@ -8,7 +8,7 @@ import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
 import { createInvite, createUser, hasPin, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, isChild, hasPassword } from './auth.ts'
-import { RATINGS, META_JOIN, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, ratingClause, refreshRatings, startRatingSweeper } from './ratings.ts'
+import { RATINGS, META_JOIN, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
@@ -47,6 +47,7 @@ import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMi
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
 import { getDetails, queueDetails, youtubeId } from './details.ts'
+import { factsFor } from './facts.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** This build's version, from package.json, so every log line from a run can be tied to the code that wrote it. */
@@ -296,7 +297,10 @@ app.get('/api/discover', auth, async (req) => {
   // without converting (see unplayableSeries). The genre pills are built from the same list, so a pill never opens an
   // empty grid.
   const empty = unavailableSeries(), unplayable = hidden()
-  const browsable = rows.filter((r) => isBrowsableService(net.get(r.id)?.streamer) && !empty.has(r.id) && !unplayable.has(r.id))
+  // And only what the show page itself would open (listable: read in full from BTN, English, season 1 whole). Discover alone skipped
+  // that test -- Home, search and the show page all apply it -- so it offered posters the page then refused with "This show isn't
+  // ready yet": shows BTN has only a few uploads of, or whose first season is not all there.
+  const browsable = rows.filter((r) => isListed(r) && isBrowsableService(net.get(r.id)?.streamer) && !empty.has(r.id) && !unplayable.has(r.id))
   // A show watched all the way through does not come back here either: this is the same rule the home rows follow.
   // ...unless something new has come out for it since (see returningShows): then it is back, badged.
   const finished = finishedShows(req.user!.id)
@@ -313,7 +317,9 @@ app.get('/api/discover', auth, async (req) => {
     : sort === 'rating' ? (a, b) => (b.score ?? 0) - (a.score ?? 0) || b.latest - a.latest
     : (a, b) => heat(b.id) - heat(a.id) || b.latest - a.latest)
   const genres = [...new Set(browsable.flatMap((r) => r.genres.map((g: string) => String(g).trim())))].filter(Boolean).sort((a, b) => a.localeCompare(b))
-  return { total: list.length, page, per, sort, genre: q.genre ?? null, genres, series: list.slice(page * per, page * per + per) }
+  const slice = list.slice(page * per, page * per + per)
+  slice.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id)) // Home and search did this; Discover did not, so what only Discover showed never got stars
+  return { total: list.length, page, per, sort, genre: q.genre ?? null, genres, series: slice }
 })
 
 app.get('/api/series/:id', auth, async (req) => {
@@ -405,11 +411,20 @@ app.get('/api/home', auth, async (req) => {
   // hasNew: something was uploaded for a show on the list since the viewer last opened its page
   // A show in Continue Watching is not shown again anywhere else on the screen.
   const resume = new Set<number>(continueWatching(req.user!, hiddenSeries()).map((c: any) => c.seriesId))
+  // A show this person has watched all the way through is not "ready to watch", whatever is still on the box: removing what was
+  // seeded and watched can leave a few episodes seeding for BTN, and those used to keep the finished show in the Queue.
+  // A finished show with something new in it (returningShows) is not finished any more, and is drawn below.
+  const finished = finishedShows(uid)
+  // The exception: a finished show with a new episode or season since (see returningShows) comes back, at the top of the
+  // screen in its own row with a "New episode" badge, rather than staying hidden for good. Newest first. A show they put on
+  // My List already says so there, and one being resumed or on the box is in the Queue, so neither is drawn twice.
+  const back = returningShows(uid, finished)
+  for (const id of back.keys()) finished.delete(id)
   // Ready to Watch: every show with at least one download on the server, newest download first. Shows already in Continue
   // Watching are drawn there instead; a downloaded show on My List is drawn here, in the top rail, rather than in the list.
   const ready = (db.prepare(`SELECT r.series_id AS id, MAX(d.added_at) AS at FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id
       WHERE d.state = 'active' AND r.series_id IS NOT NULL GROUP BY r.series_id ORDER BY at DESC`).all() as { id: number }[])
-    .filter((d) => !resume.has(d.id)).map((d) => all.find((x) => x.id === d.id)).filter(Boolean).map((r) => clean(r)) as any[]
+    .filter((d) => !resume.has(d.id) && !finished.has(d.id)).map((d) => all.find((x) => x.id === d.id)).filter(Boolean).map((r) => clean(r)) as any[]
   const isReady = new Set<number>(ready.map((r) => r.id))
   const myList = listed.filter((l) => !resume.has(l.series_id) && !isReady.has(l.series_id)).map((l) => { const r = all.find((x) => x.id === l.series_id); return r && { ...clean(r), hasNew: l.seen_at !== null && r.latest > l.seen_at } }).filter(Boolean) as any[]
   const taken = new Set<number>([...resume, ...myList.map((r) => r.id), ...ready.map((r) => r.id)])
@@ -419,12 +434,6 @@ app.get('/api/home', auth, async (req) => {
   // A show watched all the way through is not recommended again (it stays in My List and search, and shows what is new in it there).
   // finishedShows also counts a show whose download has since been deleted, which is what keeps a cleaned-up show from
   // reappearing under Recommended.
-  const finished = finishedShows(uid)
-  // The exception: a finished show with a new episode or season since (see returningShows) comes back, at the top of the
-  // screen in its own row with a "New episode" badge, rather than staying hidden for good. Newest first. A show they put on
-  // My List already says so there, and one being resumed or on the box is in the Queue, so neither is drawn twice.
-  const back = returningShows(uid, finished)
-  for (const id of back.keys()) finished.delete(id)
   const returning = [...back.entries()].sort((a, b) => b[1] - a[1])
     .map(([id]) => all.find((r) => r.id === id)).filter((r) => r && !taken.has(r.id) && !taste.hidden.has(r.id))
     .map((r) => ({ ...clean(r), hasNew: true }))
@@ -542,6 +551,13 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
   return { ids: ids.slice(0, 3) }
 })
 
+/** "Did you know" facts about a show, for the screen shown while its first episode downloads (see facts.ts). Never an error: no facts is an answer. */
+app.get('/api/series/:id/facts', auth, async (req) => {
+  const id = Number((req.params as any).id)
+  if (!canViewSeries(req.user, id)) throw notFound()
+  return factsFor(id).catch(() => ({ facts: [], source: null }))
+})
+
 /** Artwork is served from our own cache; the browser never talks to BTN's image host. */
 app.get('/api/art/:id/:kind', auth, async (req, reply) => {
   const { id, kind } = req.params as any
@@ -590,7 +606,9 @@ app.post('/api/watch', auth, async (req) => {
   // restarted: fall back to where the episode itself was left.
   const position = play.position > 5 || ep.watched ? play.position : ep.position
   diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: !!ep.onServer, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
-  return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep), next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
+  return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep),
+    // For the wait screen: whether this is the first time the episode is fetched (it is not on the box yet), and what it is about.
+    firstTime: !ep.onServer, overview: (ep as any).overview ?? null, next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
 })
 
 /**
@@ -617,10 +635,50 @@ app.post('/api/prefetch', auth, async (req) => {
 })
 
 /**
- * "Download all seasons": put every episode that can be played on the server's disk now, for this person, instead of one at
- * a time as they are watched. One start per torrent (a season pack already brings all of its files), the unwatched ones
- * only, one after the other so BTN and the disk are not hit all at once. The disk guard in ensureAdded still applies, so a
- * nearly full disk refuses the rest rather than filling up. Answers at once with what will be queued; it carries on behind.
+ * What a download request would fetch, worked out once for the sheet's sizes and for the request itself, so what the page warns about
+ * and what the server refuses cannot disagree. One torrent per start (a season pack already brings all of its files, and counts in
+ * full, as it is fetched whole), the unwatched, playable episodes only, and nothing already on the box. `bytes` is what is not
+ * already in the download engine: a torrent that is there needs no new space.
+ */
+function downloadPlan(id: number, uid: number, pick: { season?: number | null; label?: string } = {}) {
+  const only = pick.season !== undefined
+  const todo = new Map<number, { label: string; isPack: boolean; episode: number | null; season: number | null; bytes: number }>()
+  const seasons = new Map<string, { season: number | null; episodes: number; torrents: Set<number> }>()
+  let episodes = 0
+  for (const e of buildEpisodes(id, uid)) {
+    if (!e.available || e.watched) continue
+    if (only && (e.season ?? null) !== pick.season) continue
+    if (typeof pick.label === 'string' && e.label !== pick.label) continue // one episode: its own download button
+    episodes++
+    const k = String(e.season ?? 'x')
+    const sn = seasons.get(k) ?? seasons.set(k, { season: e.season ?? null, episodes: 0, torrents: new Set() }).get(k)!
+    sn.episodes++; sn.torrents.add(e.torrentId)
+    if (!todo.has(e.torrentId)) {
+      const here = !!db.prepare("SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'").get(e.torrentId)
+      const size = Number((db.prepare('SELECT size FROM releases WHERE torrent_id = ?').get(e.torrentId) as { size: number } | undefined)?.size ?? 0)
+      todo.set(e.torrentId, { label: e.label, isPack: e.isPack, episode: e.episode, season: e.season ?? null, bytes: here ? 0 : size })
+    }
+  }
+  const per = [...seasons.values()].map((sn) => ({ season: sn.season, episodes: sn.episodes, bytes: [...sn.torrents].reduce((n, t) => n + (todo.get(t)?.bytes ?? 0), 0) }))
+  return { todo, episodes, bytes: [...todo.values()].reduce((n, t) => n + t.bytes, 0), seasons: per }
+}
+const spaceNow = () => { const d = diskInfo(); return d ? { free: d.free, total: d.total, floor: freeFloor(d), room: Math.max(0, d.free - freeFloor(d)) } : null }
+const niceGb = (b: number) => (b >= 1e11 ? `${Math.round(b / 1e9)} GB` : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`)
+
+/** What each season (and the whole show) would take, and how much room the server has: the Download sheet's sizes and its space warning. */
+app.get('/api/series/:id/download-plan', auth, async (req) => {
+  const id = Number((req.params as any).id)
+  if (!canViewSeries(req.user, id)) throw notFound()
+  const plan = downloadPlan(id, req.user!.id)
+  return { episodes: plan.episodes, bytes: plan.bytes, seasons: plan.seasons, space: spaceNow() }
+})
+
+/**
+ * "Download": put the episodes that can be played on the server's disk now, for this person, instead of one at a time as they are
+ * watched -- the whole show, one season (`season`), or one episode (`season` and `label`). One start per torrent, one after the
+ * other so BTN and the disk are not hit all at once. The whole request is checked against the room there is BEFORE anything
+ * starts: it used to answer "ok" and then have each torrent refused, one by one, in the log, with the page saying "Downloading".
+ * Answers at once with what will be queued; it carries on behind.
  */
 app.post('/api/series/:id/download-all', auth, async (req) => {
   const id = Number((req.params as any).id)
@@ -628,23 +686,21 @@ app.post('/api/series/:id/download-all', auth, async (req) => {
   await Promise.race([ensurePackFiles(id), new Promise((r) => setTimeout(r, 4000))])
   const uid = req.user!.id
   // With a "season" in the body (null for a show with no seasons) only that season is fetched; without one, every season.
-  const body = (req.body ?? {}) as { season?: number | null }
-  const only = body.season !== undefined
-  const todo = new Map<number, { label: string; isPack: boolean; episode: number | null }>()
-  let episodes = 0
-  for (const e of buildEpisodes(id, uid)) {
-    if (!e.available || e.watched) continue
-    if (only && (e.season ?? null) !== body.season) continue
-    episodes++
-    if (!todo.has(e.torrentId)) todo.set(e.torrentId, { label: e.label, isPack: e.isPack, episode: e.episode })
-  }
+  const body = (req.body ?? {}) as { season?: number | null; label?: string }
+  const plan = downloadPlan(id, uid, body)
+  const sp = spaceNow()
+  if (sp && plan.bytes > 0 && plan.bytes > sp.room)
+    throw Object.assign(new Error(sp.room <= 0
+      ? 'The server is out of storage right now, so this can’t start. Ask the person who runs Flix to free up some space.'
+      : `Not enough room: this needs about ${niceGb(plan.bytes)} and the server has about ${niceGb(sp.room)} to spare. Choose less, or ask the person who runs Flix to free up some space.`), { statusCode: 507 })
+  const { todo, episodes } = plan
   void (async () => {
     for (const [torrentId, e] of todo) {
       try { await startPlayback(uid, torrentId, undefined, { episodeLabel: e.isPack && e.episode === null ? undefined : e.label }) } // an explicit request, so it is held like a pressed Play, not lapsed like an automatic one
       catch (err: any) { if (err.message !== 'already finished') console.log(`[download-all] ${id}: ${err.message}`) }
     }
   })()
-  return { ok: true, episodes, torrents: todo.size }
+  return { ok: true, episodes, torrents: todo.size, bytes: plan.bytes }
 })
 
 /**
@@ -1197,19 +1253,25 @@ app.get('/api/admin/downloads', admin, async () => {
   const rows = db.prepare(`SELECT d.torrent_id, d.info_hash, d.state, d.added_at, d.removed_at, d.remove_reason, d.origin, d.leaving_at, d.remove_when_seeded,
       r.series, r.series_id, r.season, r.episode, r.episode_end, r.label, r.group_name, r.resolution, r.is_pack, r.series_poster AS poster
     FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id ORDER BY d.added_at DESC LIMIT 200`).all() as any[]
-  const out = []
-  for (const d of rows) {
-    if (d.state !== 'active') { out.push(d); continue }
+  // One torrent at a time made this the slowest call behind a menu: up to 200 round-trips to the engine, each waiting for the
+  // one before it, and Settings (and its 15-second refresh) waits for all of them. A few at once, order kept.
+  const one = async (d: any) => {
+    if (d.state !== 'active') return d
     const t = await engine.info(d.info_hash)
-    if (!t) { out.push({ ...d, missing: true }); continue }
+    if (!t) return { ...d, missing: true }
     const k = whyKept(t, d.torrent_id)
     // What this download is FOR, not what the pack would be if it were pulled whole: a 38 GB season pack with one
     // 6.25 GB episode selected reads as 6.25 GB, which is the disk and the wait the person actually has.
     const w = await wantedBytes(d.torrent_id).catch(() => null)
-    out.push({ ...d, progress: w ? w.progress : t.progress, size: w ? w.wanted : t.total_size, held: w ? w.held : t.size * t.progress, total: t.total_size, uploaded: t.uploaded, dlspeed: t.dlspeed, upspeed: t.upspeed, seeds: t.num_seeds, peers: t.num_leechs,
+    return { ...d, progress: w ? w.progress : t.progress, size: w ? w.wanted : t.total_size, held: w ? w.held : t.size * t.progress, total: t.total_size, uploaded: t.uploaded, dlspeed: t.dlspeed, upspeed: t.upspeed, seeds: t.num_seeds, peers: t.num_leechs,
       engineState: t.state, eta: t.eta ?? null, left: w ? w.left : t.amount_left,
-      ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id) })
+      ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id) }
   }
+  const out: any[] = new Array(rows.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(8, rows.length) }, async () => {
+    for (let i = next++; i < rows.length; i = next++) out[i] = await one(rows[i])
+  }))
   // The finished-seeding view itself: only torrents that hold the whole thing and have met BTN's seeding goal are in it.
   return { requirements: config.seed, downloads: out, finished: groupFinished(out), disk: diskInfo(), minFreeGb: config.minFreeGb, minFreePct: config.minFreePct, warnFreePct: config.warnFreePct, autoPausePct: config.auto.pausePct, folder: config.downloadDir, hidden: hiddenList() }
 })
@@ -1294,6 +1356,7 @@ app.post('/api/admin/reports/resolve', admin, async (req) => {
   else db.prepare('UPDATE reports SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL').run(now(), Number(id))
   return { ok: true }
 })
+app.get('/api/admin/ratings', admin, async () => ratingsStatus())
 app.get('/api/admin/health', admin, async () => ({ issues: await health(), backup: lastBackup() }))
 app.get('/api/admin/storage', admin, async () => {
   const h = storageHistory(), disk = diskInfo()

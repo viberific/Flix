@@ -145,12 +145,14 @@ const I = {
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:scaleY(-1)"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0 0 1 2 2v4h6a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7"/></svg>',
   info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
   dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>',
+  // Save to this phone for offline viewing: a phone with an arrow going into it. Not the plain arrow, which is Flix fetching a show.
+  phoneDl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 7.5v6"/><path d="m9.4 11.2 2.6 2.6 2.6-2.6"/><path d="M10 17.5h4"/></svg>',
   // Saved on this device: a phone with a tick on it, the way Netflix marks a downloaded episode.
   saved: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="m9.2 12.2 2 2 3.8-4.2"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="8.5" y="8.5" width="7" height="7" rx="1.2"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>',
   // The F's middle arm is a play button. Same artwork as /icon.svg.
-  logo: '<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a4c"/><stop offset=".5" stop-color="#ff3d6e"/><stop offset="1" stop-color="#b8155a"/></linearGradient><radialGradient id="fxl-hl" cx=".25" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-hl)"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>',
+  logo: '<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232838" stop-opacity=".5"/><stop offset="1" stop-color="#06070b" stop-opacity=".66"/></linearGradient><radialGradient id="fxl-hl" cx=".2" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient><radialGradient id="fxl-gl" cx=".88" cy="1" r=".95"><stop offset="0" stop-color="#ff3d6e" stop-opacity=".4"/><stop offset=".65" stop-color="#ff3d6e" stop-opacity="0"/></radialGradient><linearGradient id="fxl-ed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#ff8a4c" stop-opacity=".5"/></linearGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-gl)"/><rect width="512" height="512" rx="118" fill="url(#fxl-hl)"/><rect x="2" y="2" width="508" height="508" rx="116" fill="none" stroke="url(#fxl-ed)" stroke-width="4"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>',
 }
 
 /** On a television a poster tile is asked for at 342px (src/art.ts getPosterThumb): a hundred full-size posters were
@@ -226,7 +228,8 @@ function renderTop() {
   const typed = keepSearch ? $('#q') : null, typedAt = typed ? [typed.value, typed.selectionStart, typed.selectionEnd] : null
   keepSearch = false
   top.innerHTML = `<a class="brand" href="#/" aria-label="Flix home">${I.logo}<span>Flix</span></a>
-    <form class="search" id="sf" role="search">${I.search}<input id="q" type="search" placeholder="Search shows" aria-label="Search shows" autocomplete="off" enterkeyhint="search"></form>
+    ${isTv ? `<a class="search tvsearch" id="tvs" href="#/search" aria-label="Search shows">${I.search}<span>Search shows</span></a>` : ''}
+    <form class="search" id="sf" role="search"${isTv ? ' hidden' : ''}>${I.search}<input id="q" type="search" placeholder="Search shows" aria-label="Search shows" autocomplete="off" enterkeyhint="search"></form>
     <div class="hact"><button class="avatar${me.avatar ? ' has-art' : ''}" id="av" aria-label="Account menu" aria-haspopup="true">${avSvg(me.avatar) || esc(me.name[0].toUpperCase())}</button></div>`
   // The logo always means home. When the address is already `#/` (or a live search has rewritten it), a plain link would not
   // fire hashchange, so the tap did nothing: go there explicitly, clear the search and return to the top.
@@ -279,7 +282,7 @@ function renderTop() {
     const old = $('.menu'); if (old) return closeMenu(old)
     const m = document.createElement('div'); m.className = 'menu'
     const many = profiles().length > 1 || (profiles().length === 1 && profiles()[0].name !== me.name)
-    m.innerHTML = `<div class="who">Signed in as <b>${esc(me.name)}</b></div><a href="#/profile">Profile</a>${many ? '<button id="sw">Switch profile</button>' : ''}${canDownload ? '<a href="#/downloads">Downloads</a>' : ''}${me.is_admin ? '<a href="#/settings">Settings</a>' : ''}${!isTv && !isCar && matchMedia('(hover: hover) and (pointer: fine)').matches ? '<button id="keys">Keyboard shortcuts</button>' : ''}<button id="lo">Sign out</button>`
+    m.innerHTML = `<div class="who">Signed in as <b>${esc(me.name)}</b></div><a href="#/profile">Profile</a>${many ? '<button id="sw">Switch profile</button>' : ''}${canDownload ? '<a href="#/downloads">Saved on this device</a>' : ''}${me.is_admin ? '<a href="#/settings">Settings</a>' : ''}${!isTv && !isCar && matchMedia('(hover: hover) and (pointer: fine)').matches ? '<button id="keys">Keyboard shortcuts</button>' : ''}<button id="lo">Sign out</button>`
     top.appendChild(m)
     $('#lo').onclick = async () => {
       await api('/api/logout', {}).catch(() => {})
@@ -355,7 +358,7 @@ function flixSting() {
 /* ---------- platform ---------- */
 // Declared before anything can render, because the header and the account menu both ask "is this a television?"
 // (a TV is the one place with no install button).
-const isTv = /SMART-?TV|Tizen|Web0S|WebOS|AFT[A-Z]|Android TV|GoogleTV|BRAVIA|CrKey/i.test(navigator.userAgent)
+const isTv = /SMART-?TV|Tizen|Web0S|WebOS|AFT[A-Z]|Android TV|Google ?TV|BRAVIA|CrKey|TV FlixApp/i.test(navigator.userAgent)
 if (isTv) document.documentElement.classList.add('tv')
 // The car screen of the Android app (Android Auto, android/.../car/FlixScreen.java): the same pages on a wide, short screen
 // the car shares with its own buttons, and sound that reaches the car's speakers later than the picture reaches its screen.
@@ -474,7 +477,16 @@ function pageBack() {
   if (pin) { pin.querySelector('#pc')?.click(); return true }
   const menu = document.querySelector('#top > .menu:not(.out)')
   if (menu) { closeMenu(menu); $('#av')?.focus({ preventScroll: true }); return true }
+  // On the home screen, scrolled down a few rows: Back brings the page to the top, with the first thing highlighted, as every
+  // TV app does, before it is ever counted toward leaving. A remote has no other way back up a long page.
+  if (backToTop()) return true
   return false
+}
+function backToTop() {
+  if ($('.player') || (location.hash !== '#/' && location.hash !== '') || scrollY < 120) return false
+  window.scrollTo({ top: 0, behavior: 'instant' })
+  if (isTv) ($('#app .hero .btn.primary') || $('#app .tile'))?.focus({ preventScroll: true })
+  return true
 }
 window.__flixBack = pageBack
 
@@ -490,6 +502,86 @@ function askPin(name, error = '', locked = false) {
     m.querySelector('form').onsubmit = (e) => { e.preventDefault(); if (f.value.length >= 4) end(f.value) }
     $('#pc', m).onclick = () => end(null)
     m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(null) } })
+  })
+}
+
+/**
+ * Download: the one place a show is fetched. A glass sheet that says what Flix will get -- the whole show, or the seasons chosen --
+ * and how much of it is already here, then asks the server to start. Resolves with the number of episodes started, or 0 when
+ * cancelled. This fetches onto the Flix server so every episode starts at once; it never puts anything on this device (that is the
+ * phone icon beside an episode on the show page).
+ */
+function downloadSheet({ seriesId, name, season }) {
+  return new Promise((done) => {
+    const m = document.createElement('div'); m.className = 'pin-modal'
+    m.innerHTML = `<div class="pin-box dl-sheet" role="dialog" aria-modal="true" aria-labelledby="dst">
+      <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it ready, so episodes start instantly.</span></div></div>
+      <div class="dl-opts" id="dopts" role="group" aria-label="What to download"><div class="dl-load">Checking what is available…</div></div>
+      <div class="dl-warn" id="dwarn" role="status" hidden></div>
+      <div class="row-form"><button type="button" class="btn" id="pc">Cancel</button><button type="button" class="btn primary" id="pok" disabled>Download</button></div></div>`
+    document.body.appendChild(m)
+    const end = (v) => { m.remove(); done(v) }
+    m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(0) } })
+    $('#pc', m).onclick = () => end(0)
+    m.addEventListener('click', (e) => { if (e.target === m) end(0) })
+    const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>'
+    Promise.all([api(`/api/series/${seriesId}`), api(`/api/series/${seriesId}/download-plan`).catch(() => null)]).then(([d, plan]) => {
+      if (!m.isConnected) return
+      const space = plan?.space ?? null                                   // what the server has to spare, or null when it cannot say
+      const bytesOf = (k) => (plan?.seasons ?? []).find((x) => String(x.season ?? 'x') === String(k))?.bytes ?? 0
+      const size = (b) => (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
+      const by = new Map()
+      for (const e of d.episodes ?? []) { const k = e.season ?? 'x'; (by.get(k) ?? by.set(k, []).get(k)).push(e) }
+      const rows = [...by.entries()].sort((a, b) => (a[0] === 'x' ? 1e9 : a[0]) - (b[0] === 'x' ? 1e9 : b[0])).map(([k, list]) => ({
+        k, name: k === 'x' ? 'All episodes' : 'Season ' + k, total: list.length,
+        ready: list.filter((e) => e.onServer).length, going: list.filter((e) => !e.onServer && e.fileProgress > 0).length,
+        watched: list.filter((e) => e.watched && !e.onServer).length,
+        todo: list.filter((e) => e.available && !e.watched && !e.onServer).length,
+      }))
+      const pickable = rows.filter((r) => r.todo > 0)
+      const sel = new Set(season !== undefined && pickable.some((r) => r.k === (season ?? 'x')) ? [season ?? 'x'] : pickable.map((r) => r.k))
+      const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
+      const note = (r) => !r.todo ? (r.ready ? 'All ready to watch' : r.watched ? 'All watched' : 'Not available yet')
+        : [eps(r.total), r.ready ? `${r.ready} ready` : '', r.going ? `${r.going} on the way` : '', `${r.todo} to download`, bytesOf(r.k) > 0 ? `~${size(bytesOf(r.k))}` : ''].filter(Boolean).join(' · ')
+      const multi = rows.length > 1
+      const opt = (k, title, sub, on, off) => `<button type="button" class="dl-opt${on ? ' on' : ''}" data-k="${k}" aria-pressed="${on}"${off ? ' disabled' : ''}><span class="dl-ck">${tick}</span><span class="dl-t"><b>${title}</b><small>${sub}</small></span></button>`
+      const draw = () => {
+        const all = pickable.length > 0 && pickable.every((r) => sel.has(r.k))
+        $('#dopts', m).innerHTML = (multi ? opt('all', 'Whole show', pickable.length ? `${rows.length} seasons · ${eps(pickable.reduce((n, r) => n + r.todo, 0))} to download${plan?.bytes > 0 ? ` · ~${size(plan.bytes)}` : ''}` : 'Everything is already here', all, !pickable.length) : '')
+          + rows.map((r) => opt(r.k, r.name, note(r), sel.has(r.k), !r.todo)).join('')
+        const n = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + r.todo, 0)
+        const need = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + bytesOf(r.k), 0)
+        // The room the server has: the choice is held to it here, and the server holds the request to it again.
+        const out = space && need > 0 && need > space.room
+        const tight = space && need > 0 && !out && need > space.room * 0.6
+        $('#dwarn', m).innerHTML = !space || !need ? '' : out
+          ? (space.room <= 0 ? 'The server is out of storage right now, so nothing new can download until some is freed.' : `This needs about ${size(need)} but the server only has about ${size(space.room)} to spare. Choose less.`)
+          : tight ? `That is most of the room left: about ${size(space.room - need)} will be free afterwards.` : ''
+        $('#dwarn', m).className = 'dl-warn' + (out ? ' bad' : tight ? ' warn' : '')
+        $('#dwarn', m).hidden = !(out || tight)
+        const ok = $('#pok', m)
+        ok.disabled = !n || out
+        ok.textContent = out ? (space.room <= 0 ? 'No space left' : 'Not enough space') : !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
+          : `Download ${eps(n)}`
+        $('#dopts', m).querySelectorAll('.dl-opt').forEach((b) => b.onclick = () => {
+          if (b.dataset.k === 'all') { if (all) sel.clear(); else pickable.forEach((r) => sel.add(r.k)) }
+          else { const k = b.dataset.k === 'x' ? 'x' : +b.dataset.k; if (sel.has(k)) sel.delete(k); else sel.add(k) }
+          const at = b.dataset.k; draw(); $('#dopts', m).querySelector(`.dl-opt[data-k="${at}"]`)?.focus({ preventScroll: true })
+        })
+      }
+      draw()
+      $('#pok', m).onclick = async () => {
+        const b = $('#pok', m); b.disabled = true; b.textContent = 'Starting…'
+        let n = 0
+        try {
+          if (pickable.every((r) => sel.has(r.k))) n = (await api(`/api/series/${seriesId}/download-all`, {})).episodes
+          else for (const k of sel) n += (await api(`/api/series/${seriesId}/download-all`, { season: k === 'x' ? null : k })).episodes
+        } catch (e) { flashNote(e.message); draw(); return }
+        end({ n: n || 1, all: pickable.every((r) => sel.has(r.k)), keys: [...sel] })
+      }
+      ;($('.dl-opt:not([disabled])', m) || $('#pc', m)).focus({ preventScroll: true })
+    }).catch((e) => { if (m.isConnected) $('#dopts', m).innerHTML = `<div class="dl-load">${esc(e.message || 'Could not read this show right now.')}</div>` })
+    $('#pc', m).focus({ preventScroll: true })
   })
 }
 
@@ -559,7 +651,9 @@ function authView(needsSetup) {
 }
 
 /* ---------- home ---------- */
-const tile = (s, i) => `<a class="tile rise" style="--i:${Math.min(i, 12)}" href="#/series/${s.id}">${art(s.poster, s.name)}${s.hasNew ? '<span class="new-badge upd">New episode</span>' : s.isNew ? '<span class="new-badge">New</span>' : ''}<div class="tt">${esc(s.name)}</div>${s.score || s.leechers ? `<div class="ts">${[s.score ? `<span class="star" title="IMDb rating">★ ${s.score.toFixed(1)}</span>` : '', s.leechers ? `${s.leechers} leeching` : ''].filter(Boolean).join(' · ')}</div>` : ''}</a>`
+/** Who a star score came from: IMDb when OMDb had it, else TMDB's or TVmaze's own audience score. */
+const SCORE_NAME = { imdb: 'IMDb', tmdb: 'TMDB', tvmaze: 'TVmaze' }
+const tile = (s, i) => `<a class="tile rise" style="--i:${Math.min(i, 12)}" href="#/series/${s.id}">${art(s.poster, s.name)}${s.hasNew ? '<span class="new-badge upd">New episode</span>' : s.isNew ? '<span class="new-badge">New</span>' : ''}<div class="tt">${esc(s.name)}</div>${s.score || s.leechers ? `<div class="ts">${[s.score ? `<span class="star" title="Rating">★ ${s.score.toFixed(1)}</span>` : '', s.leechers ? `${s.leechers} leeching` : ''].filter(Boolean).join(' · ')}</div>` : ''}</a>`
 const contTile = (c, i) => `<button class="tile rise" style="--i:${Math.min(i, 12)}" data-s="${c.seriesId}" data-season="${c.season ?? ''}" data-label="${esc(c.label)}">
   <div style="position:relative">${art(c.poster, c.series)}${c.next ? '' : `<div class="prog"><b style="width:${pct(c.position, c.duration)}%"></b></div>`}</div><div class="tt">${esc(c.series)}</div><div class="ts">${c.next ? 'Up next · ' : ''}${esc(c.label)}</div></button>`
 
@@ -568,22 +662,22 @@ const leavingTile = (l, i) => {
   const days = Math.max(1, Math.ceil((l.leavesAt - Date.now() / 1000) / 86400))
   return `<a class="tile rise" style="--i:${Math.min(i, 12)}" href="#/series/${l.seriesId}">${art(l.poster, l.series)}<div class="tt">${esc(l.series)}</div><div class="ts">${esc(l.label)} · leaves in ${days} day${days === 1 ? '' : 's'}</div></a>`
 }
-function rowShell(inner, cls = '') {
-  return `<div class="rowwrap"><button class="arrow l" aria-label="Scroll left">${I.back}</button><div class="row-scroll${cls ? ' ' + cls : ''}">${inner}</div><button class="arrow r" aria-label="Scroll right">${I.next}</button></div>`
+function rowShell(inner, cls = '', attrs = '') {
+  return `<div class="rowwrap"><button class="arrow l" aria-label="Scroll left">${I.back}</button><div class="row-scroll${cls ? ' ' + cls : ''}"${attrs}>${inner}</div><button class="arrow r" aria-label="Scroll right">${I.next}</button></div>`
 }
 const rowOf = (items, html) => rowShell(items.map(html).join(''))
 
-/* ---------- the Queue: what to resume and what is downloaded, then your list and what to add next ---------- */
+/* ---------- the Queue: what to resume, what is downloaded, and what to watch next ---------- */
 /** The show to resume, wide: its banner (its poster when it has none), a play button, and how much is left. */
 const wideTile = (c, i) => {
   const left = c.next ? 'Up next' : `${Math.max(1, Math.ceil(((c.duration || 0) - (c.position || 0)) / 60))} min left`
   return `<button class="tile wide rise" style="--i:${Math.min(i, 12)}" data-s="${c.seriesId}" data-season="${c.season ?? ''}" data-label="${esc(c.label)}">
   <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" src="/api/art/${c.seriesId}/banner" alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.src='${esc(c.poster)}'}">
     <span class="wide-pill">${left}</span><span class="wide-play">${I.play}</span>${c.next ? '' : `<div class="prog"><b style="width:${pct(c.position, c.duration)}%"></b></div>`}</div>
-  <div class="tt">${esc(c.series)}</div><div class="ts">${esc(c.label)}${c.next ? '' : ' · resume'}</div></button>`
+  <div class="tt">${esc(c.series)}</div><div class="ts">${esc(c.label)}</div></button>`
 }
 /** A tile in the Queue. The add / remove button sits beside the tile, not in it: a link cannot hold a button. */
-const qcard = (inner, id, kind = '') => `<div class="qcard${kind ? ' ' + kind : ''}" data-id="${id}">${inner}${kind ? `<button class="qact" aria-label="${kind === 'list' ? 'Remove from' : 'Add to'} My List">${I.plus}${I.check.replace('<svg', '<svg class="ck"')}</button>` : ''}</div>`
+const qcard = (inner, id, kind = '') => `<div class="qcard${kind ? ' ' + kind : ''}" data-id="${id}">${inner}${kind ? `<button class="qact" aria-label="Download this show" title="Download">${I.plus}</button>` : ''}</div>`
 const QUEUE_SUGGESTIONS = 8
 
 /**
@@ -594,7 +688,7 @@ const QUEUE_SUGGESTIONS = 8
  */
 function queueOf(cont, home) {
   const list = home.myList ?? [], ready = home.ready ?? []
-  if (!cont.length && !list.length && !ready.length) return null
+  if (!cont.length && !ready.length) return null
   let pool = [], title = 'Suggested for you', used = null
   if (home.picked?.length) { pool = home.picked; used = 'picked' }
   else if (home.because?.series?.length) { pool = home.because.series; title = `Because you ${home.because.liked ? 'liked' : 'watched'} ${home.because.name}`; used = 'because' }
@@ -607,14 +701,14 @@ function queueOf(cont, home) {
   return { resume: cont, ready: [...ready], list: [...list], sugg: pool.slice(0, QUEUE_SUGGESTIONS), pool: pool.slice(QUEUE_SUGGESTIONS), title, used }
 }
 function queueHtml(st) {
-  // Grids, like Discover: a group's name, then its cards. Resume and Ready to Watch (what can be played now) come first; Your list
-  // and the suggestions are the groups wireQueue keeps moving cards between. The resume card for the latest show spans two columns.
-  const group = (name, cards, k = '', hide = false) => `<section class="qsec"${k ? ` data-k="${k}"` : ''}${hide ? ' hidden' : ''}><h3 class="qg">${name}</h3><div class="grid qgrid"${k ? ` data-k="${k}"` : ''}>${cards.join('')}</div></section>`
-  const resume = st.resume.map((c, i) => i ? qcard(contTile(c, i), c.seriesId) : qcard(wideTile(c, i), c.seriesId).replace('class="qcard"', 'class="qcard wide"'))
-  const ready = st.ready.map((s, i) => qcard(tile(s, st.resume.length + i), s.id))
-  return `<h2 class="sec queue-h">Queue</h2><div class="queue-wrap">${resume.length ? group('Continue', resume) : ''}${ready.length ? group('Ready to Watch', ready) : ''}`
-    + group('Your list', st.list.map((s, i) => qcard(tile(s, i), s.id, 'list')), 'list')
-    + group(st.title, st.sugg.map((s, i) => qcard(tile(s, st.list.length + i), s.id, 'sugg')), 'sugg', !st.sugg.length) + '</div>'
+  // Rails, like every other row on this screen: a name, then cards you swipe or arrow along, left to right. Keep watching leads
+  // with wide cards (the picture, how much is left and a play button), then what is ready to play, then the suggestions as
+  // plain tiles. Downloading is done from a show's own page (its Download button opens the sheet), not from here.
+  const group = (name, cards, k = '', hide = false, wide = false) => `<section class="qsec"${k ? ` data-k="${k}"` : ''}${hide ? ' hidden' : ''}><h2 class="sec">${name}</h2>${rowShell(cards.join(''), 'qgrid' + (wide ? ' qwide' : ''), k ? ` data-k="${k}"` : '')}</section>`
+  const resume = st.resume.map((c, i) => qcard(wideTile(c, i), c.seriesId).replace('class="qcard"', 'class="qcard wide"'))
+  const ready = st.ready.map((s, i) => qcard(tile(s, i), s.id))
+  return `<div class="queue-wrap">${resume.length ? group('Keep watching', resume, '', false, true) : ''}${ready.length ? group('Ready to watch', ready) : ''}`
+    + group(st.title, st.sugg.map((s, i) => qcard(tile(s, st.resume.length + i), s.id)), 'sugg', !st.sugg.length) + '</div>'
 }
 function wireRows(root) {
   const io = 'IntersectionObserver' in window && !rmq.matches ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) } }), { rootMargin: '0px 0px -8% 0px' }) : null
@@ -628,87 +722,6 @@ function wireRows(root) {
     if (io && w.getBoundingClientRect().top > innerHeight * 0.9) { w.classList.add('reveal'); io.observe(w); const h = w.previousElementSibling; if (h?.matches('h2.sec')) { h.classList.add('rv'); io.observe(h) } }
   })
   root.querySelectorAll('.tile[data-s]').forEach((b) => b.onclick = () => go(`#/play/${b.dataset.s}/${b.dataset.season || 'x'}/${encodeURIComponent(b.dataset.label)}`))
-}
-
-/**
- * The Queue's buttons. + puts a suggestion on My List and slides it across into the list while the next pick fills in behind
- * it; the check takes a show back off and sends it to the front of the suggestions. The server is asked first, so a card never
- * moves for a change that did not happen. Cards are moved, never redrawn, so the highlight a remote has on one is kept.
- */
-function wireQueue(root, st) {
-  const boxes = { list: root.querySelector('.qgrid[data-k="list"]'), sugg: root.querySelector('.qgrid[data-k="sugg"]') }
-  if (!boxes.list || !boxes.sugg) return
-  const els = new Map([...root.querySelectorAll('.qgrid .qcard[data-id]')].map((e) => [Number(e.dataset.id), e]))
-  const byId = new Map([...st.list, ...st.sugg, ...st.pool].map((s) => [s.id, s]))
-  const empty = document.createElement('div')
-  empty.className = 'qcard empty'
-  empty.innerHTML = '<span><b>Your list is empty</b>Tap + on a suggestion to add it here</span>'
-  const label = (el, id, on) => { el.classList.toggle('list', on); el.classList.toggle('sugg', !on); el.querySelector('.qact')?.setAttribute('aria-label', `${on ? 'Remove' : 'Add'} ${byId.get(id)?.name ?? 'this show'} ${on ? 'from' : 'to'} My List`) }
-  const fill = (box, cards) => {
-    cards.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] ?? null) })
-    while (box.children.length > cards.length) box.lastElementChild.remove() // the empty-list note, once there is a list
-  }
-  const place = () => {
-    st.list.forEach((s) => label(els.get(s.id), s.id, true))
-    st.sugg.forEach((s) => label(els.get(s.id), s.id, false))
-    fill(boxes.list, st.list.length ? st.list.map((s) => els.get(s.id)) : [empty])
-    fill(boxes.sugg, st.sugg.map((s) => els.get(s.id)))
-    boxes.sugg.closest('.qsec').hidden = !st.sugg.length
-    trim()
-  }
-  // Suggestions fill whole rows: one left alone on a row of its own read as a mistake, so past the first row a part-filled
-  // last row is left out. They are only suggestions; adding one brings the next one up.
-  const trim = () => {
-    // How many fit on a line, measured: the groups wrap as flex rows now (a rail on a phone, where every card is on one line).
-    const cards = [...boxes.sugg.children]
-    cards.forEach((el) => el.classList.remove('qtrim'))
-    const top0 = cards[0]?.offsetTop, cols = cards.filter((el) => el.offsetTop === top0).length || 1
-    const keep = cards.length > cols ? cards.length - (cards.length % cols) : cards.length
-    cards.forEach((el, i) => el.classList.toggle('qtrim', i >= keep))
-  }
-  if ('ResizeObserver' in window) new ResizeObserver(trim).observe(boxes.sugg)
-  const flip = (mutate) => {
-    const before = new Map()
-    if (!rmq.matches) els.forEach((e, id) => before.set(id, e.getBoundingClientRect()))
-    mutate(); place()
-    if (rmq.matches) return
-    els.forEach((e, id) => {
-      if (typeof e.animate !== 'function') return
-      const b = before.get(id), a = e.getBoundingClientRect()
-      if (!b) e.animate([{ opacity: 0, transform: 'translateX(28px) scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 260, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' })
-      else if (b.left !== a.left || b.top !== a.top) e.animate([{ transform: `translate(${b.left - a.left}px, ${b.top - a.top}px)` }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.16,1,.3,1)' })
-    })
-  }
-  const bind = (el) => { const id = Number(el.dataset.id); const b = el.querySelector('.qact'); if (b) b.onclick = () => toggle(id) }
-  const make = (s) => {
-    const t = document.createElement('template')
-    t.innerHTML = qcard(tile(s, 0), s.id, 'sugg').trim()
-    const el = t.content.firstElementChild
-    el.querySelectorAll('.rise').forEach((n) => n.classList.remove('rise'))
-    els.set(s.id, el); bind(el)
-    return el
-  }
-  let busy = false
-  async function toggle(id) {
-    if (busy) return
-    const el = els.get(id), adding = el.classList.contains('sugg'), s = byId.get(id)
-    busy = true
-    try { await api('/api/mylist', { seriesId: id, on: adding }) } catch (e) { busy = false; flashNote(e.message || 'That did not work'); return }
-    busy = false
-    const refocus = el.contains(document.activeElement)
-    el.querySelectorAll('.rise').forEach((n) => n.classList.remove('rise')) // a moved element would replay its entrance
-    flip(() => {
-      if (adding) {
-        st.sugg = st.sugg.filter((x) => x.id !== id); st.list = [...st.list, s]
-        const next = st.pool.shift()
-        if (next) { make(next); st.sugg = [...st.sugg, next] }
-      } else { st.list = st.list.filter((x) => x.id !== id); st.sugg = [s, ...st.sugg] }
-    })
-    if (refocus) el.querySelector('.qact')?.focus({ preventScroll: true }) // moving a node drops focus
-    flashNote(adding ? `Added ${s.name} to My List` : `Removed ${s.name} from My List`)
-  }
-  els.forEach(bind)
-  place()
 }
 
 /* ---------- the soft "Leaving soon" prompt ---------- */
@@ -784,13 +797,12 @@ async function homeView(q, local = false) {
       html += `<section class="hero"><div class="bd" id="hbd"></div><div class="hero-in pad"><div class="eyebrow rise">Featured</div>
         <h1 class="rise" style="--i:1">${esc(s.name)}</h1><div class="hmeta rise" id="hmeta" style="--i:2"></div><p class="hov rise" id="hov" style="--i:2"></p>
         <div class="actions rise" style="--i:3"><a class="btn primary" id="hwatch" href="#/series/${s.id}">${I.play} <span>Watch now</span></a>
-        <button class="btn" id="hml" aria-pressed="${listIds.has(s.id)}">${listIds.has(s.id) ? '✓ In My List' : '+ My List'}</button>
         ${isTv ? '' : `<a class="btn" href="#/series/${s.id}">${I.info} Details</a>`}</div></div></section>`
     } else html += '<div class="page-top"></div>'
     html += '<div class="pad">'
     if (lpShow.length) html += leavingPrompt(lpShow)
     // The featured show is never one being resumed (the server keeps it out), so every show to resume is in this row.
-    // Resume and Ready to Watch are one rail, My List and the picks the one under it (see queueOf); without a Queue the picks keep their own row.
+    // Keep watching, Ready to watch and the picks are a rail each (see queueOf); without a Queue the picks keep their own row.
     const queue = q ? null : queueOf(items, home)
     if (queue) html += queueHtml(queue)
     // Whatever the Queue holds (or could fill in with) is drawn nowhere else on the screen: not in Leaving soon, not in Discover.
@@ -852,10 +864,14 @@ async function homeView(q, local = false) {
         dg.onclick = picks(dg, (v) => { dgenre = v })
         dsort.onclick = picks(dsort, (v) => { dorder = v })
         mark(dsort, dorder)
-        dmore.onclick = () => { dpage++; loadDiscover(true) }
+        let more = false
+        const nextPage = () => { if (more || dmore.hidden) return; more = true; dpage++; loadDiscover(true).finally(() => { more = false }) }
+        dmore.onclick = nextPage
+        // On a television nobody walks down to a "Show more" button and presses it: the next page loads as the highlight nears the end
+        // of what is there, so the grid just keeps going.
+        if (isTv) dgrid.addEventListener('focusin', (e) => { const t = e.target.closest?.('.tile'); if (t && [...dgrid.children].indexOf(t) >= dgrid.children.length - 12) nextPage() })
         loadDiscover(false)
       }
-    if (queue) wireQueue(app, queue)
     wireLeavingPrompt()
     const tb = $('#tobrowse'); if (tb) tb.onclick = () => { try { sessionStorage.setItem('flix.toDisc', '1') } catch { /* ignore */ } }
     let toDisc = false; try { toDisc = sessionStorage.getItem('flix.toDisc') === '1'; sessionStorage.removeItem('flix.toDisc') } catch { /* ignore */ }
@@ -884,10 +900,6 @@ async function homeView(q, local = false) {
       const { resume, hero: ep } = nextEpisode(episodes, current)
       if (ep) { const w = $('#hwatch'); w.href = playHref(hs.id, ep); $('span', w).textContent = `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` }
     }).catch(() => {})
-    const hml = $('#hml'); if (hml) hml.onclick = async () => {
-      const on = hml.getAttribute('aria-pressed') !== 'true'
-      try { await api('/api/mylist', { seriesId: hs.id, on }); hml.setAttribute('aria-pressed', String(on)); hml.textContent = on ? '✓ In My List' : '+ My List' } catch (e) { flashNote(e.message) }
-    }
   }, { key })
 }
 
@@ -936,6 +948,75 @@ function heroTrailer(hero, seriesId) {
   function gone() { try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
   return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); gone() }
 }
+
+
+/* ---------- resting on a show ---------- */
+/**
+ * Rest on a show for five seconds -- the mouse over its tile, or the remote's highlight on it -- and a small glass card lifts out of
+ * the tile playing its trailer, muted. Anything else you do (move away, press a key, scroll) puts it away at once. It is one
+ * player at a time, made only after the rest and torn down on leaving, so nothing runs while you browse. Trailers come from
+ * YouTube (the privacy-friendly nocookie host), so it is the Profile page's "Play trailer previews" switch that turns it off.
+ * Never on a phone (no hover, and data), never with reduced motion, never in a hidden tab.
+ */
+const PREVIEW_REST_MS = 5000
+const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
+function tilePreviews() {
+  let timer = null, tile = null, card = null, player = null, seq = 0
+  const noTrailer = new Set()
+  const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
+  const close = () => {
+    clearTimeout(timer); timer = null; seq++
+    try { player?.destroy?.() } catch { /* already gone */ }
+    player = null
+    if (card) { const c = card; card = null; c.classList.remove('on'); setTimeout(() => c.remove(), 220) }
+  }
+  const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
+  const arm = (t) => {
+    if (t === tile) return
+    close(); tile = t
+    const id = idOf(t)
+    if (!id || noTrailer.has(id) || !allowed()) return
+    timer = setTimeout(() => open(t, id, ++seq), PREVIEW_REST_MS)
+  }
+  async function open(t, id, mine) {
+    if (!t.isConnected || !allowed()) return
+    let ids
+    try { ids = (await api(`/api/trailer/${id}`)).ids } catch { return }
+    if (mine !== seq) return
+    if (!ids?.length) { noTrailer.add(id); return }
+    try { await ytApi() } catch { return }
+    if (mine !== seq || !t.isConnected) return
+    const r = t.getBoundingClientRect(), w = Math.min(isTv ? 520 : 420, innerWidth - 24), h = w * 9 / 16 + 64
+    const left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)), top = Math.max(76, Math.min(innerHeight - h - 12, r.top + r.height / 2 - h / 2))
+    card = document.createElement('a'); card.className = 'pv'; card.href = `#/series/${id}`; card.tabIndex = -1
+    card.style.cssText = `left:${left}px;top:${top}px;width:${w}px`
+    card.innerHTML = `<span class="pv-stage"><span id="pvp"></span></span><span class="pv-info"><b>${esc(($('.tt', t)?.textContent || '').trim())}</b><span>${isTv ? 'Press OK for details' : 'Click for details'}</span></span>`
+    document.body.appendChild(card)
+    requestAnimationFrame(() => card?.classList.add('on'))
+    if (hoverMouse.matches) card.addEventListener('mouseleave', () => { tile = null; close() })
+    let n = 0
+    const next = () => { if (++n < ids.length) player.loadVideoById({ videoId: ids[n] }); else close() }
+    player = new YT.Player('pvp', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
+      playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+      events: {
+        onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
+        onStateChange: (e) => { if (e.data === 1) card?.classList.add('live'); else if (e.data === 0) close() },
+        onError: next,
+      } })
+  }
+  const tileOf = (e) => e.target?.closest?.('#app .tile')
+  if (hoverMouse.matches) {
+    document.addEventListener('mouseover', (e) => { const t = tileOf(e); if (t) arm(t); else if (tile && !e.target.closest?.('.pv')) { tile = null; close() } })
+    document.addEventListener('mouseleave', () => { tile = null; close() })
+  }
+  if (isTv) {
+    document.addEventListener('focusin', (e) => { const t = tileOf(e); if (t) arm(t); else { tile = null; close() } })
+  }
+  for (const ev of ['keydown', 'wheel', 'touchstart', 'pointerdown']) document.addEventListener(ev, () => { if (card || timer) { const t = tile; close(); tile = null; if (ev === 'keydown' && isTv && t) setTimeout(() => { if (document.activeElement === t) arm(t) }, 0) } }, { passive: true })
+  addEventListener('scroll', () => { if (card) { tile = null; close() } }, { passive: true })
+  addEventListener('hashchange', () => { tile = null; close() })
+}
+tilePreviews()
 
 /* ---------- the idle sit-back slideshow ---------- */
 /** Where a slideshow of artwork belongs: a television, or a window big enough to be watched from a sofa. A phone never shows it. */
@@ -1099,40 +1180,78 @@ async function seriesView(id) {
     
     app.innerHTML = `<section class="s-hero"><div class="bd" id="sbd"></div><div class="s-in pad">${art(series.poster, series.name)}
       <div class="s-meta"><h1 class="rise">${esc(series.name)}</h1>
-      <div class="line rise" style="--i:1"><span class="chip" id="rchip" title="${series.source === 'imdb' ? 'From IMDb' : series.source === 'tmdb' ? 'From TMDB' : 'No rating known'}">${esc(series.rating || 'Unrated')}</span>${series.score ? `<span title="IMDb rating"><span class="star">★ ${esc(series.score.toFixed(1))}</span> IMDb</span>` : ''}${series.year ? `<span>${series.year}</span>` : ''}<span>${episodes.length} episode${episodes.length === 1 ? '' : 's'}</span>${keys.length > 1 ? `<span>${keys.length} seasons</span>` : ''}${series.genres.length ? `<span>${esc(series.genres.slice(0, 3).join(' · '))}</span>` : ''}${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
+      <div class="line rise" style="--i:1"><span class="chip" id="rchip" title="${series.source === 'imdb' ? 'From IMDb' : series.source === 'tmdb' ? 'From TMDB' : 'No rating known'}">${esc(series.rating || 'Unrated')}</span>${series.score ? `<span title="${esc(SCORE_NAME[series.scoreSource] ?? 'IMDb')} rating"><span class="star">★ ${esc(series.score.toFixed(1))}</span> ${esc(SCORE_NAME[series.scoreSource] ?? 'IMDb')}</span>` : ''}${series.year ? `<span>${series.year}</span>` : ''}<span>${episodes.length} episode${episodes.length === 1 ? '' : 's'}</span>${keys.length > 1 ? `<span>${keys.length} seasons</span>` : ''}${series.genres.length ? `<span>${esc(series.genres.slice(0, 3).join(' · '))}</span>` : ''}${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
         </div>
       <div class="rise" style="--i:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
         ${hero ? `<button class="btn primary" id="hp">${I.play} ${started ? 'Resume' : 'Play'} ${esc(epShort(hero))}${minsLeft(hero) ? `<span class="btn-sub">${minsLeft(hero)} min left</span>` : ''}</button>` : `<span class="dim">Nothing is available to play right now.</span>`}
-        <button class="btn" id="ml" aria-pressed="${!!series.inList}">${series.inList ? '✓ In My List' : '+ My List'}</button>
+        ${episodes.some((e) => e.available) ? `<button class="btn" id="sdl" title="Have Flix download this show so every episode starts instantly">${I.dl} <span>Download</span></button>` : ''}
         <span class="thumbs" role="group" aria-label="Rate this show"><button class="btn icon-thumb" id="tu" aria-label="Thumbs up" title="I like this" aria-pressed="${series.vote === 1}">${I.up}</button><button class="btn icon-thumb" id="td" aria-label="Thumbs down" title="Not for me" aria-pressed="${series.vote === -1}">${I.down}</button></span>
         </div></div></div></section>
       <div class="pad">${series.overview ? `<p class="summary">${esc(series.overview)}</p>` : ''}
-      <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns">${wanted(episodes) ? `<button class="btn hdl-all" id="hseason" title="Fetch every episode of this season to the server, so each one starts at once" hidden>${I.dl} <span></span></button><button class="btn hdl-all" id="hall" title="Fetch every episode to the server, so each one starts at once">${I.dl} <span>Get all episodes ready</span></button>` : ''}</span></div><div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
+      <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns"><span class="eps-sum" id="epsum"></span></span></div><div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
       ${series.trailerId || series.cast.length ? `<div class="s-extra${series.trailerId && series.cast.length ? ' two' : ''}">${series.trailerId ? `<section><h2 class="sec">Trailer</h2><div class="trailer" id="tr"><button class="tr-play" id="trb" aria-label="Play trailer on YouTube">${series.trailerThumb ? `<img class="tr-thumb fade" src="${esc(series.trailerThumb)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}${I.play}<span>Watch trailer</span></button></div></section>` : ''}
       ${series.cast.length ? `<section><h2 class="sec">Cast</h2><div class="cast">${series.cast.map((c) => `<div class="actor"${isTv ? ' tabindex="0"' : ''}><span class="ph" style="--h:${hue(c.name)}">${esc(c.name[0])}${c.photo ? `<img class="fade" loading="lazy" src="${esc(c.photo)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span><b>${esc(c.name)}</b><small>${esc(c.role)}</small></div>`).join('')}</div></section>` : ''}</div>` : ''}</div>`
     backdrop($('#sbd'), `/api/art/${id}/banner`, `/api/art/${id}/poster`, series.trailerThumb)
-    const canSave = (e) => canDownload && e?.available && !(e.isPack && e.episode === null)
+    // One button per episode, and it moves along as the episode does, so nothing needs explaining:
+    //   not on Flix yet  ->  an arrow: tap it and Flix downloads the episode (the ring fills as it arrives)
+    //   on Flix          ->  on a phone, a phone with an arrow: tap it to save the episode to the device (the ring fills again)
+    //                        anywhere else (a TV, which keeps nothing), a quiet tick: it is ready
+    //   on the device    ->  a phone with a tick
+    // Saving to the device only appears once the episode is on Flix, because that is the order it happens in.
+    const key = (e) => `${e.season ?? 'x'}|${e.label}`
+    const serverGoing = new Set()                       // episodes this page has just asked Flix to download
+    const goingOf = (e) => !e.onServer && (e.fileProgress > 0 || serverGoing.has(key(e)))
+    const canSave = (e) => canDownload && e?.available && e.onServer && !(e.isPack && e.episode === null)
     // The ring fills as the episode is saved; tapping it once arms a stop, a second tap cancels.
     const ring = (a) => `<svg class="dl-ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.5" pathLength="100"/><circle class="on" cx="18" cy="18" r="15.5" pathLength="100" style="stroke-dasharray:${Math.max(3, Math.round(a.pct * 100))} 100"/></svg>`
     const dlButton = (e) => {
-      if (!canSave(e)) return ''
-      const did = dl.idOf(id, e.season, e.label), a = dl.active.get(did)
-      if (a?.error) return `<span class="dlb err" role="button" tabindex="0" title="${esc(a.text)} Tap to try again." aria-label="${esc(a.text)} Try again">${I.dl}<span class="dlt">${esc(a.text)}</span></span>`
+      if (!e?.available) return ''
+      const did = dl.idOf(id, e.season, e.label), a = canDownload ? dl.active.get(did) : null
+      if (a?.error) return `<span class="dlb err" role="button" tabindex="0" title="${esc(a.text)} Tap to try again." aria-label="${esc(a.text)} Try again">${I.phoneDl}<span class="dlt">${esc(a.text)}</span></span>`
       if (a) return `<span class="dlb busy${armed.has(did) ? ' armed' : ''}" role="button" tabindex="0" title="${armed.has(did) ? 'Tap again to cancel' : esc(a.text)}" aria-label="${esc(a.text)}. ${armed.has(did) ? 'Press again to cancel' : 'Press to cancel'}">${ring(a)}${I.stop}<span class="dlt">${armed.has(did) ? 'Cancel?' : Math.round(a.pct * 100) + '%'}</span></span>`
-      return saved.has(did) ? `<span class="dlb done" role="button" tabindex="0" title="Downloaded to this device. Open Downloads" aria-label="Downloaded. Open Downloads">${I.saved}<span class="dlt">Downloaded</span></span>` : `<span class="dlb" role="button" tabindex="0" title="Download to this device to watch offline" aria-label="Download to this device">${I.dl}</span>`
+      if (canDownload && saved.has(did)) return `<span class="dlb done" role="button" tabindex="0" title="Saved on this device. Open Saved on this device" aria-label="Saved on this device. Open Saved on this device">${I.saved}<span class="dlt">On this device</span></span>`
+      if (!e.onServer) {
+        if (goingOf(e)) { const pc = Math.round(Math.max(0.01, Math.min(0.99, e.fileProgress ?? 0)) * 100); return `<span class="dlb srv busy" role="button" tabindex="0" title="Downloading to Flix, ${pc}%" aria-label="Downloading to Flix, ${pc} percent">${ring({ pct: Math.max(0.03, e.fileProgress ?? 0) })}${I.dl}<span class="dlt">${pc}%</span></span>` }
+        return `<span class="dlb srv" role="button" tabindex="0" title="Download to Flix" aria-label="Download ${esc(e.label)} to Flix">${I.dl}</span>`
+      }
+      if (canSave(e)) return `<span class="dlb" role="button" tabindex="0" title="Save to this device to watch offline" aria-label="Save to this device to watch offline">${I.phoneDl}</span>`
+      return `<span class="dlb ready" role="img" title="Ready on Flix" aria-label="Ready on Flix">${I.check}</span>`
     }
     // Tap a download in progress once and it asks; tap again within four seconds and it is cancelled.
     const armed = new Set()
     const dlTap = (e) => {
-      const did = dl.idOf(id, e.season, e.label), a = dl.active.get(did)
-      if (saved.has(did)) return go('#/downloads')
+      const did = dl.idOf(id, e.season, e.label), a = canDownload ? dl.active.get(did) : null
+      if (canDownload && saved.has(did)) return go('#/downloads')
       if (a && !a.error) {
         if (armed.has(did)) { armed.delete(did); dl.cancel(did); return }
         armed.add(did); paintDl()
         setTimeout(() => { if (armed.delete(did) && alive) paintDl() }, 4000)
         return
       }
-      saveEp(e)
+      if (!e.onServer) return goingOf(e) ? flashNote(`${e.label} is downloading to Flix`) : startServer(e)
+      if (canSave(e)) saveEp(e)
+    }
+    // Ask Flix to download one episode. It is only downloaded: nothing plays, no loading screen (that is what tapping the episode does).
+    const startServer = async (e) => {
+      serverGoing.add(key(e)); paintDl()
+      try {
+        await api(`/api/series/${id}/download-all`, { season: e.season ?? null, label: e.label })
+        flashNote(`Downloading ${e.label} to Flix`)
+        pollServer()
+      } catch (err) { serverGoing.delete(key(e)); paintDl(); flashNote(err.message) }
+    }
+    // While anything is arriving, read the show again every few seconds so each ring keeps filling, and stop when nothing is.
+    let pollT = null
+    const refreshEps = async () => {
+      try {
+        const d = await api('/api/series/' + id)
+        for (const x of d.episodes) { const mine = episodes.find((m) => m.season === x.season && m.label === x.label); if (mine) { mine.onServer = x.onServer; mine.fileProgress = x.fileProgress; if (x.onServer) serverGoing.delete(key(mine)) } }
+      } catch { /* the next tick tries again */ }
+      if (alive) { paintDl(); paintSum() }
+    }
+    const pollServer = () => {
+      if (pollT) return
+      pollT = setInterval(async () => { await refreshEps(); if (!alive || !episodes.some(goingOf)) { clearInterval(pollT); pollT = null } }, 4000)
     }
     const saveEp = (e) => dl.start({ seriesId: +id, season: e.season, label: e.label, title: e.title, seriesName: series.name },
       () => api('/api/watch', { seriesId: +id, season: e.season ?? null, label: e.label }))
@@ -1140,7 +1259,7 @@ async function seriesView(id) {
       $('#eps').innerHTML = (seasons.get(cur) ?? []).map((e, i) => `<button class="ep rise" style="--i:${Math.min(i, 14)}" data-i="${i}" ${e.available ? '' : 'disabled'}>
         <span class="thumb">${e.still ? `<img class="fade" loading="lazy" src="${esc(e.still)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}<span class="play">${I.play}</span>${e.position > 30 && !e.watched ? `<span class="bar"><b style="width:${pct(e.position, e.duration)}%"></b></span>` : ''}</span>
         <span class="etxt"><span class="en">${e.title ? `${e.episode ?? ''}${e.episode !== null ? '. ' : ''}${esc(e.title)}` : esc(e.label)}</span>
-          <span class="es">${((rest) => (e.title ? `<span class="elab">${esc(e.label)}${rest ? ' · ' : ''}</span>` : '') + rest)([minsLeft(e) ? `<b class="eleft">${minsLeft(e)} min left</b>` : e.runtime ? e.runtime + ' min' : '', epState(e)].filter(Boolean).join(' · '))}</span>
+          <span class="es">${((rest) => (e.title ? `<span class="elab">${esc(e.label)}${rest ? ' · ' : ''}</span>` : '') + rest)([minsLeft(e) ? `<b class="eleft">${minsLeft(e)} min left</b>` : e.runtime ? e.runtime + ' min' : '', stateChip(e, serverGoing.has(key(e)))].filter(Boolean).join(' · '))}</span>
           ${e.overview ? `<span class="eo">${esc(e.overview)}</span>` : ''}</span>
         <span class="eside">${e.available ? '' : `<span class="lock" aria-label="Not available yet" title="Not available yet">${I.lock}</span>`}${e.watched ? `<span class="tick">${I.check} Watched</span>` : ''}${dlButton(e)}</span></button>`).join('')
       $('#eps').querySelectorAll('.ep').forEach((b) => b.onclick = () => {
@@ -1169,47 +1288,41 @@ async function seriesView(id) {
         else if (old && next) old.replaceWith(next)
         else if (old) old.remove()
         else if (next) side.appendChild(next)
+        // The status words under the title follow along (Starting… -> Downloading 42% -> Ready on Flix).
+        const est = b.querySelector('.est')
+        if (est) { const tt = document.createElement('template'); tt.innerHTML = stateChip(e, serverGoing.has(key(e))); const nx = tt.content.firstElementChild; if (nx) { if (est.className !== nx.className) est.className = nx.className; if (est.textContent !== nx.textContent) est.textContent = nx.textContent } }
       })
     }
     paint()
-    // Asks the server to fetch every episode that can be played (on a television too: this is the server's disk, not the device's).
-    const torrentBtn = (b, body, idle) => b.onclick = async () => {
-      const label = $('span', b)
-      b.disabled = true; label.textContent = 'Starting…'
-      try {
-        const r = await api(`/api/series/${id}/download-all`, body())
-        b.classList.add('done'); b.innerHTML = `${I.saved} <span>${r.episodes ? `Getting ${r.episodes} episode${r.episodes === 1 ? '' : 's'} ready` : 'All episodes are ready'}</span>`
-      } catch (e) { b.disabled = false; label.textContent = idle(); flashNote(e.message) }
+    // What is already on Flix for the season on screen, and the one Download button: it opens the same sheet as everywhere else, with
+    // this season ticked. (This is the server's disk, so it is on a television too; saving to the device is the phone icon on an episode.)
+    const paintSum = () => {
+      const list = seasons.get(cur) ?? [], ready = list.filter((e) => e.onServer).length
+      const el = $('#epsum'); if (el) el.textContent = list.length ? `${ready} of ${list.length} ready on Flix` : ''
     }
-    const hall = $('#hall'); if (hall) torrentBtn(hall, () => ({}), () => 'Get all episodes ready')
-    // The season button follows the season pill, and only shows when that season has something left to fetch.
-    const hseason = $('#hseason')
-    const paintSeasonBtn = () => {
-      if (!hseason) return
-      // Shown only when it fetches something the other button would not: this season has something left, and so does another one.
-      hseason.hidden = !wanted(seasons.get(cur) ?? []) || wantedN(seasons.get(cur) ?? []) === wantedN(episodes)
-      hseason.disabled = false; hseason.classList.remove('done')
-      hseason.innerHTML = `${I.dl} <span>Get season ready</span>`
+    const openSheet = async (season) => {
+      const r = await downloadSheet({ seriesId: +id, name: series.name, season })
+      if (!r) return
+      flashNote(`Downloading ${series.name}. Each episode shows its own progress.`)
+      for (const e of episodes) if (e.available && !e.watched && !e.onServer && (r.all || r.keys.includes(e.season ?? 'x'))) serverGoing.add(key(e))
+      paintDl(); pollServer(); refreshEps()
     }
-    if (hseason) torrentBtn(hseason, () => ({ season: cur === 'x' ? null : cur }), () => 'Get season ready')
-    paintSeasonBtn()
+    const sdl = $('#sdl'); if (sdl) sdl.onclick = () => openSheet(undefined)
+    paintSum()
     const onDl = async () => { for (const m of await dl.list()) saved.add(m.id); if (alive) paintDl() }
     let alive = true
     addEventListener('flix-dl', onDl)
-    cleanup = () => { alive = false; removeEventListener('flix-dl', onDl) }
+    cleanup = () => { alive = false; clearInterval(pollT); removeEventListener('flix-dl', onDl) }
+    if (episodes.some(goingOf)) pollServer() // something is already arriving: keep its ring filling
     app.querySelectorAll('.pill').forEach((p) => p.onclick = () => {
       cur = p.dataset.k === 'x' ? 'x' : +p.dataset.k
       app.querySelectorAll('.pill').forEach((x) => x.setAttribute('aria-selected', String(x === p)))
-      paint(); paintSeasonBtn()
+      paint(); paintSum()
     })
     const hp = $('#hp'); if (hp) hp.onclick = () => go1(hero)
-    // A remote has nothing to point at on a page that has just drawn, so Play (else My List) is already highlighted: one
+    // A remote has nothing to point at on a page that has just drawn, so Play (else Download) is already highlighted: one
     // press of OK starts the show, and the first arrow press moves from somewhere real rather than from a guess.
-    if (isTv && !document.activeElement?.closest?.('#app, main')) (hp || $('#ml'))?.focus({ preventScroll: true })
-    const ml = $('#ml'); if (ml) ml.onclick = async () => {
-      const on = ml.getAttribute('aria-pressed') !== 'true'
-      try { await api('/api/mylist', { seriesId: +id, on }); ml.setAttribute('aria-pressed', String(on)); ml.textContent = on ? '✓ In My List' : '+ My List' } catch (e) { flashNote(e.message) }
-    }
+    if (isTv && !document.activeElement?.closest?.('#app, main')) (hp || $('#sdl'))?.focus({ preventScroll: true })
     const tu = $('#tu'), td = $('#td')
     const vote = async (b, v) => {
       const next = b.getAttribute('aria-pressed') === 'true' ? 0 : v // tapping the same thumb again takes it back
@@ -1409,7 +1522,7 @@ function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait" id="wait"><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i><svg class="tracer" viewBox="0 0 112 112"><rect x="1" y="1" width="110" height="110" rx="26" ry="26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" pathLength="100" stroke-dasharray="18 82"/></svg></span></div><div class="p-under"><div id="msg" role="status"></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait" id="wait"><div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i><svg class="tracer" viewBox="0 0 112 112"><rect x="1" y="1" width="110" height="110" rx="26" ry="26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" pathLength="100" stroke-dasharray="18 82"/></svg></span></div><div class="p-under"><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     const INTRO_MS = 4000, introAt = Date.now()
     let holding = false, holdT = null
@@ -2138,7 +2251,7 @@ function playView(seriesId, season, label) {
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
       clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null
-      $('.mark')?.remove(); restoreWait()
+      $('.mark')?.remove(); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
       $('#msg').innerHTML = `<div style="max-width:34ch;line-height:1.5">${esc(said)}</div>${me?.is_admin && said !== msg && !/^Something went wrong playing this\.( Go back and try again\.)?$/i.test(msg) ? `<div class="dim" style="font-size:12px;margin-top:8px;color:rgba(255,255,255,.55)">${esc(msg)}</div>` : ''}
         <div style="display:flex;gap:10px;justify-content:center;margin-top:18px"><button class="btn primary" id="again">Try again</button><button class="btn" id="fback">Back</button></div>`
@@ -2209,6 +2322,45 @@ function playView(seriesId, season, label) {
       $('#pmore').textContent = detOpen ? 'Hide details' : 'Details'
       $('#pstats').hidden = !detOpen
     }
+    /**
+     * Something to look at while a first download runs: the artwork of the show behind the logo, the episode's own summary in a
+     * glass card, and a line of tips that turns over every eight seconds. Everything here is a still picture and text; only
+     * opacity changes, so it costs a television nothing.
+     */
+    const TIPS = ['Hold ← or → on the picture to scrub with thumbnails.', 'Open a show and tap the arrow on an episode to have it ready before you sit down.', 'Captions are on by default. Turn them off from the player.', 'The next episode is queued up while this one plays.', 'Flix keeps what you have watched, so you can pick up on any screen.']
+    let tipT = null
+    function startWhileYouWait() {
+      const w = $('#pwhile'); if (!w || !play) return
+      $('#pwt').textContent = `${play.seriesName || ''}${play.episodeTitle ? ' · ' + play.episodeTitle : ''}`.replace(/^ · /, '')
+      $('#pwo').textContent = play.overview || ''
+      $('#pwo').hidden = !play.overview
+      const art = $('#part'); if (art && !art.firstChild) { const im = new Image(); im.alt = ''; im.decoding = 'async'; im.onload = () => art.classList.add('in'); im.onerror = () => { if (!im.dataset.f) { im.dataset.f = 1; im.src = `/api/art/${seriesId}/poster` } else im.remove() }; im.src = `/api/art/${seriesId}/banner`; art.appendChild(im) }
+      const tip = $('#phint'); let n = Math.floor(Math.random() * TIPS.length)
+      const show = () => { tip.classList.remove('in'); setTimeout(() => { tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in') }, 350) }
+      tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in')
+      tipT = setInterval(() => { if (!alive || started) { clearInterval(tipT); return } show() }, 8000)
+      w.hidden = false
+      // Real "did you know" facts about the show, read from Wikipedia by the server, replace the summary and tips when there are any.
+      api(`/api/series/${seriesId}/facts`).then((r) => { if (alive && !started && r?.facts?.length) showFacts(r) }).catch(() => {})
+    }
+    function showFacts(r) {
+      const w = $('#pwhile'); if (!w) return
+      const f = r.facts; let n = 0
+      clearInterval(tipT)
+      w.classList.add('facts'); $('#phint').classList.add('src')
+      const put = () => {
+        const x = f[n % f.length]
+        $('#pwt').textContent = `Did you know · ${x.tag}`
+        $('#pwo').hidden = false; $('#pwo').textContent = x.text
+        $('#phint').textContent = `${r.source?.name ?? 'Source'} · ${(n % f.length) + 1} of ${f.length}`; $('#phint').classList.add('in')
+        n++
+      }
+      put()
+      tipT = setInterval(() => {
+        if (!alive || started) { clearInterval(tipT); return }
+        w.classList.add('swap'); setTimeout(() => { put(); w.classList.remove('swap') }, 320)
+      }, 11000)
+    }
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
       const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
@@ -2219,12 +2371,16 @@ function playView(seriesId, season, label) {
       else if (pct >= 92) head = 'Almost there'
       else if (frac === 0 && waited > 20000) head = 'Still finding this one — fewer people are sharing it, so it is slower than usual'
       else if (frac === 0 && waited > 6000) head = 'Looking for a source'
-      else head = 'Getting your episode ready'
+      else head = play?.firstTime ? 'Downloading this episode for the first time' : 'Getting your episode ready'
       if (head !== msgNow) { $('#msg').textContent = head; msgNow = head }
+      // Said once, in plain words, under the headline: why this takes a moment, and that it only happens the first time.
+      const sub = play?.firstTime && frac < 1 ? 'Nobody has watched this one yet, so Flix is fetching it for you. It is kept on the server, so next time it starts right away.' : ''
+      if ($('#psub').textContent !== sub) { $('#psub').textContent = sub; $('#psub').hidden = !sub }
+      if (play?.firstTime && frac < 1 && $('#pwhile').hidden) startWhileYouWait()
       $('#pnow').hidden = false
       $('#pbar').classList.toggle('wait', frac <= 0)
       $('#pfill').style.width = pct + '%'
-      $('#peta').textContent = frac >= 1 ? '' : left > 0 ? niceLeft(left) : frac > 0 ? 'Just a moment' : ''
+      $('#peta').textContent = frac >= 1 ? '' : left > 0 ? niceLeft(left * 1000) : frac > 0 ? 'Just a moment' : ''
       $('#pmore').hidden = frac >= 1
       const stats = [`${pct}%`]
       if (s.dlspeed > 0) stats.push(mbps(s.dlspeed))
@@ -3262,6 +3418,68 @@ function addressHint() {
   return `<p class="dim sm" style="margin:8px 0 0;max-width:70ch">Flix answers at ${parts.join(' &middot; ')}. A TV that cannot install Tailscale uses the home-network address.</p>`
 }
 
+/**
+ * Search on a television. A search box means the system keyboard, raised the moment the highlight lands on the field -- which it
+ * did just by pressing Up from the first row -- and then a remote typing one letter at a time into it. Here the keyboard is on the
+ * page: letters in rows you walk across with the arrow keys, a press of OK types one and the highlight stays put so the next
+ * is one press away, and the shows that match appear underneath as you type. Down from the keys goes to the results.
+ * A real keyboard (a TV with a keyboard remote) types into it as well, and "TV keyboard" brings up the system one for anyone
+ * who prefers it (or wants to talk, where it has a microphone).
+ */
+function searchTvView() {
+  return () => {
+    const rows = ['abcdefghijklm', 'nopqrstuvwxyz', "0123456789'-."]
+    const name = { "'": 'apostrophe', '-': 'hyphen', '.': 'period' }
+    const key = (c) => `<button type="button" class="key" data-k="${c}" aria-label="${name[c] ?? c}">${c.toUpperCase()}</button>`
+    let saved = ''; try { saved = sessionStorage.getItem('flix.tvq') || '' } catch { /* no storage */ }
+    app.innerHTML = `<div class="pad page-top tvs">
+      <div class="tvs-q" aria-live="polite"><span id="tvst"></span><i class="tvs-caret" aria-hidden="true"></i><span class="dim" id="tvsph">Search shows</span></div>
+      <div class="tvs-kb" role="group" aria-label="Keyboard">
+        ${rows.map((r) => `<div class="tvs-row">${[...r].map(key).join('')}</div>`).join('')}
+        <div class="tvs-row"><button type="button" class="key wide" data-k=" " aria-label="Space">Space</button><button type="button" class="key wide" data-act="del" aria-label="Delete">Delete</button><button type="button" class="key wide" data-act="clear">Clear</button><button type="button" class="key wide" data-act="sys">TV keyboard</button></div>
+      </div>
+      <input class="field tvs-in" id="tvsin" type="search" aria-label="Search shows" autocomplete="off" enterkeyhint="search" hidden>
+      <h2 class="sec" id="tvsh">Start typing to find a show</h2><div class="grid" id="tvsg"></div></div>`
+    let v = saved, n = 0, t1 = 0, t2 = 0
+    const txt = $('#tvst'), ph = $('#tvsph'), head = $('#tvsh'), grid = $('#tvsg'), sys = $('#tvsin')
+    const paint = (list = [], q) => {
+      head.textContent = list.length ? `${list.length} show${list.length === 1 ? '' : 's'} for “${q}”` : `No shows match “${q}”`
+      grid.innerHTML = list.map((s, i) => tile(s, i)).join('')
+    }
+    const run = () => {
+      clearTimeout(t1); clearTimeout(t2)
+      const q = v.trim(), mine = ++n
+      try { sessionStorage.setItem('flix.tvq', v) } catch { /* no storage */ }
+      txt.textContent = v; ph.hidden = !!v
+      if (!q) { grid.innerHTML = ''; head.textContent = 'Start typing to find a show'; return }
+      // What Flix already knows lands almost at once; BTN's wider answer follows once the typing pauses.
+      t1 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1').catch(() => null); if (r && mine === n) paint(r.series, q) }, 150)
+      if (q.length >= 2) t2 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q)).catch(() => null); if (r && mine === n) paint(r.series, q) }, 750)
+    }
+    const set = (x) => { v = x.slice(0, 40); sys.value = v; run() }
+    app.querySelectorAll('.key').forEach((b) => b.onclick = () => {
+      const act = b.dataset.act
+      if (act === 'del') set(v.slice(0, -1))
+      else if (act === 'clear') set('')
+      else if (act === 'sys') { sys.hidden = false; sys.value = v; sys.focus() }
+      else set(v + b.dataset.k)
+    })
+    sys.oninput = () => set(sys.value)
+    // A keyboard attached to the TV types too (and Backspace deletes); the remote's own keys are left alone.
+    const onKey = (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || /INPUT/.test(document.activeElement?.tagName)) return
+      if (/^[a-z0-9]$/i.test(e.key)) { e.preventDefault(); set(v + e.key.toLowerCase()) }
+      else if (e.key === ' ') { e.preventDefault(); set(v + ' ') }
+      else if (e.key === 'Backspace') { e.preventDefault(); set(v.slice(0, -1)) }
+    }
+    addEventListener('keydown', onKey)
+    const prev = cleanup
+    cleanup = () => { prev?.(); removeEventListener('keydown', onKey); clearTimeout(t1); clearTimeout(t2) }
+    run()
+    $('.key[data-k="a"]')?.focus({ preventScroll: true }) // a remote starts on the keys
+  }
+}
+
 async function settingsView(section = 'torrents') {
   const [downloads, health, reports, family, conns] = await Promise.all([
     api('/api/admin/downloads'), api('/api/admin/health').catch(() => ({ issues: [] })), api('/api/admin/reports').catch(() => ({ reports: [] })),
@@ -3274,6 +3492,14 @@ async function settingsView(section = 'torrents') {
       <style id="sshow"></style><section class="ssec" id="s-torrents"></section><section class="ssec" id="s-family"></section><section class="ssec" id="s-conn"></section></div>`
     downloadsPanel(downloads, $('#s-torrents')); familyPanel(family, $('#s-family')); settingsPanel(conns, $('#s-conn'))
     quietSaves(app)
+    // The frost behind the tabs is only there while they are stuck under the top bar with content passing beneath them.
+    // A marker just above the tabs: once it has gone under the top bar, the tabs are stuck. An observer, so nothing is measured while scrolling.
+    const snav = $('.snav'), mark = document.createElement('div')
+    mark.style.cssText = 'height:1px;margin-bottom:-1px'; snav?.before(mark)
+    const io = 'IntersectionObserver' in window && snav ? new IntersectionObserver(([en]) => snav.classList.toggle('stuck', !en.isIntersecting && en.boundingClientRect.top < 80), { rootMargin: '-67px 0px 0px 0px' }) : null
+    io?.observe(mark)
+    const prevCleanup = cleanup
+    cleanup = () => { prevCleanup?.(); io?.disconnect() }
     const pills = [...app.querySelectorAll('.snav .pill')]
     /*
      * A tab shows its own section and nothing else: the page used to stack all eight, 5,000 pixels of them, and the tabs only
@@ -3312,6 +3538,13 @@ const dur = (sec) => { if (sec == null || sec < 0 || sec >= 8640000) return ''; 
  * only said when qBittorrent reports that file at 1: a release that merely exists -- or a pack that has just started --
  * is downloading, and a file in the pack nobody has asked for is waiting in the pack.
  */
+/** Where an episode stands on the Flix server, as a small coloured label: Ready (here, plays at once), a percentage while it arrives,
+    or nothing special. Not the phone: whether it is saved on this device is the icon on the right of the row. */
+const stateChip = (e, asked = false) => {
+  const t = !e.onServer && !(e.fileProgress > 0) && asked && e.available ? 'Starting…' : epState(e)
+  const cls = !e.available ? 'off' : e.onServer ? 'ready' : e.fileProgress > 0 || asked ? 'going' : ''
+  return `<span class="est${cls ? ' ' + cls : ''}">${esc(e.onServer ? 'Ready on Flix' : t === 'Not downloaded yet' ? 'Not on Flix yet' : t)}</span>`
+}
 const epState = (e) => {
   if (!e.available) return 'Not available right now'
   if (e.onServer) return 'Ready to watch'
@@ -3386,6 +3619,7 @@ function keepFocus(root, fn) {
 function downloadsPanel(data, root) {
   const req = data.requirements
   root.innerHTML = `<h2 class="stitle2">Torrents &amp; seeding</h2>
+    <h2 class="sec">Shows on the server</h2><div class="panel" id="tstatus"></div>
     <p class="dim lead">Everything Flix has pulled from BroadcasTheNet. BTN wants each torrent seeded until its <b>seeding goal</b> is met: <b>${req.minHours} hours or a ${req.minRatio}:1 ratio</b>, whichever comes first. Flix will not delete one before that, even if you ask. After that it is removed once nobody is watching it and either someone has finished it or its “Leaving soon” window has run out. Whole-season downloads finish even if you only watch part of them, so they can be seeded.</p>
     <h2 class="sec">Storage</h2><div class="panel" id="tstorage"><div id="tmeter"></div><div id="tchart" class="chart-wrap"></div><div id="tinfo"></div></div>
     <div id="trep"></div>
@@ -3436,13 +3670,73 @@ function downloadsPanel(data, root) {
           <span class="fg-act">${g.watched ? gdel(g, null, g.watched, g.watchedSize, 'Remove watched') : ''}<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.series)}" data-count="${g.episodes}" data-still="${g.still.length}" data-size="${gb(g.size)}" data-unwatched="${g.episodes - g.watched}">${trash}<span>Delete show</span></button></span></div>
         ${open ? `<ul class="fg-seasons">${g.seasons.map((s) => seasonRow(g, s)).join('')}</ul>` : ''}</li>`
     }
-    const pressure = disk && state[0] !== 'ok'
-      ? `<p class="dim sm" style="margin:0 0 8px;max-width:66ch">${pct}% is free, so new shows are refused below ${d.minFreePct}% and nothing is fetched ahead of time below ${d.autoPausePct}%. Removing everything under “Finished seeding” frees ${gb(groups.reduce((s, g) => s + g.size, 0))}.</p>` : ''
-    const finishedView = `<div class="sub-h">Finished seeding</div>${pressure}
-      <p class="dim sm" style="margin:0 0 8px;max-width:66ch">${groups.length ? 'Shows whose downloads have finished seeding: open a show for its seasons, and a season for its episodes. <b>Remove watched</b> deletes only the episodes everyone has watched. <b>Delete show</b> deletes every episode, watched or not, after you confirm; anything still owed to BTN goes as soon as its seeding goal is met.' : 'Nothing has finished seeding yet. Downloads appear here once BTN’s seeding goal is met on them.'}</p>
-      ${groups.length ? `<ul class="fg">${groups.map(showRow).join('')}</ul>` : ''}`
-    const space = `${finishedView}
-      ${wait.length ? `<div class="dim sm cap">Still seeding (can’t be removed yet)</div><ul class="trows">${wait.map((x) => row(x, { note: `${Math.max(0, req.minHours - x.seedHours).toFixed(0)} h more seeding, or ratio ${x.ratio.toFixed(2)} of ${req.minRatio}:1` })).join('')}</ul>` : ''}`
+    // ---- Shows on the server, by where each one stands: watched? seeded? -------------------------------------------------------
+    // One torrent is in exactly one of these, and a show is listed under every filter it has a torrent in. The first filter is
+    // the one that matters: watched by everyone AND past BTN's seeding goal, so nothing is owed and nobody wants it. Those are
+    // the same torrents the server's "Remove watched" takes (seeding-groups.ts), so a button here never promises more than it does.
+    const CATS = {
+      both: { chip: 'Seeded & watched', badge: 'Can remove', cls: 'ok', hint: 'Watched by everyone and BTN’s seeding goal is met: safe to remove.' },
+      wnotS: { chip: 'Watched, still seeding', badge: 'Still seeding', cls: 'warn', hint: 'Watched by everyone, but BTN still wants it seeded. It cannot be removed yet.' },
+      snotW: { chip: 'Seeded, not watched', badge: 'Not watched', cls: 'info', hint: 'Seeding goal met, but someone has not finished it. Removing it means downloading it again.' },
+      other: { chip: 'Other', badge: 'Not done', cls: 'dim', hint: '' },
+    }
+    const catOf = (x) => {
+      if ((x.left ?? 0) > 0) return 'other'
+      const seen = !(x.notWatched?.length) && !(x.watching?.length)
+      return x.seedMet ? (seen ? 'both' : 'snotW') : (seen ? 'wnotS' : 'other')
+    }
+    const ORDER = ['both', 'wnotS', 'snotW', 'other']
+    const two = (n) => String(n).padStart(2, '0')
+    const epLabel = (x) => x.season != null && (x.is_pack || x.episode == null) ? `Season ${x.season} (whole season)`
+      : x.season != null ? `S${two(x.season)}E${two(x.episode)}${x.episode_end > x.episode ? 'E' + two(x.episode_end) : ''}` : (x.label || 'Episode')
+    const shows = new Map()
+    for (const x of d.downloads) {
+      if (x.state !== 'active' || x.missing) continue
+      const key = x.series_id != null ? 'id:' + x.series_id : 'n:' + x.series
+      const g = shows.get(key) ?? shows.set(key, { key, seriesId: x.series_id ?? null, name: x.series, items: [], n: { both: 0, wnotS: 0, snotW: 0, other: 0 }, size: { both: 0, wnotS: 0, snotW: 0, other: 0 } }).get(key)
+      const c = catOf(x), held = x.held ?? x.size ?? 0
+      g.items.push({ x, c, held }); g.n[c]++; g.size[c] += held
+    }
+    const all = [...shows.values()]
+    const total = (c) => all.reduce((n, g) => n + g.n[c], 0), totalSize = (c) => all.reduce((n, g) => n + g.size[c], 0)
+    const filt = statusFilter ?? (total('both') ? 'both' : 'all') // nothing ready to remove: start on the whole list rather than an empty one
+    const shownSize = (g) => filt === 'all' ? g.items.reduce((n, i) => n + i.held, 0) : g.size[filt]
+    const list = all.filter((g) => filt === 'all' || g.n[filt] > 0).sort((a, b) => shownSize(b) - shownSize(a) || a.name.localeCompare(b.name)) // biggest first
+    const chip = (id, label, n) => `<button type="button" class="fchip${filt === id ? ' on' : ''}" data-sf="${id}" aria-pressed="${filt === id}">${label}<span class="fc-n">${n}</span></button>`
+    const rowOf = ({ x, c, held }) => {
+      const note = c === 'wnotS' ? esc(x.seedNote || 'still seeding') : c === 'snotW' ? (x.watching?.length ? `${esc(x.watching.join(', '))} is partway through it` : `Not watched yet by ${esc(x.notWatched.join(', '))}`)
+        : (x.left ?? 0) > 0 ? `${Math.round((x.progress ?? 0) * 100)}% downloaded` : `${esc(x.seedNote || 'still seeding')}${x.notWatched?.length ? ' · not watched yet by ' + esc(x.notWatched.join(', ')) : ''}`
+      const can = (x.left ?? 0) === 0 && x.seedMet
+      return `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(epLabel(x))}</b><span class="dim sm">${c === 'both' ? 'Watched · seeding goal met' : note}</span></span>
+        <span class="badge ${CATS[c].cls}">${CATS[c].badge}</span><span class="fg-size">${gb(held)}</span>
+        ${can ? `<button class="rm-btn icon" data-rm="${x.torrent_id}" title="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}" aria-label="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}">${trash}</button>` : '<span class="fg-gap"></span>'}</li>`
+    }
+    const delShow = (g) => {
+      const done = g.items.filter((i) => (i.x.left ?? 0) === 0 && i.x.seedMet), total = g.items.reduce((n, i) => n + i.held, 0)
+      return `<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${g.items.length - done.length}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete every episode of ${esc(g.name)}">${trash}<span>Delete show</span></button>`
+    }
+    const stRow = (g) => {
+      const k = 'st|' + g.key, open = openStatus.has(k)
+      const badges = ORDER.filter((c) => g.n[c]).map((c) => `<span class="badge ${CATS[c].cls}">${g.n[c]} ${CATS[c].badge.toLowerCase()}</span>`).join('')
+      const sorted = [...g.items].sort((a, b) => ORDER.indexOf(a.c) - ORDER.indexOf(b.c) || b.held - a.held || epLabel(a.x).localeCompare(epLabel(b.x), undefined, { numeric: true }))
+      const size = shownSize(g)
+      return `<li class="fg-show${open ? ' open' : ''}"><div class="fg-head fg-show-head">
+          <button class="fg-toggle" data-gexp="${esc(k)}" data-level="status" aria-expanded="${open}">${chev}${tposter(g.seriesId)}<span class="fg-txt"><b>${esc(g.name)}</b><span class="st-badges">${badges}</span></span></button>
+          <span class="fg-size">${gb(size)}</span>
+          <span class="fg-act">${g.n.both && g.seriesId != null ? gdel({ seriesId: g.seriesId }, null, g.n.both, g.size.both, 'Remove watched') : ''}${g.seriesId != null ? delShow(g) : ''}</span></div>
+        ${open ? `<ul class="fg-eps">${sorted.map(rowOf).join('')}</ul>` : ''}</li>`
+    }
+    const reclaim = totalSize('both')
+    const pressure = disk && state[0] !== 'ok' ? `<span class="dim sm"> ${pct}% of the disk is free${reclaim ? ', so this is the place to start' : ''}.</span>` : ''
+    const bulk = shows.size && total('both') ? `<div class="st-sum"><span><b>${total('both')}</b> episode${total('both') === 1 ? '' : 's'} can be removed right now, freeing <b>${gb(reclaim)}</b>.${pressure}</span>
+        <button class="rm-btn" id="bulk-rm" data-count="${total('both')}" data-size="${gb(reclaim)}">${trash}<span>Remove all watched</span></button></div>` : ''
+    const empty = filt === 'both' ? (all.length ? 'Nothing is both seeded and watched yet. Shows move here once everyone has watched them and BTN’s seeding goal is met.' : 'Nothing downloaded yet. Press play on an episode and it shows up here.')
+      : filt === 'all' ? 'Nothing downloaded yet.' : 'Nothing here.'
+    $('#tstatus').innerHTML = `${bulk}<div class="fchips" role="group" aria-label="Filter shows">${chip('both', CATS.both.chip, total('both'))}${chip('wnotS', CATS.wnotS.chip, total('wnotS'))}${chip('snotW', CATS.snotW.chip, total('snotW'))}${chip('all', 'All', all.length)}</div>
+      ${filt !== 'all' ? `<p class="dim sm st-hint">${CATS[filt].hint}</p>` : ''}
+      ${list.length ? `<ul class="fg">${list.map(stRow).join('')}</ul>` : `<p class="dim sm">${empty}</p>`}`
+    wire($('#tstatus'))
+    const space = ''
     $('#tmeter').innerHTML = disk ? `<div class="meter wide ${state[0] === 'ok' ? 'met' : ''}"><span><b>${gb(disk.free)}</b> free of ${gb(disk.total)} (${pct}%) <em class="state ${state[0]}">${state[1]}</em></span><div class="m"><i style="width:${100 - pct}%"></i></div></div>` : ''    // What is using the disk, biggest first, and where each one stands against BTN's seeding goal: the five biggest were
     // listed with no state at all, so the one holding 30 GB could be finished seeding (and safe to remove) or hours short of
     // it with nothing saying which. A finished one gets the same Remove action as the lists above; a still-seeding one says
@@ -3464,9 +3758,7 @@ function downloadsPanel(data, root) {
           <span class="tacts">${finished ? `<button class="rm-btn" data-rm="${x.torrent_id}" aria-label="Remove ${esc(x.series)}">${trash}<span>Remove</span></button>` : ''}</span></li>`
       }).join('')}</ul>` : ''
     const fc = chartData?.fullInDays
-    const heldSpace = heldForOthers.length ? `<div class="sub-h">Seeding done, still kept</div>
-      <p class="dim sm" style="margin:0 0 8px;max-width:66ch">BTN's seeding goal is met on these, so BTN is satisfied. Nothing here is deleted on its own, because someone in the house has not watched it yet (it may be you, or it may be something not watched at all). Removing one frees the space now, and it has to be downloaded again if they do watch it.</p>
-      <ul class="trows">${heldForOthers.map((x) => row(x, { note: x.notWatched?.length ? `Not watched yet by ${esc(x.notWatched.join(', '))}` : (x.reasons?.length ? esc(x.reasons.join('; ')) : 'Kept for a viewer who has not watched it'), btn: `<button class="rm-btn" data-rm="${x.torrent_id}" aria-label="Remove ${esc(x.series)} anyway">${trash}<span>Remove anyway</span></button>` })).join('')}</ul>` : ''
+    const heldSpace = '' // listed, with everything else, under Shows on the server above
     const forecast = fc == null ? '' : `<div class="dim sm" style="margin:6px 0">At the pace of the last two weeks, there is room for about <b>${fc} more day${fc === 1 ? '' : 's'}</b> of downloads before new shows are refused.</div>`
     $('#tinfo').innerHTML = `${forecast}${space}${heldSpace}${using}<div class="sub-h">Health</div>${issues ? `<ul class="issues">${issues}</ul>` : '<div class="dim sm">Everything looks healthy.</div>'}
       <div class="dim sm">${d.folder ? `Downloads folder: <code>${esc(d.folder)}</code>. Flix keeps its torrents here, takes over matching ones you download here yourself, and removes only what it put here.` : ''}${h?.backup ? `<br>Latest backup of accounts and watch history: ${esc(h.backup.replace(/^flix-|\.db$/g, ''))}` : ''}</div>
@@ -3481,11 +3773,12 @@ function downloadsPanel(data, root) {
     wire($('#thidden'))
   }
   let chartData = null, lastHealth = data.health
+  let statusFilter = null
   // Deleting, and the second press that confirms it, in one place. Every render makes new buttons -- this area is rebuilt
   // when the chart arrives, and again on every 15-second refresh -- so wire() attaches the handlers after each render
   // rather than once, which is why the buttons here used to go dead after the chart loaded.
   const trash = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>'
-  const openShows = new Set(), openSeasons = new Set()
+  const openShows = new Set(), openSeasons = new Set(), openStatus = new Set()
   /** Take a row out with a short collapse, so the list closes up instead of jumping. */
   const leave = (el) => new Promise((done) => {
     if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return done()
@@ -3544,9 +3837,24 @@ function downloadsPanel(data, root) {
       draw(await api('/api/admin/downloads')); loadChart()
     } catch (e) { busy(b, false); flashNote(e.message) }
   }
+  /** Remove every episode that is seeded and watched, show by show, behind one confirmation. The server applies the same rule as
+      the per-show button, so anything not watched by everyone or still owed to BTN is left alone and counted. */
+  async function onBulkRemove(b) {
+    const ids = [...new Set(lastData.downloads.filter((x) => x.state === 'active' && !x.missing && (x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length) && x.series_id != null).map((x) => x.series_id))]
+    const n = Number(b.dataset.count) || 0
+    const ok = await askConfirm({ title: `Remove ${eps(n)}?`, body: `<p>This deletes ${eps(n)} (${esc(b.dataset.size)}) that everyone has watched and that have met BTN’s seeding goal. Anyone who wants them later will have to download them again.</p>`, confirm: 'Remove them' })
+    if (!ok) { b.focus({ preventScroll: true }); return }
+    busy(b, true)
+    let removed = 0, failed = 0
+    for (const seriesId of ids) {
+      try { removed += (await api('/api/admin/downloads/group-delete', { seriesId, season: null, mode: 'watched' })).removed ?? 0 } catch { failed++ }
+    }
+    flashNote(`Removed ${removed} watched episode${removed === 1 ? '' : 's'}${failed ? `; ${failed} show${failed === 1 ? '' : 's'} could not be cleared` : ''}`)
+    draw(await api('/api/admin/downloads')); loadChart()
+  }
   /** Opening a show or a season. Kept in this page rather than the element, so a refresh does not close what is open. */
   function onToggle(b) {
-    const k = b.dataset.gexp, set = b.dataset.level === 'show' ? openShows : openSeasons
+    const k = b.dataset.gexp, set = b.dataset.level === 'status' ? openStatus : b.dataset.level === 'show' ? openShows : openSeasons
     if (set.has(k)) set.delete(k); else set.add(k)
     draw(lastData)
     const again = [...root.querySelectorAll('[data-gexp]')].find((el) => el.dataset.gexp === k)
@@ -3561,6 +3869,11 @@ function downloadsPanel(data, root) {
       try { await api('/api/admin/hidden/restore', { seriesId: Number(b.dataset.resh) }); flashNote(`${b.dataset.name} is back`); draw(await api('/api/admin/downloads')); loadChart() } catch (e) { flashNote(e.message) }
     } })
     el.querySelectorAll('[data-gexp]').forEach((b) => { b.onclick = () => onToggle(b) })
+    el.querySelectorAll('[data-sf]').forEach((b) => { b.onclick = () => {
+      statusFilter = b.dataset.sf; draw(lastData)
+      root.querySelector(`[data-sf="${statusFilter}"]`)?.focus({ preventScroll: true })
+    } })
+    el.querySelectorAll('#bulk-rm').forEach((b) => { b.onclick = () => onBulkRemove(b) })
     el.querySelectorAll('[data-ws]').forEach((b) => { b.onclick = async () => {
       try { await api(`/api/admin/downloads/${b.dataset.ws}/when-seeded`, { on: b.getAttribute('aria-pressed') !== 'true' }); draw(await api('/api/admin/downloads')) } catch (e) { flashNote(e.message) }
     } })
@@ -3618,6 +3931,9 @@ function downloadsPanel(data, root) {
   const loadChart = async () => { chartData = await api('/api/admin/storage').catch(() => chartData); if (chartData) { storageChart($('#tchart'), chartData); storage(lastData, lastHealth) } }
   draw(data); reports(data.reports ?? []); loadChart()
   const t = setInterval(async () => {
+    // Nobody is looking at the torrent list (another Settings tab, or the app in the background): the three requests and the
+    // redraw of a few hundred rows were a pointless hitch every 15 seconds, felt most on a TV.
+    if (document.hidden || !/^#\/settings(\/torrents)?$/.test(location.hash)) return
     const d = await api('/api/admin/downloads').catch(() => data)
     lastHealth = await api('/api/admin/health').catch(() => lastHealth)
     const rp = (await api('/api/admin/reports').catch(() => ({ reports: [] }))).reports
@@ -3773,6 +4089,20 @@ function paceSection(pc) {
         <div class="dim" id="pcm" role="status"></div></form></div>`
 }
 
+/** How well the box has done at rating its shows, and what is feeding it: the answer to "why does this show have no stars". */
+async function ratingStatus(el) {
+  if (!el) return
+  const n = (x) => Number(x).toLocaleString()
+  try {
+    const r = await api('/api/admin/ratings')
+    const sources = [r.omdb.configured ? `OMDb (${n(r.omdb.today)} of ${n(r.omdb.cap)} lookups used today)` : 'OMDb: no key', r.tmdb ? 'TMDB' : 'TMDB: no key', r.tvmaze ? 'TVmaze' : ''].filter(Boolean).join(' · ')
+    const pct = (a) => (r.shows ? Math.round((a / r.shows) * 100) : 0)
+    el.innerHTML = `<div class="sub-h" style="margin:0">Ratings coverage</div>
+      <div class="meters"><div class="meter wide${r.missingScores ? '' : ' met'}"><span><b>${n(r.scored)}</b> of ${n(r.shows)} shows have a star score (${pct(r.scored)}%)</span><div class="m"><i style="width:${pct(r.scored)}%"></i></div></div>
+      <div class="meter wide${r.missingAges ? '' : ' met'}"><span><b>${n(r.rated)}</b> of ${n(r.shows)} have an age rating (${pct(r.rated)}%)</span><div class="m"><i style="width:${pct(r.rated)}%"></i></div></div></div>
+      <div class="dim sm">Asking: ${esc(sources)}. Stars come from IMDb through OMDb first, then TMDB or TVmaze for any show OMDb can’t cover; age ratings come from OMDb or TMDB, so a show stays “Unrated” only when neither knows it. The rest fill in over the next days, at a pace that stays inside OMDb’s daily limit.${!r.omdb.configured && !r.tmdb ? ' <b>Add an OMDb or TMDB key to get age ratings.</b>' : ''}</div>`
+  } catch { el.innerHTML = '' }
+}
 function settingsPanel(data, root) {
   let btn = data.btn, qbs = data.qb, tm = data.tmdb, om = data.omdb, os = data.opensubtitles, tc = data.transcode, pc = data.pace
   const paint = () => keepFocus(root, paintNow)
@@ -3790,6 +4120,7 @@ function settingsPanel(data, root) {
         <div class="row-form"><input class="field" name="key" type="password" placeholder="Paste OMDb API key" autocomplete="off" spellcheck="false">
           <button class="btn primary">Save</button><button type="button" class="btn" id="ot" ${om.configured ? '' : 'disabled'}>Test connection</button>${om.source === 'settings' ? '<button type="button" class="btn" id="oc">Remove saved key</button>' : ''}</div>
         <div class="dim" id="om" role="status"></div></form>
+      <div class="panel" id="rstat" aria-live="polite"><div class="dim sm">Checking how many shows have ratings…</div></div>
       </div><div id="s-tmdb" class="ssec"><h2 class="stitle2">TMDB (recommended)</h2>
       <p class="dim" style="max-width:66ch">A free TMDB v3 API key tells Flix which service each show is on, its language and season lengths, what is trending, and supplies summaries and artwork. It is also the fallback for content ratings.</p>
       <form id="tf" class="person"><div class="dim">${tm.configured ? `Key set (ends in <code>${esc(tm.hint)}</code>)${tm.source === 'environment' ? ', from the server environment' : ''}` : 'No key set yet'}</div>
@@ -3813,6 +4144,7 @@ function settingsPanel(data, root) {
     wire()
   }
   const wire = () => {
+    ratingStatus($('#rstat'))
     const pmsg = (t) => { const el = $('#tm2'); if (el) el.textContent = t }
     const ps = $('#tprofile')
     if (ps) ps.onchange = async () => {
@@ -3950,7 +4282,7 @@ function profileView() {
       <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${id}">${avSvg(id)}</button>`).join('')}</div>
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Tap one to use it beside your name.</p>
       <h2 class="sec">On this device</h2>
-      <label class="prefrow"><input type="checkbox" id="pprev"${store.get('previews', !isTv) ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <label class="prefrow"><input type="checkbox" id="pprev"${store.get('previews', !isTv) ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       <h2 class="sec">Name</h2>
       <form id="nform" class="pform"><input class="field" name="name" value="${esc(me.name)}" autocomplete="username" maxlength="32" required><button class="btn">Save name</button><div class="err" id="nerr" role="alert"></div></form>
@@ -4011,14 +4343,14 @@ async function downloadsView(offline = false) {
     const paint = async (list) => {
       const bySeries = new Map()
       for (const m of list) { if (!bySeries.has(m.seriesId)) bySeries.set(m.seriesId, { name: m.seriesName, eps: [] }); bySeries.get(m.seriesId).eps.push(m) }
-      app.innerHTML = `<div class="pad page-top"><h1 class="stitle">Downloads</h1>
-        <p class="dim" style="margin:4px 0 18px">${offline ? 'Flix can’t be reached, so this is what is saved on this device.' : 'Saved on this device in 1080p or lower, to watch without a connection.'}${space && list.length ? ` Using ${mb(space.used)}.` : ''}</p>
+      app.innerHTML = `<div class="pad page-top"><h1 class="stitle">Saved on this device</h1>
+        <p class="dim" style="margin:4px 0 18px">${offline ? 'Flix can’t be reached, so this is what is saved on this device.' : 'In 1080p or lower, to watch without a connection.'}${space && list.length ? ` Using ${mb(space.used)}.` : ''}</p>
         ${offline ? '<div class="notice" role="status">You’re offline. <button class="btn" id="rt" style="margin-left:8px;padding:6px 14px">Try to reconnect</button></div>' : ''}
         ${list.length ? [...bySeries.values()].map((g) => `<h2 class="sec">${esc(g.name || 'Show')}</h2><div class="eps">${g.eps.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })).map((m) => `
           <div class="ep dl-item" data-id="${esc(m.id)}" role="button" tabindex="0"><span class="thumb"><img class="fade" src="${dl.imgUrl(m.id)}" alt="" onload="this.classList.add('in')" onerror="this.remove()"><span class="play">${I.play}</span>${m.position > 30 && !m.watched ? `<span class="bar"><b style="width:${pct(m.position, m.duration)}%"></b></span>` : ''}</span>
             <span class="etxt"><span class="en">${esc(m.label)}${m.episodeTitle ? ' · ' + esc(m.episodeTitle) : ''}</span><span class="es">${mb(m.size)} · 1080p or lower${m.watched ? ' · Watched' : ''}</span></span>
             <span class="eside"><button class="btn dl-rm" data-id="${esc(m.id)}" aria-label="Delete from this device">Delete</button></span></div>`).join('')}</div>`).join('')
-          : `<div class="empty fill">Nothing is downloaded to this device yet.<br><span class="dim" style="font-size:14px">Open a show and tap <b>Download</b>, or the ${I.dl.replace('<svg', '<svg class="inl"')} next to an episode.${dl.active.size ? ` ${dl.active.size === 1 ? 'One episode is' : dl.active.size + ' episodes are'} on the way.` : ''}</span></div>`}</div>`
+          : `<div class="empty fill">Nothing is saved on this device yet.<br><span class="dim" style="font-size:14px">Open a show and tap the ${I.phoneDl.replace('<svg', '<svg class="inl"')} next to an episode to watch it without a connection.${dl.active.size ? ` ${dl.active.size === 1 ? 'One episode is' : dl.active.size + ' episodes are'} on the way.` : ''}</span></div>`}</div>`
       app.querySelectorAll('.dl-item').forEach((el) => {
         const open = () => go('#/offplay/' + el.dataset.id)
         el.onclick = open; el.onkeydown = (e) => { if (e.key === 'Enter' && e.target === el) open() }
@@ -4161,19 +4493,26 @@ const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex="0"], .tile, input
     press used to rebuild this list, read getComputedStyle on every candidate and measure each of them twice -- on a rail
     of 200 posters that is a style recalc and 400 layout reads before the highlight has moved). checkVisibility answers
     "is this drawn" on its own, and the offsetParent test is the fallback for a WebView that has never had it. */
+/** The column a stop counts as being in. A poster's is its middle; a wide thing (an episode row, a search box) is in a column near its
+    left edge, because the middle of a row 1,200 pixels wide is not a place anyone is pointing at, and carrying that column up and
+    down sent the highlight to whichever button happened to sit under it. */
+const colOf = (r) => r.left + Math.min(r.width / 2, 120)
 function focusStops() {
   const out = []
   // A rail wholly above the screen or more than the look-ahead below it holds no stop, so its ten posters are never measured
   // one by one: on Home that is most of the page, and every measurement on every press is time a TV's chip spends before it
   // can draw the highlight.
   const far = new Set()
-  for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= 0 || r.top >= innerHeight + 400) far.add(w) }
+  // A band above the screen counts as well: Up from the first rail must find the billboard's buttons even when the page has scrolled
+  // them out of sight (it used to skip them and land on the search box, which on a television raises the keyboard).
+  const above = -innerHeight * 0.9
+  for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= above || r.top >= innerHeight + 400) far.add(w) }
   for (const n of (document.querySelector('.pin-modal') || document.querySelector('#top > .menu:not(.out)') || document).querySelectorAll(FOCUSABLE)) { // a PIN box traps the remote: nothing behind it
     if (far.size && far.has(n.closest('.rowwrap'))) continue
     if (n.closest('[hidden]') || n.classList.contains('arrow')) continue
     if (!(n.checkVisibility?.({ visibilityProperty: true }) ?? (n.offsetParent !== null || getComputedStyle(n).position === 'fixed'))) continue
     const r = n.getBoundingClientRect()
-    if (r.width > 8 && r.height > 8 && r.bottom > 0 && r.top < innerHeight + 400) out.push({ el: n, r, cx: r.left + r.width / 2, cy: r.top + r.height / 2 })
+    if (r.width > 8 && r.height > 8 && r.bottom > above && r.top < innerHeight + 400) out.push({ el: n, r, cx: colOf(r), cy: r.top + r.height / 2 })
   }
   return out
 }
@@ -4275,6 +4614,7 @@ addEventListener('keydown', (e) => {
   const openMenu = document.querySelector('#top > .menu:not(.out)')
   if (openMenu && (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack')) { e.preventDefault(); closeMenu(openMenu); $('#av')?.focus({ preventScroll: true }); return }
   if (document.querySelector('.pin-modal') && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return // the PIN box has its own Back
+  if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing && backToTop()) { e.preventDefault(); return }
   if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing && location.hash.length > 2) { history.back(); return }
   const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]
   // A remote's Up and Down must be able to leave a text field (to the next field or the button under it); Left and Right stay
@@ -4285,15 +4625,20 @@ addEventListener('keydown', (e) => {
   if (!dir || (typing && !leaves)) return
   const onThing = el && el !== document.body
   if (!onThing && !isTv) return // on a computer with nothing focused, arrows keep scrolling the page
-  const rows = focusRows(focusStops())
+  // The top bar is its own level: it is fixed, so once the page has scrolled it sits (on screen) between the page's rows above and below,
+  // and "the nearest row above" from the first rail was the search box, with the billboard's buttons skipped.
+  const stops = focusStops(), inBar = (st) => !!st.el.closest('#top')
+  const topRows = focusRows(stops.filter(inBar)), bodyRows = focusRows(stops.filter((st) => !inBar(st)))
+  const rows = [...topRows, ...bodyRows]
   if (!rows.length) return
   const [dx, dy] = dir
   const from = onThing ? el.getBoundingClientRect() : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
   const oy = from.top + from.height / 2
-  const ox = dy && stickyX != null && stickyEl === el ? stickyX : from.left + from.width / 2
+  const ox = dy && stickyX != null && stickyEl === el ? stickyX : colOf(from)
   // The row the highlight is on; with nothing focused yet (a television that has just drawn the page) the row nearest the
   // middle of the screen stands in for it, so a first press still lands somewhere.
-  const cur = (onThing && rows.find((row) => row.items.some((s) => s.el === el))) || rows.reduce((a, b) => (Math.abs(b.cy - oy) < Math.abs(a.cy - oy) ? b : a))
+  const onScreen = rows.filter((row) => row.bottom > 0)
+  const cur = (onThing && rows.find((row) => row.items.some((s) => s.el === el))) || (onScreen.length ? onScreen : rows).reduce((a, b) => (Math.abs(b.cy - oy) < Math.abs(a.cy - oy) ? b : a))
   let best = null, bestScore = Infinity
   if (dx) {
     // Left/Right stays on this row: the nearest thing beside us, and never a diagonal jump into another rail.
@@ -4308,21 +4653,36 @@ addEventListener('keydown', (e) => {
     // Up/Down goes to the next row in that direction -- the nearest one, not any row in the half of the page -- and takes
     // the thing nearest our own column in it.
     let row = null, rowGap = Infinity
-    for (const r of rows) {
-      if (r === cur) continue
-      const gap = (r.cy - cur.cy) * dy
-      if (gap <= 4 || gap >= rowGap) continue
-      rowGap = gap; row = r
+    if (topRows.includes(cur)) {
+      // From the bar, Down goes to the first thing on screen below it.
+      if (dy > 0) { const under = topRows.reduce((m, r) => Math.max(m, r.bottom), 0); for (const r of bodyRows) if (r.bottom > under + 4 && r.cy < rowGap) { rowGap = r.cy; row = r } }
+    } else {
+      for (const r of bodyRows) {
+        if (r === cur) continue
+        const gap = (r.cy - cur.cy) * dy
+        if (gap <= 4 || gap >= rowGap) continue
+        rowGap = gap; row = r
+      }
+      if (!row && dy < 0 && topRows.length) row = topRows[0] // the top of the page: the bar is next
     }
     for (const s of row?.items ?? []) {
       const score = Math.abs(s.cx - ox)
       if (score < bestScore) { bestScore = score; best = s.el }
     }
+    // Into a line of pills (seasons, genres, the order): land on the one that is chosen, not on whichever happens to sit under
+    // the column the highlight came from. Coming down from Resume used to land on Season 3 with Season 2 selected.
+    if (row && row.items.every((s) => s.el.matches('.pill, .fchip'))) {
+      const chosen = row.items.find((s) => s.el.matches('.pill[aria-selected="true"], .fchip.on, .pill[aria-pressed="true"]'))
+      if (chosen) best = chosen.el
+    }
   }
   if (!best) return
   e.preventDefault()
   best.focus({ preventScroll: true })
-  stickyX = dy ? ox : null; stickyEl = dy ? best : null
+  // The remembered column carries a round trip over a short row, but it never STARTS at the top bar or the billboard: from the avatar
+  // in the far corner it sent the next Down to the card at the far right of the first rail.
+  const carried = dy && stickyX != null && stickyEl === el
+  stickyX = dy ? (carried ? ox : el.closest?.('#top, .hero, .s-hero') ? null : ox) : null; stickyEl = dy && stickyX != null ? best : null
   revealStop(best)
   // A remote's OK on a text field has to raise the on-screen keyboard: the focus above happens inside a key event, which
   // is what lets a WebView show it, but a field that already had focus never raises it again.
@@ -4397,6 +4757,7 @@ function restoreView(v) {
 }
 let staleShell = false
 async function route() {
+  document.documentElement.classList.toggle('in-player', location.hash.startsWith('#/play/') || location.hash.startsWith('#/offplay/')) // the light behind the glass is off while an episode plays
   if (staleShell && !location.hash.startsWith('#/play/')) return location.reload()
   if (lastHash != null && !$('.player')) viewState.set(lastHash, captureView())
   // A new page is a new history entry with no state; Back and Forward arrive with the number this code gave them.
@@ -4449,6 +4810,7 @@ async function route() {
     if (parts[0] === 'series') render = await seriesView(parts[1])
     else if (parts[0] === 'play') render = playView(parts[1], parts[2], parts[3])
     else if (parts[0] === 'profile') render = profileView()
+    else if (parts[0] === 'search' && isTv) render = searchTvView()
     else if ((parts[0] === 'downloads' || parts[0] === 'offplay') && !canDownload) { clearTimeout(slow); go('#/'); return }
     else if (parts[0] === 'downloads') render = await downloadsView()
     else if (parts[0] === 'offplay' && parts[1]) render = await offlinePlayView(parts[1])
@@ -4468,7 +4830,7 @@ async function route() {
       // in the error colour. Anything else -- a server that did not answer, a timeout -- is worth trying again.
       if (e.status === 404) {
         const notYet = /not available yet/i.test(e.message)
-        app.innerHTML = `<div class="pad page-msg"><div class="empty fill"><b class="gone-h">${notYet ? 'This show isn’t ready yet' : 'This show isn’t here any more'}</b><span class="dim">${notYet ? 'Flix is still checking which of its seasons can be played. Try it again in a few minutes.' : 'It may have been removed from Flix, or it isn’t available on this profile.'}</span><div class="empty-acts"><a class="btn primary" href="#/" id="retry">Home</a><a class="btn" href="#/" id="tobrowse">Browse all shows</a></div></div></div>`
+        app.innerHTML = `<div class="pad page-msg"><div class="empty fill"><b class="gone-h">${notYet ? 'This show isn’t available right now' : 'This show isn’t here any more'}</b><span class="dim">${notYet ? 'BTN doesn’t have all of its first season at the moment, or Flix hasn’t finished reading it. It comes back by itself when it does. Nothing needs to be downloaded for a show to open.' : 'It may have been removed from Flix, or it isn’t available on this profile.'}</span><div class="empty-acts"><a class="btn primary" href="#/" id="retry">Home</a><a class="btn" href="#/" id="tobrowse">Browse all shows</a></div></div></div>`
         $('#tobrowse').onclick = () => { try { sessionStorage.setItem('flix.toDisc', '1') } catch { /* ignore */ } }
       } else {
         app.innerHTML = `<div class="pad page-msg"><div class="empty err">${esc(e.message)}<div class="empty-acts"><button class="btn primary" id="retry">Try again</button><a class="btn" href="#/">Home</a></div></div></div>`

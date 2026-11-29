@@ -28,7 +28,10 @@ const server = createServer((req, res) => {
   }
   if (p === '/tvmaze/lookup/shows' || p === '/tvmaze/singlesearch/shows') {
     seen.tvmaze.push(u.search)
-    return json(u.searchParams.get('q') === 'No Id Show' ? { externals: { imdb: 'tt7777777', thetvdb: 5555 } } : {})
+    const q = u.searchParams.get('q')
+    return json(q === 'No Id Show' ? { externals: { imdb: 'tt7777777', thetvdb: 5555 } }
+      : q === 'Fallback Show' ? { rating: { average: 7.4 }, externals: {} }
+      : q === 'Keep Imdb Show' ? { rating: { average: 5.5 }, externals: {} } : {})
   }
   res.writeHead(404); res.end()
 })
@@ -41,6 +44,7 @@ process.env.DATA_DIR = dir
 process.env.OMDB_API_KEY = 'testkey'
 process.env.OMDB_API_URL = `${base}/omdb`
 process.env.TVMAZE_URL = `${base}/tvmaze`
+process.env.WIKI_URL = ''
 process.env.TMDB_API_KEY = ''
 process.env.OMDB_DAILY_CAP = '2' // two lookups a day, so a handful of shows is the whole backlog
 process.env.PLAY_HOLD_MS = '120000'
@@ -106,6 +110,42 @@ test('a show with no IMDb id on any release is resolved by title and by TVDB, in
   assert.equal(meta(20)?.imdb_score, 9.1, 'the id TVmaze found was asked about, and the score kept')
   assert.ok(seen.omdb.some((q) => q.includes('t=Unknown+Show') || q.includes('t=Unknown%20Show')), 'OMDb was asked about the title itself when nothing else resolved it')
   assert.equal(meta(21)?.imdb_score, 7.5)
+})
+
+test('a show OMDb cannot answer still gets stars, from TVmaze, and says where they came from', async () => {
+  addSeries(30, 'Fallback Show') // no IMDb id, and OMDb has never heard of the title
+  await r.sweepRatings({ limit: 10, at: t0 + 10 * DAY })
+  assert.equal(meta(30)?.imdb_score, 7.4)
+  assert.equal(r.getRating(30).score, 7.4)
+  assert.equal(r.getRating(30).scoreSource, 'tvmaze', 'the page can say TVmaze, not IMDb')
+  assert.equal(r.getRating(20).scoreSource, 'imdb', 'a score OMDb gave is IMDb\'s')
+})
+
+test('a lookup that knows less never makes what is known worse', async () => {
+  addSeries(31, 'Keep Imdb Show', 'tt1000099') // OMDb does not know this id any more; TVmaze scores the show 5.5
+  db.prepare(`INSERT INTO series_meta (series_id, rating, source, fetched_at, imdb_score, imdb_id, score_src) VALUES (31, 'TV-14', 'imdb', ?, 9.0, 'tt1000099', 'imdb')`).run(t0)
+  r.queueRating(31, true)
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(meta(31).imdb_score, 9.0, 'the IMDb score stays over a fallback')
+  assert.equal(meta(31).rating, 'TV-14', 'and so does the certificate')
+})
+
+test('a show nobody knows anything about is not asked about every time a page that lists it is drawn', async () => {
+  addSeries(32, 'Hopeless Show')
+  db.prepare('INSERT INTO rating_tries (series_id, tries, last_try) VALUES (32, 3, ?)').run(now())
+  const before = seen.omdb.length + seen.tvmaze.length
+  r.queueRating(32)
+  await new Promise((done) => setTimeout(done, 300))
+  assert.equal(seen.omdb.length + seen.tvmaze.length, before, 'nothing went out for it: it is on its four-day wait')
+})
+
+test('the admin can see how many shows have stars and an age rating', () => {
+  const st = r.ratingsStatus()
+  assert.ok(st.shows >= 9 && st.scored >= 5 && st.rated >= 5, `counts look real: ${JSON.stringify(st)}`)
+  assert.equal(st.missingScores, st.shows - st.scored)
+  assert.equal(st.omdb.cap, 2)
+  assert.equal(st.tvmaze, true)
+  assert.ok((st.scoredBy.tvmaze ?? 0) >= 1 && (st.scoredBy.imdb ?? 0) >= 1, 'it says which source gave how many')
 })
 
 test('the sweep stands down while somebody is watching', async () => {

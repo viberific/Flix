@@ -48,6 +48,8 @@ export const config = {
   tmdb: { apiKey: env.TMDB_API_KEY ?? '', apiUrl: (env.TMDB_API_URL ?? 'https://api.themoviedb.org/3').replace(/\/$/, '') },
   // Backup artwork when BTN has none (or its image host refuses us): TMDB (needs the key above), then TVmaze (no key).
   // Set TVMAZE_URL to an empty string to turn TVmaze off.
+  // Where "did you know" facts for the first-download screen come from (Wikipedia's article on the show). Set WIKI_URL to an empty string to switch it off.
+  wikiUrl: (env.WIKI_URL ?? 'https://en.wikipedia.org').replace(/\/$/, ''),
   art: { tmdbImages: (env.TMDB_IMAGE_URL ?? 'https://image.tmdb.org/t/p').replace(/\/$/, ''), tvmazeUrl: (env.TVMAZE_URL ?? 'https://api.tvmaze.com').replace(/\/$/, ''), youtubeImages: (env.YOUTUBE_IMAGE_URL ?? 'https://i.ytimg.com/vi').replace(/\/$/, ''),
     // Where trailers are searched for and checked. Set YOUTUBE_SEARCH_URL to an empty string to switch the search off (tests do, so they never leave the machine).
     youtubeSearch: (env.YOUTUBE_SEARCH_URL ?? 'https://www.youtube.com/results').replace(/\/$/, ''), youtubeOembed: (env.YOUTUBE_OEMBED_URL ?? 'https://www.youtube.com/oembed').replace(/\/$/, ''),

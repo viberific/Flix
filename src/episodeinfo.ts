@@ -1,6 +1,7 @@
 import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { seasonsOf } from './seasons.ts'
+import { wikiEpisodes } from './wikiepisodes.ts'
 
 export interface EpInfo { name: string | null; overview: string | null; still: string | null; runtime: number | null }
 
@@ -57,8 +58,8 @@ const pending = new Map<number, Promise<void>>()
 /** Titles, summaries and stills for the seasons that are listed. TMDB when keyed, otherwise TVmaze (no key). Refreshed monthly. */
 export function queueEpisodeInfo(seriesId: number): Promise<void> {
   const have = db.prepare('SELECT fetched_at FROM episode_info_sync WHERE series_id = ?').get(seriesId) as any
-  // Monthly, or every 3 days while some episode still has no picture (new episodes get theirs a little after they air).
-  const gaps = (db.prepare('SELECT COUNT(*) AS n FROM episode_info WHERE series_id = ? AND still IS NULL').get(seriesId) as any).n
+  // Monthly, or every 3 days while some episode still has no picture or no summary (new episodes get theirs a little after they air).
+  const gaps = (db.prepare('SELECT COUNT(*) AS n FROM episode_info WHERE series_id = ? AND (still IS NULL OR overview IS NULL)').get(seriesId) as any).n
   if (have && have.fetched_at > now() - (gaps ? 3 : 30) * 86400) return Promise.resolve()
   if ((failedAt.get(seriesId) ?? 0) > Date.now() - 6 * 3600_000) return Promise.resolve()
   const running = pending.get(seriesId)
@@ -78,6 +79,16 @@ export function queueEpisodeInfo(seriesId: number): Promise<void> {
           const have = by.get(`${x.season}|${x.episode}`)
           if (!have) { rows.push(x); continue }
           have.still ??= x.still; have.name ??= x.name; have.overview ??= x.overview; have.runtime ??= x.runtime
+        }
+      }
+      // Summaries are patched last, from Wikipedia's episode list, for whatever TMDB and TVmaze both left blank.
+      if (!rows.length || rows.some((r) => !r.overview)) {
+        const wk = await wikiEpisodes(t.series).catch((e) => { console.warn(`[episodes] Wikipedia for series ${seriesId}: ${e.message}`); return [] })
+        const by = new Map(rows.map((r) => [`${r.season}|${r.episode}`, r]))
+        for (const x of wk) {
+          const have = by.get(`${x.season}|${x.episode}`)
+          if (!have) { if (seasons.includes(x.season)) { const row = { season: x.season, episode: x.episode, name: x.name, overview: x.overview, still: null, runtime: null } as Row; rows.push(row); by.set(`${x.season}|${x.episode}`, row) } continue }
+          have.overview ??= x.overview; have.name ??= x.name
         }
       }
       if (tm.id) for (const r of rows.filter((x) => !x.still).slice(0, 40)) r.still = await tmdbEpisodeImage(tm.id, r.season, r.episode)
