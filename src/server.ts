@@ -593,7 +593,9 @@ app.post('/api/watch', auth, async (req) => {
   // restarted: fall back to where the episode itself was left.
   const position = play.position > 5 || ep.watched ? play.position : ep.position
   diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: !!ep.onServer, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
-  return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep), next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
+  return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep),
+    // For the wait screen: whether this is the first time the episode is fetched (it is not on the box yet), and what it is about.
+    firstTime: !ep.onServer, overview: (ep as any).overview ?? null, next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
 })
 
 /**

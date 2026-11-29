@@ -1418,7 +1418,7 @@ function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait" id="wait"><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i><svg class="tracer" viewBox="0 0 112 112"><rect x="1" y="1" width="110" height="110" rx="26" ry="26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" pathLength="100" stroke-dasharray="18 82"/></svg></span></div><div class="p-under"><div id="msg" role="status"></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait" id="wait"><div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i><svg class="tracer" viewBox="0 0 112 112"><rect x="1" y="1" width="110" height="110" rx="26" ry="26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" pathLength="100" stroke-dasharray="18 82"/></svg></span></div><div class="p-under"><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     const INTRO_MS = 4000, introAt = Date.now()
     let holding = false, holdT = null
@@ -2147,7 +2147,7 @@ function playView(seriesId, season, label) {
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
       clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null
-      $('.mark')?.remove(); restoreWait()
+      $('.mark')?.remove(); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
       $('#msg').innerHTML = `<div style="max-width:34ch;line-height:1.5">${esc(said)}</div>${me?.is_admin && said !== msg && !/^Something went wrong playing this\.( Go back and try again\.)?$/i.test(msg) ? `<div class="dim" style="font-size:12px;margin-top:8px;color:rgba(255,255,255,.55)">${esc(msg)}</div>` : ''}
         <div style="display:flex;gap:10px;justify-content:center;margin-top:18px"><button class="btn primary" id="again">Try again</button><button class="btn" id="fback">Back</button></div>`
@@ -2218,6 +2218,26 @@ function playView(seriesId, season, label) {
       $('#pmore').textContent = detOpen ? 'Hide details' : 'Details'
       $('#pstats').hidden = !detOpen
     }
+    /**
+     * Something to look at while a first download runs: the artwork of the show behind the logo, the episode's own summary in a
+     * glass card, and a line of tips that turns over every eight seconds. Everything here is a still picture and text; only
+     * opacity changes, so it costs a television nothing.
+     */
+    const TIPS = ['Hold ← or → on the picture to scrub with thumbnails.', 'Add a show to My List and it tells you when a new episode arrives.', 'Captions are on by default. Turn them off from the player.', 'The next episode is queued up while this one plays.', 'Flix keeps what you have watched, so you can pick up on any screen.']
+    let tipT = null
+    function startWhileYouWait() {
+      const w = $('#pwhile'); if (!w || !play) return
+      $('#pwt').textContent = `${play.seriesName || ''}${play.episodeTitle ? ' · ' + play.episodeTitle : ''}`.replace(/^ · /, '')
+      $('#pwo').textContent = play.overview || ''
+      $('#pwo').hidden = !play.overview
+      const art = $('#part'); if (art && !art.firstChild) { const im = new Image(); im.alt = ''; im.decoding = 'async'; im.onload = () => art.classList.add('in'); im.onerror = () => { if (!im.dataset.f) { im.dataset.f = 1; im.src = `/api/art/${seriesId}/poster` } else im.remove() }; im.src = `/api/art/${seriesId}/banner`; art.appendChild(im) }
+      const tip = $('#phint'); let n = Math.floor(Math.random() * TIPS.length)
+      const show = () => { tip.classList.remove('in'); setTimeout(() => { tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in') }, 350) }
+      tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in')
+      tipT = setInterval(() => { if (!alive || started) { clearInterval(tipT); return } show() }, 8000)
+      w.hidden = false
+      $('#wait')?.classList.add('first') // the logo and the lines under it rise together to make room for the card
+    }
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
       const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
@@ -2228,12 +2248,16 @@ function playView(seriesId, season, label) {
       else if (pct >= 92) head = 'Almost there'
       else if (frac === 0 && waited > 20000) head = 'Still finding this one — fewer people are sharing it, so it is slower than usual'
       else if (frac === 0 && waited > 6000) head = 'Looking for a source'
-      else head = 'Getting your episode ready'
+      else head = play?.firstTime ? 'Downloading this episode for the first time' : 'Getting your episode ready'
       if (head !== msgNow) { $('#msg').textContent = head; msgNow = head }
+      // Said once, in plain words, under the headline: why this takes a moment, and that it only happens the first time.
+      const sub = play?.firstTime && frac < 1 ? 'Nobody has watched this one yet, so Flix is fetching it for you. It is kept on the server, so next time it starts right away.' : ''
+      if ($('#psub').textContent !== sub) { $('#psub').textContent = sub; $('#psub').hidden = !sub }
+      if (play?.firstTime && frac < 1 && $('#pwhile').hidden) startWhileYouWait()
       $('#pnow').hidden = false
       $('#pbar').classList.toggle('wait', frac <= 0)
       $('#pfill').style.width = pct + '%'
-      $('#peta').textContent = frac >= 1 ? '' : left > 0 ? niceLeft(left) : frac > 0 ? 'Just a moment' : ''
+      $('#peta').textContent = frac >= 1 ? '' : left > 0 ? niceLeft(left * 1000) : frac > 0 ? 'Just a moment' : ''
       $('#pmore').hidden = frac >= 1
       const stats = [`${pct}%`]
       if (s.dlspeed > 0) stats.push(mbps(s.dlspeed))
