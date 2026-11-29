@@ -334,3 +334,15 @@ test('a refused embed falls back to the artwork, and the refusal is recorded', {
     assert.equal(refused[0].ctx?.where, 'preview')
   } finally { await p.close() }
 })
+
+test('the trailer player tells YouTube which site it is on, and the page sends its origin (no error 153)', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    const got = await p.evaluate(() => ({ vars: (window as any).__ytLast?.opts?.playerVars, origin: location.origin, meta: document.querySelector('meta[name="referrer"]')?.getAttribute('content'), policy: document.referrerPolicy ?? null }))
+    assert.equal(got.vars?.origin, got.origin, 'the player is given the site it is on: ' + JSON.stringify(got.vars))
+    assert.equal(got.vars?.widget_referrer, got.origin + '/')
+    assert.equal(got.meta, 'strict-origin-when-cross-origin', 'the page itself says to send its origin')
+  } finally { await p.close() }
+})

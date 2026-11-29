@@ -905,6 +905,12 @@ async function homeView(q, local = false) {
   }, { key })
 }
 
+/* ---------- telling YouTube who is asking ----------
+   Since 2025 YouTube refuses an embedded player that cannot say which site it is on: no Referer, and the player shows
+   error 153 ("video player configuration error") instead of the trailer. The page's own Referrer-Policy (index.html and
+   the server's header) makes sure the browser sends the site's origin; these say the same thing inside the player's own
+   parameters, as YouTube's player API asks, so a WebView or proxy that drops the header still names the site. */
+const ytIdentity = () => ({ origin: location.origin, widget_referrer: location.origin + '/' })
 /* ---------- the billboard's trailer ---------- */
 /**
  * A trailer that never plays leaves nothing behind: this is the one line per attempt in the device's own log, through the same
@@ -944,7 +950,7 @@ function heroTrailer(hero, seriesId) {
     cur = ids[0]
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; player.loadVideoById({ videoId: ids[n] }) } else gone() }
     player = new YT.Player('htp', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
-      playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+      playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The iframe is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (visible) e.target.playVideo() },
@@ -1064,7 +1070,7 @@ function tilePreviews() {
     const live = () => { clearTimeout(giveUp); giveUp = null; if (!playing) { playing = true; t.classList.add('pv-live'); trailerStarted() } }
     giveUp = setTimeout(() => { if (!t.classList.contains('pv-live')) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
     player = new YT.Player('pvt', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
-      playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+      playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
@@ -1452,7 +1458,7 @@ async function seriesView(id) {
         const hd = () => { try { player.setPlaybackQuality('hd1080') } catch { /* not offered */ } }
         const next = () => { if (++n < ids.length) player.loadVideoById({ videoId: ids[n], suggestedQuality: 'hd1080' }); else giveUp() } // private, removed or not embeddable: the next link
         player = new YT.Player('ytp', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
-          playerVars: { autoplay: 1, rel: 0, playsinline: 1, vq: 'hd1080' },
+          playerVars: { ...ytIdentity(), autoplay: 1, rel: 0, playsinline: 1, vq: 'hd1080' },
           events: { onReady: hd, onStateChange: (e) => { if (e.data === 1) hd() }, onError: next } })
       } catch { // YouTube's player script is blocked: a plain embed of the first link
         tr.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(ids[0])}?autoplay=1&rel=0&playsinline=1&vq=hd1080" title="${esc(series.name)} trailer" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
