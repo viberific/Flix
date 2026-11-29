@@ -603,7 +603,7 @@ a.pill { display: inline-block; }
 .who-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; max-width: 900px; }
 .who-tile { display: flex; flex-direction: column; align-items: center; gap: 12px; background: none; border: 0; color: var(--dim); font: inherit; font-size: 17px; font-weight: 600; cursor: pointer; width: 130px; transition: color .2s, transform .3s var(--ease); }
 .who-av { width: 118px; height: 118px; border-radius: 22px; display: grid; place-items: center; font-size: 52px; font-weight: 700; color: #fff; background: linear-gradient(135deg, hsl(var(--h) 75% 55%), hsl(calc(var(--h) + 40) 70% 38%)); box-shadow: 0 14px 34px rgba(0,0,0,.4); transition: transform .3s var(--ease), box-shadow .3s; }
-.who-av.add { background: var(--surface); color: var(--dim); border: 2px dashed var(--line); box-shadow: none; }
+.who-av.add { background: var(--glass-fill); color: var(--dim); border: 2px dashed rgba(255,255,255,.14); box-shadow: none; }
 @media (hover: hover) { .who-tile:hover { color: var(--fg); } .who-tile:hover .who-av { transform: scale(1.07); } }
 .who-tile:focus-visible { outline: none; color: var(--fg); } .who-tile:focus-visible .who-av { transform: scale(1.1); box-shadow: 0 0 0 4px var(--accent), 0 14px 34px rgba(0,0,0,.4); }
 
@@ -1199,7 +1199,8 @@ html.tv .person, html.tv .notice, html.tv .panel, html.tv .tcard, html.tv .stat,
 
 /* The billboard's artwork and its shading fade out into the light behind the page, instead of ending on a hard edge; the text and
    buttons are not under the mask. */
-.hero .bd, .hero .hero-tr, .hero::after { -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent); mask-image: linear-gradient(to bottom, #000 72%, transparent); }
+:root { --fade-down: linear-gradient(to bottom, #000 0%, #000 46%, rgba(0,0,0,.8) 60%, rgba(0,0,0,.5) 74%, rgba(0,0,0,.22) 87%, rgba(0,0,0,.06) 95%, transparent 100%); }
+.hero .bd, .hero .hero-tr, .hero::after, .s-hero .bd, .s-hero::after { -webkit-mask-image: var(--fade-down); mask-image: var(--fade-down); }
 
 /* ---------- the user icon, in the logo's glass ----------
    The same material as the Flix logo beside it: dark frosted glass with a sheen down from the top-left, a bright hairline along the
@@ -1338,6 +1339,35 @@ html.tv .key:focus { transform: scale(1.1); box-shadow: 0 0 0 3px var(--fg); bac
 .tvs .grid { margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .tvs-caret { animation: none; } }
 
+/* ---------- final polish ---------- */
+/* The bar on a scrolled page ends in a soft shadow, not a drawn line. */
+header#top.solid { box-shadow: 0 1px 0 rgba(255,255,255,.035), 0 16px 30px -24px rgba(0,0,0,.95); }
+/* The sign-in card's logo sits in the middle, and its glow with it (the glow is placed from the logo's left edge). */
+.auth .brand { align-self: center; }
+/* Text boxes are wells in the glass, not black slabs on it. */
+.field { background-color: color-mix(in srgb, #05060a 46%, transparent); border-color: rgba(255,255,255,.09); box-shadow: inset 0 1px 3px rgba(0,0,0,.35); }
+.field::placeholder { color: color-mix(in srgb, var(--dim) 82%, transparent); }
+/* The Episodes heading and the "3 of 10 ready" beside it share a line. */
+.eps-head { margin-bottom: 14px; align-items: baseline; }
+.eps-head h2.sec { margin-bottom: 0; }
+/* The Download sheet's buttons stay on one line. */
+.dl-sheet .row-form { flex-wrap: nowrap; }
+.dl-sheet .row-form .btn { white-space: nowrap; }
+.dl-sheet .btn.primary { overflow: hidden; text-overflow: ellipsis; }
+/* A television keeps the light behind the glass, but still: on a TV's graphics chip two full-screen layers redrawn every frame
+   were a steady load under every press and every scroll, for a movement too slow to see from the sofa. */
+html.tv #ambient i { animation: none !important; will-change: auto; }
+/* One highlight on a television: the white ring, everywhere -- the sheet's choices, the filter chips and the download buttons too. */
+html.tv .dl-opt:focus, html.tv .fchip:focus, html.tv .dlb:focus, html.tv .rpill:focus, html.tv .preset:focus { outline: none; box-shadow: 0 0 0 3px var(--fg); }
+
+/* "Who's watching?": each person a tile of the logo's glass, their own colour glowing inside it rather than painted on, so the
+   profiles still tell apart at a glance and the screen reads as Flix. A creature someone chose sits in the same glass. */
+.who-av:not(.add) { background-color: color-mix(in srgb, #0b0d14 55%, transparent);
+  background-image: radial-gradient(circle at 22% 0%, rgba(255,255,255,.26), rgba(255,255,255,0) 56%), radial-gradient(circle at 86% 100%, hsl(var(--h, 12) 82% 56% / .8), hsl(var(--h, 12) 82% 56% / 0) 70%), radial-gradient(circle at 12% 100%, hsl(calc(var(--h, 12) + 40) 75% 46% / .5), hsl(calc(var(--h, 12) + 40) 75% 46% / 0) 64%);
+  box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.16), inset 0 1.5px 0 rgba(255,255,255,.34), 0 18px 40px -16px rgba(0,0,0,.85); text-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.who-av.has-art { background-image: radial-gradient(circle at 22% 0%, rgba(255,255,255,.22), rgba(255,255,255,0) 52%); background-color: color-mix(in srgb, #0b0d14 40%, transparent); }
+html.tv .who-tile:focus .who-av { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.16), 0 0 0 4px var(--fg); }
+
 /* ---------- a television's GPU budget ----------
    A TV's WebView runs on a chip a fraction of a phone's, drawing a 1080p (or larger) surface, and it is the one device where
    the pretty-but-expensive effects above made the app crawl. Each rule here swaps an effect for one that costs nothing per
@@ -1352,7 +1382,7 @@ html.tv .key:focus { transform: scale(1.1); box-shadow: 0 0 0 3px var(--fg); bac
 html.tv, html.tv .row-scroll { scroll-behavior: auto; }
 html.tv * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 html.tv header#top { transition: background .2s; }
-html.tv header#top.solid { background: var(--bg); }
+html.tv header#top.solid { background: color-mix(in srgb, var(--bg) 90%, transparent); }
 html.tv .btn { background: var(--surface); }
 html.tv .btn.primary { background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: none; }
 html.tv .icon-btn { background: rgba(0,0,0,.7); }

@@ -562,7 +562,7 @@ function downloadSheet({ seriesId, name, season }) {
         const ok = $('#pok', m)
         ok.disabled = !n || out
         ok.textContent = out ? (space.room <= 0 ? 'No space left' : 'Not enough space') : !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
-          : all && multi ? `Download whole show · ${eps(n)}` : sel.size === 1 && multi ? `Download ${pickable.find((r) => sel.has(r.k)).name} · ${eps(n)}` : `Download ${eps(n)}`
+          : `Download ${eps(n)}`
         $('#dopts', m).querySelectorAll('.dl-opt').forEach((b) => b.onclick = () => {
           if (b.dataset.k === 'all') { if (all) sel.clear(); else pickable.forEach((r) => sel.add(r.k)) }
           else { const k = b.dataset.k === 'x' ? 'x' : +b.dataset.k; if (sel.has(k)) sel.delete(k); else sel.add(k) }
@@ -674,7 +674,7 @@ const wideTile = (c, i) => {
   return `<button class="tile wide rise" style="--i:${Math.min(i, 12)}" data-s="${c.seriesId}" data-season="${c.season ?? ''}" data-label="${esc(c.label)}">
   <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" src="/api/art/${c.seriesId}/banner" alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.src='${esc(c.poster)}'}">
     <span class="wide-pill">${left}</span><span class="wide-play">${I.play}</span>${c.next ? '' : `<div class="prog"><b style="width:${pct(c.position, c.duration)}%"></b></div>`}</div>
-  <div class="tt">${esc(c.series)}</div><div class="ts">${esc(c.label)}${c.next ? '' : ' · resume'}</div></button>`
+  <div class="tt">${esc(c.series)}</div><div class="ts">${esc(c.label)}</div></button>`
 }
 /** A tile in the Queue. The add / remove button sits beside the tile, not in it: a link cannot hold a button. */
 const qcard = (inner, id, kind = '') => `<div class="qcard${kind ? ' ' + kind : ''}" data-id="${id}">${inner}${kind ? `<button class="qact" aria-label="Download this show" title="Download">${I.plus}</button>` : ''}</div>`
@@ -3493,11 +3493,13 @@ async function settingsView(section = 'torrents') {
     downloadsPanel(downloads, $('#s-torrents')); familyPanel(family, $('#s-family')); settingsPanel(conns, $('#s-conn'))
     quietSaves(app)
     // The frost behind the tabs is only there while they are stuck under the top bar with content passing beneath them.
-    const snav = $('.snav')
-    const onStuck = () => snav?.classList.toggle('stuck', snav.getBoundingClientRect().top <= 68)
-    addEventListener('scroll', onStuck, { passive: true }); onStuck()
+    // A marker just above the tabs: once it has gone under the top bar, the tabs are stuck. An observer, so nothing is measured while scrolling.
+    const snav = $('.snav'), mark = document.createElement('div')
+    mark.style.cssText = 'height:1px;margin-bottom:-1px'; snav?.before(mark)
+    const io = 'IntersectionObserver' in window && snav ? new IntersectionObserver(([en]) => snav.classList.toggle('stuck', !en.isIntersecting && en.boundingClientRect.top < 80), { rootMargin: '-67px 0px 0px 0px' }) : null
+    io?.observe(mark)
     const prevCleanup = cleanup
-    cleanup = () => { prevCleanup?.(); removeEventListener('scroll', onStuck) }
+    cleanup = () => { prevCleanup?.(); io?.disconnect() }
     const pills = [...app.querySelectorAll('.snav .pill')]
     /*
      * A tab shows its own section and nothing else: the page used to stack all eight, 5,000 pixels of them, and the tabs only
