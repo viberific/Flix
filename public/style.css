@@ -807,7 +807,7 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: 0 0 0 3px var(--fg
 .ssec { scroll-margin-top: 130px; padding-top: 22px; }
 .ssec .ssec { padding-top: 14px; }
 .snav { position: sticky; top: 66px; z-index: 45; margin: 0 calc(var(--gutter-r) * -1) 0 calc(var(--gutter) * -1); padding: 6px var(--gutter-r) 0 var(--gutter);
-  background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: saturate(1.4) blur(18px); -webkit-backdrop-filter: saturate(1.4) blur(18px); box-shadow: 0 1px 0 var(--line); }
+  background: none; }
 .snav .pills { flex-wrap: nowrap; padding: 4px 0 10px; }
 @media (max-width: 480px) { .snav .pills { gap: 5px; } .snav .pill { padding: 7px 10px; font-size: 12.5px; } }
 
@@ -857,7 +857,7 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: 0 0 0 3px var(--fg
 @keyframes markIn { 0% { opacity: 0; transform: translateY(18px) scale(.8) rotateX(22deg); filter: blur(14px); } 55% { opacity: 1; filter: blur(0); } 100% { opacity: 1; transform: none; filter: none; } }
 @keyframes markFloat { 0%, 100% { transform: none; } 50% { transform: translateY(-5px); } }
 @keyframes glyphIn { 0% { opacity: 0; transform: scale(.72) translateY(4%); } 100% { opacity: 1; transform: none; } }
-@keyframes auraIn { 0% { opacity: 0; scale: .35; } 100% { opacity: .5; scale: 1; } }
+@keyframes auraIn { 0% { opacity: 0; scale: .35; } 100% { opacity: 1; scale: 1; } }
 @keyframes auraSpin { to { rotate: 360deg; } }
 @keyframes auraPulse { 0%, 100% { scale: 1; } 50% { scale: 1.12; } }
 @keyframes ripple { 0% { opacity: 0; transform: scale(.94); } 14% { opacity: .75; } 100% { opacity: 0; transform: scale(2.3); border-radius: 50%; } }
@@ -872,7 +872,7 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: 0 0 0 3px var(--fg
   100% { opacity: 0; transform: scale(1.16); filter: brightness(1.7) blur(12px); }
 }
 #msg:empty { display: none; }
-@media (prefers-reduced-motion: reduce) { .mark svg { animation: markFade .5s forwards; } .mark svg g { animation: none; opacity: 1; } .mark .aura, .mark .ripple, .mark .sweep, .mark .tracer { display: none; } .p-wait.gone .mark { animation: none; opacity: 0; transition: opacity .4s ease; } @keyframes markFade { to { opacity: 1; } } }
+@media (prefers-reduced-motion: reduce) { .mark svg { animation: markFade .5s forwards; } .mark svg g { animation: none; opacity: 1; } .mark .ripple, .mark .sweep, .mark .tracer { display: none; } .mark .aura, .mark .aura::before, .mark .aura::after { animation: none; opacity: 1; } .p-wait.gone .mark { animation: none; opacity: 0; transition: opacity .4s ease; } @keyframes markFade { to { opacity: 1; } } }
 
 /* ---------- downloads ---------- */
 .eside { display: flex; align-items: center; gap: 10px; }
@@ -1171,13 +1171,26 @@ html.tv #ambient i:nth-child(3) { display: none; }
 .pill[aria-selected="true"], .fchip.on { background-color: var(--fg); }
 .st-sum { background-color: color-mix(in srgb, var(--ok) 10%, var(--glass-fill)); }
 header#top.solid { background: color-mix(in srgb, var(--bg) 52%, transparent); }
-.snav { background: color-mix(in srgb, var(--bg) 58%, transparent); }
 .auth-wrap::before, .auth-wrap::after { display: none; }
 .brand svg { box-shadow: 0 8px 20px -8px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.05); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .mark svg { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 26px 60px -14px rgba(0,0,0,.85), 0 0 40px -6px color-mix(in srgb, var(--accent-2) 35%, transparent); }
 html.tv .mark svg { box-shadow: none; }
-html.tv .snav { background: var(--bg); }
 html.tv .panel, html.tv .tcard, html.tv .stat, html.tv .fg-show { background-color: color-mix(in srgb, var(--surface) 72%, transparent); }
+
+/* ---------- the glow behind the logo ----------
+   A round, feathered spotlight in Flix's colours -- orange, red, pink -- that breathes and keeps changing shape behind the glass
+   logo, like a voice assistant listening. Three layers of soft radial gradient (a base, and two that swap places and stretch),
+   moved only by transform, so there is no blur filter and nothing is redrawn: the graphics chip does the whole thing. The glass
+   logo blurs it where it passes behind. */
+.mark .aura { inset: -165%; filter: none; background: radial-gradient(closest-side, rgba(255,96,64,.66), rgba(255,61,100,.28) 46%, transparent 70%);
+  animation: auraIn 1.8s ease-out forwards, auraBreath 6s ease-in-out 1.8s infinite; }
+.mark .aura::before, .mark .aura::after { content: ""; position: absolute; border-radius: 50%; will-change: transform; }
+.mark .aura::before { inset: 14%; background: radial-gradient(closest-side, rgba(255,150,60,.8), rgba(255,84,56,.32) 50%, transparent 74%); animation: auraA 8s ease-in-out infinite alternate; }
+.mark .aura::after { inset: 20%; background: radial-gradient(closest-side, rgba(255,48,108,.74), rgba(190,22,112,.3) 52%, transparent 76%); animation: auraB 11s ease-in-out infinite alternate; }
+@keyframes auraA { 0% { transform: translate(-9%, 5%) rotate(0deg) scale(1.08, .78); } 100% { transform: translate(8%, -7%) rotate(75deg) scale(.8, 1.12); } }
+@keyframes auraB { 0% { transform: translate(8%, 6%) rotate(20deg) scale(.82, 1.06); } 100% { transform: translate(-7%, -6%) rotate(-65deg) scale(1.12, .8); } }
+@keyframes auraBreath { 0%, 100% { scale: 1; } 50% { scale: 1.1; } }
+@media (prefers-reduced-motion: reduce) { .mark .aura { animation: none; opacity: 1; } .mark .aura::before, .mark .aura::after { animation: none; } }
 
 /* ---------- a television's GPU budget ----------
    A TV's WebView runs on a chip a fraction of a phone's, drawing a 1080p (or larger) surface, and it is the one device where
@@ -1256,7 +1269,6 @@ html.tv .cast { padding: 10px 10px 12px; margin: -10px -10px 0; }
 
 /* The intro plays while the episode is starting, so it shares the chip with the video decoder: a gradient that is soft on
    its own instead of a spinning 46px blur, and no blur in or out. */
-html.tv .mark .aura { filter: none; animation: auraIn 1.8s ease-out forwards; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent-2) 75%, transparent), color-mix(in srgb, #7a2cff 35%, transparent) 55%, transparent); }
 html.tv .mark .ripple { box-shadow: none; }
 html.tv .mark svg { box-shadow: none; animation-name: markInTv; }
 html.tv .p-wait.gone .mark { animation-name: markOutTv; }
