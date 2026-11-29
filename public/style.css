@@ -1170,7 +1170,8 @@ html.tv #ambient i:nth-child(3) { display: none; }
    few that sit still and are small get a real blur (menus, dialogs, the top bar when it is solid); the rest are translucent
    over patterns that are already soft, which looks the same and is free. */
 :root { --glass-fill: color-mix(in srgb, var(--surface) 42%, transparent); }
-.panel, .tcard, .stat, .fg-show, .trow, .pill, .fchip, .chip, .st-sum, .auth, .tgrp { background-color: var(--glass-fill); }
+.panel, .tcard, .stat, .fg-show, .trow, .pill, .fchip, .chip, .st-sum, .auth, .tgrp, .person, .notice, .preset { background-color: var(--glass-fill); }
+.person, .notice { background-image: var(--glass); box-shadow: var(--glass-edge); }
 .pill[aria-selected="true"], .fchip.on { background-color: var(--fg); }
 .st-sum { background-color: color-mix(in srgb, var(--ok) 10%, var(--glass-fill)); }
 header#top.solid { background: color-mix(in srgb, var(--bg) 40%, transparent); }
@@ -1178,7 +1179,7 @@ header#top.solid { background: color-mix(in srgb, var(--bg) 40%, transparent); }
 .brand svg { box-shadow: 0 8px 20px -8px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.05); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .mark svg { box-shadow: 0 26px 60px -14px rgba(0,0,0,.85), 0 0 40px -6px color-mix(in srgb, var(--accent-2) 35%, transparent); }
 html.tv .mark svg { box-shadow: none; }
-html.tv .panel, html.tv .tcard, html.tv .stat, html.tv .fg-show { background-color: color-mix(in srgb, var(--surface) 58%, transparent); }
+html.tv .person, html.tv .notice, html.tv .panel, html.tv .tcard, html.tv .stat, html.tv .fg-show { background-color: color-mix(in srgb, var(--surface) 58%, transparent); }
 
 /* ---------- the glow behind the logo ----------
    A round, feathered spotlight in Flix's colours -- orange, red, pink -- that breathes and keeps changing shape behind the glass
@@ -1214,11 +1215,17 @@ html.tv .brand::before, .brand.static::before { animation: none; }
 /* The Settings tabs float, so content scrolls under them: a frosted fade that dissolves downwards (no bar, no edge) keeps the words
    behind from colliding with them. On a television there is no blur, so the fade is a little firmer. */
 .snav { isolation: isolate; }
-.snav::before { content: ""; position: absolute; inset: -10px 0 -26px 0; z-index: -1; pointer-events: none;
+.snav::before { content: ""; position: absolute; inset: -12px 0 -26px 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .25s ease;
   background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 66%, transparent) 0%, color-mix(in srgb, var(--bg) 66%, transparent) 50%, transparent 100%);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   /* faded at both ends, so neither the top nor the bottom of the frost is an edge */
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 52%, transparent); mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 52%, transparent); }
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 52%, transparent); mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 52%, transparent); }
+@media (max-width: 640px) {
+  /* The tab row scrolls sideways: it fades out at the right edge instead of cutting a tab in half, with room after the last one. */
+  .snav .pills { padding-right: 36px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+}
+/* Only once the tabs have stuck under the top bar (class set by the page): at the top there is nothing scrolling beneath them. */
+.snav.stuck::before { opacity: 1; }
 html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, transparent); }
 
 /* ---------- Download: the sheet, and what an episode says about itself ---------- */

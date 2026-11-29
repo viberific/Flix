@@ -3422,6 +3422,12 @@ async function settingsView(section = 'torrents') {
       <style id="sshow"></style><section class="ssec" id="s-torrents"></section><section class="ssec" id="s-family"></section><section class="ssec" id="s-conn"></section></div>`
     downloadsPanel(downloads, $('#s-torrents')); familyPanel(family, $('#s-family')); settingsPanel(conns, $('#s-conn'))
     quietSaves(app)
+    // The frost behind the tabs is only there while they are stuck under the top bar with content passing beneath them.
+    const snav = $('.snav')
+    const onStuck = () => snav?.classList.toggle('stuck', snav.getBoundingClientRect().top <= 68)
+    addEventListener('scroll', onStuck, { passive: true }); onStuck()
+    const prevCleanup = cleanup
+    cleanup = () => { prevCleanup?.(); removeEventListener('scroll', onStuck) }
     const pills = [...app.querySelectorAll('.snav .pill')]
     /*
      * A tab shows its own section and nothing else: the page used to stack all eight, 5,000 pixels of them, and the tabs only
