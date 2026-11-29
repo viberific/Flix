@@ -3476,8 +3476,8 @@ function downloadsPanel(data, root) {
     const all = [...shows.values()]
     const total = (c) => all.reduce((n, g) => n + g.n[c], 0), totalSize = (c) => all.reduce((n, g) => n + g.size[c], 0)
     const filt = statusFilter ?? (total('both') ? 'both' : 'all') // nothing ready to remove: start on the whole list rather than an empty one
-    const list = all.filter((g) => filt === 'all' || g.n[filt] > 0)
-      .sort((a, b) => (filt === 'all' ? ORDER.reduce((r, c) => r || b.size[c] - a.size[c] || b.n[c] - a.n[c], 0) : b.size[filt] - a.size[filt]) || a.name.localeCompare(b.name))
+    const shownSize = (g) => filt === 'all' ? g.items.reduce((n, i) => n + i.held, 0) : g.size[filt]
+    const list = all.filter((g) => filt === 'all' || g.n[filt] > 0).sort((a, b) => shownSize(b) - shownSize(a) || a.name.localeCompare(b.name)) // biggest first
     const chip = (id, label, n) => `<button type="button" class="fchip${filt === id ? ' on' : ''}" data-sf="${id}" aria-pressed="${filt === id}">${label}<span class="fc-n">${n}</span></button>`
     const rowOf = ({ x, c, held }) => {
       const note = c === 'wnotS' ? esc(x.seedNote || 'still seeding') : c === 'snotW' ? (x.watching?.length ? `${esc(x.watching.join(', '))} is partway through it` : `Not watched yet by ${esc(x.notWatched.join(', '))}`)
@@ -3494,8 +3494,8 @@ function downloadsPanel(data, root) {
     const stRow = (g) => {
       const k = 'st|' + g.key, open = openStatus.has(k)
       const badges = ORDER.filter((c) => g.n[c]).map((c) => `<span class="badge ${CATS[c].cls}">${g.n[c]} ${CATS[c].badge.toLowerCase()}</span>`).join('')
-      const sorted = [...g.items].sort((a, b) => ORDER.indexOf(a.c) - ORDER.indexOf(b.c) || epLabel(a.x).localeCompare(epLabel(b.x), undefined, { numeric: true }))
-      const size = filt === 'all' ? g.items.reduce((n, i) => n + i.held, 0) : g.size[filt]
+      const sorted = [...g.items].sort((a, b) => ORDER.indexOf(a.c) - ORDER.indexOf(b.c) || b.held - a.held || epLabel(a.x).localeCompare(epLabel(b.x), undefined, { numeric: true }))
+      const size = shownSize(g)
       return `<li class="fg-show${open ? ' open' : ''}"><div class="fg-head fg-show-head">
           <button class="fg-toggle" data-gexp="${esc(k)}" data-level="status" aria-expanded="${open}">${chev}${tposter(g.seriesId)}<span class="fg-txt"><b>${esc(g.name)}</b><span class="st-badges">${badges}</span></span></button>
           <span class="fg-size">${gb(size)}</span>
