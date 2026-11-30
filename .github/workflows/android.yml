@@ -2,9 +2,11 @@ name: Build Android / TV app
 
 # Flix as an installable APK for Android TV (and phones): a thin full-screen
 # shell around the web app (android/), so it is exactly what the server serves.
-# Every run uploads the APK as a build artifact; a push to main also attaches it
-# to the GitHub release for that version (v<package.json version>), so it can be
-# downloaded straight onto a TV (e.g. with the Downloader app) or pushed with adb.
+# Every run uploads the APK as a build artifact. A merge to main does not start
+# this directly: release.yml gives the merge a new version, tags it v<version>
+# and starts this on the tag, which attaches the APK to the GitHub release for
+# that version, so it can be downloaded straight onto a TV (e.g. with the
+# Downloader app) or pushed with adb.
 #
 # The installed app checks the latest release on launch and installs a newer APK itself (Updater.java);
 # that only works when every build is signed with the same key, so set the secrets below.
@@ -16,14 +18,14 @@ name: Build Android / TV app
 # but the previous version has to be uninstalled first.
 #
 # Google Play (internal testing): with the signing secrets set, every run also builds
-# the Play bundle (flix-play-<version>.aab, an artifact). A push to main uploads it to
-# the internal testing track when PLAY_SERVICE_ACCOUNT_JSON (a service account's JSON
-# key with release rights in Play Console) is set. Android Auto lists the car screen
+# the Play bundle (flix-play-<version>.aab, an artifact). A release (a v<version> tag
+# from release.yml) uploads it to the internal testing track when
+# PLAY_SERVICE_ACCOUNT_JSON (a service account's JSON key with release rights in
+# Play Console) is set; the Play app then updates itself on its next launch
+# (PlayUpdates.java), or Play updates it in the background. Android Auto lists the car screen
 # only from a Play install; see docs/play-internal-testing.md.
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -118,7 +120,7 @@ jobs:
       # The very first bundle has to be uploaded by hand in Play Console (the API cannot create the app); from then on
       # every push to main lands on the internal testing track, and the testers' phones update from Play.
       - name: Upload to Google Play (internal testing)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.FLIX_KEYSTORE_FILE != '' && env.PLAY_JSON != ''
+        if: startsWith(github.ref, 'refs/tags/v') && env.FLIX_KEYSTORE_FILE != '' && env.PLAY_JSON != ''
         uses: r0adkll/upload-google-play@v1.1.3
         with:
           serviceAccountJsonPlainText: ${{ env.PLAY_JSON }}
@@ -128,6 +130,13 @@ jobs:
           track: internal
           status: completed
 
+      # Said out loud, because a skipped step is easy to miss: without these, a release never reaches the phone.
+      - name: Not sent to Google Play
+        if: startsWith(github.ref, 'refs/tags/v') && (env.FLIX_KEYSTORE_FILE == '' || env.PLAY_JSON == '')
+        run: |
+          if [ -z "$FLIX_KEYSTORE_FILE" ]; then echo "::warning::No signing secrets (ANDROID_KEYSTORE_BASE64 ...): no Play bundle was built, so Flix $VERSION is not on Google Play."; fi
+          if [ -z "$PLAY_JSON" ]; then echo "::warning::No PLAY_SERVICE_ACCOUNT_JSON secret: Flix $VERSION was built but not uploaded to Google Play, so phones installed from Play will not update. See docs/play-internal-testing.md, step 4."; fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: flix-${{ env.VERSION }}-apk
@@ -135,7 +144,7 @@ jobs:
           if-no-files-found: error
 
       - name: Attach to the release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
