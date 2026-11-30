@@ -1,5 +1,5 @@
 /* Flix: dark-first, cinematic. System fonts only (no third-party requests from family devices). */
-:root {
+:root { --pv-ease: cubic-bezier(.32,.72,0,1);
   --bg: #090b0f; --bg-2: #0f1218; --surface: #151922; --surface-2: #1c212c; --line: rgba(255,255,255,.08);
   --fg: #f3f5f9; --dim: #98a2b5; --accent: #ff6b4a; --accent-2: #ff3d71; --accent-fg: #fff;
   --ok: #3ddc97; --warn: #ffb84a; --bad: #ff5c70; --shadow: 0 18px 50px rgba(0,0,0,.55);
@@ -1322,7 +1322,7 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    These selectors are CLASSES ONLY, deliberately: YouTube gives its iframe the id it was handed (#pvt), and one id
    selector outranks any chain of classes -- `.pv-stage #pvp { opacity: 0 }` used to outrank `.pv.live .pv-stage iframe
    { opacity: 1 }`, which is how a trailer that was really playing stayed invisible behind a black stage. */
-.tile { --pv-w: 448px; transition: width .3s var(--ease); }
+.tile { --pv-w: 448px; --pv-t: width .6s var(--pv-ease); transition: var(--pv-t); }
 /* Grown, a card is a 16:9 box exactly as tall as a poster was: 448 x 252 is 16/9, and 252 is what the poster was, so the
    row's height never changes and the tiles beside it only shift sideways. A wide card is 16:9 to begin with, so it gets its
    own grown width and its own height (450 x 253) rather than the poster's. */
@@ -1341,7 +1341,7 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    specificity, so the grown width holds there too and never depends on where in this file a rule happens to sit. */
 .row-scroll.qgrid > .qcard.pv-grow { width: var(--pv-w); }
 .row-scroll.qgrid > .qcard.wide.pv-grow { width: var(--pv-w); }
-.qcard { transition: width .3s var(--ease); }
+.qcard { transition: var(--pv-t); }
 .qcard > .tile.pv-grow { width: 100%; } /* the card around it animates instead, so the width grows once and smoothly */
 .tile.pv-grow .poster { aspect-ratio: 16 / 9; }
 .tile.pv-grow .poster img { object-fit: cover; }
@@ -1350,14 +1350,17 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 .tile.pv-hold .poster { aspect-ratio: auto; height: var(--pv-h); } /* the still crops to the wider box rather than squatting in it */
 .row-scroll.pv-row { scroll-snap-type: none; }
 .pv-stage { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: transparent; z-index: 2; }
-.pv-stage > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0; transition: opacity .45s ease; }
-.tile.pv-live .pv-stage > * { opacity: 1; }
+/* The picture is a bare 16:9 frame with nothing of YouTube's on it. controls=0 still leaves a title bar along the top and a logo
+   and progress strip along the bottom (and a big play/pause mark while it buffers), so the player is drawn three times as
+   tall as the card, centred on it: the video, letterboxed to the card's width, lands exactly on the card, and everything
+   YouTube draws at the iframe's own edges is cropped away by the stage. */
+.pv-stage > * { position: absolute; left: 0; top: -100%; width: 100%; height: 300%; border: 0; pointer-events: none; opacity: 0; transition: opacity .25s ease; }
+/* It appears once the card has nearly finished opening, so the picture never stretches with the width. */
+.tile.pv-live .pv-stage > * { opacity: 1; transition: opacity .5s ease .35s; }
 @media (hover: hover) { .tile.pv-grow:hover .poster { transform: none; } }
 /* A grown card is showing a 16:9 picture: scaling it up 7% for the highlight would push it into the tile beside it and
    soften a trailer that is already the right size. */
 html.tv .tile.pv-grow .poster, html.tv .tile.pv-grow:focus .poster { transform: none; }
-@media (prefers-reduced-motion: reduce) { .tile, .qcard { transition: none; } }
-
 /* ---------- the episode list on a wide screen ----------
    One episode per row, as before, but the description is given room: no 78-character cap on a television, a size you can read from a sofa. */
 html.tv .ep .eo { max-width: none; font-size: 15px; line-height: 1.5; -webkit-line-clamp: 4; }
@@ -1718,3 +1721,9 @@ html.native-video, html.native-video body, html.native-video main#app, html.nati
 .fg-eps, .fg-seasons { animation: fgOpen .26s var(--ease) both; transform-origin: top; }
 @keyframes fgOpen { from { opacity: 0; transform: translateY(-6px); } }
 @media (prefers-reduced-motion: reduce) { .rm-btn.armed, .rm-btn.armed::after, .fg-eps, .fg-seasons { animation: none; } .leaving { transition: none; } }
+
+/* Rows that cascade in on scroll (.reveal) and the television give their tiles their own `transition`, which used to replace the
+   width one: the card then snapped to size, and after the cascade's per-tile delay. Width is listed again, with no delay. */
+html .reveal.in .tile.rise, html.tv .reveal.in .tile.rise { transition: opacity .6s var(--ease-out), transform .7s var(--ease-out), width .6s var(--pv-ease); transition-delay: calc(var(--i, 0) * 50ms), calc(var(--i, 0) * 50ms), 0s; }
+html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
+@media (prefers-reduced-motion: reduce) { .tile, .qcard, html .reveal.in .tile.rise, html.tv .tile { transition: none; } }

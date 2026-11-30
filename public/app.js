@@ -1004,7 +1004,7 @@ function revealGrown(t) {
     const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 12
     const dx = b.right > r.right - pad ? b.right - r.right + pad : b.left < r.left + pad ? b.left - r.left - pad : 0
     if (dx) row.scrollBy({ left: dx, behavior: isTv || rmq.matches ? 'instant' : 'smooth' })
-  }, 360)
+  }, 520)
 }
 const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
 function tilePreviews() {
@@ -1025,7 +1025,7 @@ function tilePreviews() {
       t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row')
       // The picture keeps the height it had until the width has finished coming back (.3s): given its 2:3 shape back at once,
       // a card still 448 wide is 672 tall for a moment, and the row and everything under it bounced down and up again.
-      if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 380) }
+      if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 640) }
     }
   }
   const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
