@@ -7,7 +7,7 @@ Merging to `main` is the whole release. Nobody has to bump a version, tag anythi
    it bumps the patch number and commits `Release <version>` to `main`. It then tags the commit `v<version>` and starts
    the two builds below on that tag. Release runs one at a time, so two quick merges never get the same version.
 2. **Container** (`docker.yml`) builds `ghcr.io/viberific/flix:<version>`. Once the image exists, it moves the Umbrel
-   app-store package (`blofstedt-flix/` in `blofstedt/Autora`) to it: `version` in `umbrel-app.yml` and
+   app-store package (`blofstedt-flix/` in `viberific/Autora`) to it: `version` in `umbrel-app.yml` and
    `docker-compose.yml`, the image tag, and `releaseNotes` (taken from this release's commit subjects). Umbrel's app
    store then shows the update.
 3. **Android** (`android.yml`) attaches the sideload APK to the GitHub release (TVs and sideloaded phones update
@@ -19,12 +19,12 @@ Merging to `main` is the whole release. Nobody has to bump a version, tag anythi
 
 | Secret | Needed for | Without it |
 | --- | --- | --- |
-| `AUTORA_TOKEN` | Step 2's app-store bump. A fine-grained personal access token with **Contents: Read and write** on `blofstedt/Autora` only. | The image is published but Umbrel is not told about it; the run shows a warning. |
+| `AUTORA_TOKEN` | Step 2's app-store bump. A fine-grained personal access token with **Contents: Read and write** on `viberific/Autora` only. | The image is published but Umbrel is not told about it; the run shows a warning. |
 | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`ANDROID_KEY_PASSWORD`) | Signing the APK and the Play bundle. | No Play bundle at all; the APK is debug-signed. |
 | `PLAY_SERVICE_ACCOUNT_JSON` | Step 3's Play upload. See [play-internal-testing.md](play-internal-testing.md), step 4. | Nothing reaches Play; the run shows a warning. |
 
 `AUTORA_REPO` (a repository *variable*, not a secret) points the app-store bump at another repository; the default is
-`blofstedt/Autora`.
+`viberific/Autora`.
 
 ## On the phone
 

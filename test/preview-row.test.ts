@@ -341,7 +341,7 @@ test('the trailer player tells YouTube which site it is on, and the page sends i
   try {
     await firstTile(p)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
-    const got = await p.evaluate(() => ({ vars: (window as any).__ytLast?.opts?.playerVars, origin: location.origin, meta: document.querySelector('meta[name="referrer"]')?.getAttribute('content'), policy: document.referrerPolicy ?? null }))
+    const got = await p.evaluate(() => ({ vars: (window as any).__ytLast?.opts?.playerVars, origin: location.origin, meta: document.querySelector('meta[name="referrer"]')?.getAttribute('content'), policy: (document as any).referrerPolicy ?? null }))
     assert.equal(got.vars?.origin, got.origin, 'the player is given the site it is on: ' + JSON.stringify(got.vars))
     assert.equal(got.vars?.widget_referrer, got.origin + '/')
     assert.equal(got.meta, 'strict-origin-when-cross-origin', 'the page itself says to send its origin')
