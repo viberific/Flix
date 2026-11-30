@@ -238,7 +238,7 @@ test('the picture is really shown once the player is playing, and the poster is 
   try {
     await firstTile(p)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
-    await p.waitForTimeout(700) // the picture fades in over .45s: snapped at once, it is still opacity 0
+    await p.waitForTimeout(1100) // the picture fades in over .5s after a .35s wait for the card to open: snapped at once, it is still opacity 0
     const s = await snap(p)
     assert.equal(s.ifrOpacity, '1', 'the iframe is visible, not an invisible player behind a black stage')
     assert.ok(s.posterVisible, 'the artwork is still behind it')
