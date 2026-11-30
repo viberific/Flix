@@ -176,7 +176,7 @@ test('a card at the far end of a row is brought into view when it grows', { skip
   try {
     assert.ok(await lastTile(p), 'the last tile of the row')
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
-    await p.waitForTimeout(800) // transition .3s, then the one scroll
+    await p.waitForTimeout(1600) // transition .9s, then the one scroll
     const s = await snap(p)
     assert.equal(s.width, 448, 'grown: ' + JSON.stringify({ w: s.width, h: s.height }))
     assert.ok(s.cardRight <= s.rowRight + 1, `the whole card is inside the row (${s.cardRight} <= ${s.rowRight})`)
@@ -302,6 +302,7 @@ test('a player that never plays is put away after a while, leaving the artwork, 
     await firstTile(p)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
     await p.waitForFunction(() => !document.activeElement?.classList.contains('pv-grow'), null, { timeout: 12_000 })
+    await p.waitForTimeout(500) // the stage fades out (.38s) before it is torn down
     const s = await snap(p)
     assert.equal(s.stage, false, 'no player left behind')
     assert.ok(s.posterVisible, 'the poster is showing, never a black box')

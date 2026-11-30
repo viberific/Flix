@@ -21,8 +21,9 @@ is the private way to install from Play: there is no public listing and no wait 
 - `.github/workflows/android.yml` ("Build Android / TV app"):
   - On every run where the signing secrets are set, it builds `flix-play-<version>.aab` and keeps it as a run
     artifact named `flix-play-<version>-aab`.
-  - On a push to `main` where `PLAY_SERVICE_ACCOUNT_JSON` is also set, it uploads that bundle to the **internal**
-    track with status `completed`.
+  - On a release (the `v<version>` tag `release.yml` makes for every merge to `main`) where
+    `PLAY_SERVICE_ACCOUNT_JSON` is also set, it uploads that bundle to the **internal** track with status `completed`.
+  - The Play build checks Play each time it is opened and installs a newer release at once (`PlayUpdates.java`).
 - `versionCode` is the GitHub Actions run number. Play only accepts a versionCode higher than any it has seen, so
   re-running an old workflow run (which keeps its old run number) fails to upload. Start a new run instead.
 
@@ -110,8 +111,8 @@ Sign in to https://play.google.com/console with the **Play developer account**.
 
 ## Step 5: Check that CI uploads
 
-1. Push any commit to `main`, or use **Run workflow**. Note that only a push to `main` uploads; a manual run only
-   builds.
+1. Merge or push any commit to `main` (or run the **Release** workflow by hand). It tags a new version and starts the
+   Android build on that tag, which uploads; running *Build Android / TV app* on a branch only builds.
 2. Check that the step **Upload to Google Play (internal testing)** is green.
 3. Check that Play Console → Internal testing shows a new release with the higher version code.
 

@@ -1,5 +1,5 @@
 /* Flix: dark-first, cinematic. System fonts only (no third-party requests from family devices). */
-:root { --pv-ease: cubic-bezier(.32,.72,0,1);
+:root { --pv-ease: cubic-bezier(.65,.05,.36,1); /* ease in AND out: the card gathers itself, glides, and settles */
   --bg: #090b0f; --bg-2: #0f1218; --surface: #151922; --surface-2: #1c212c; --line: rgba(255,255,255,.08);
   --fg: #f3f5f9; --dim: #98a2b5; --accent: #ff6b4a; --accent-2: #ff3d71; --accent-fg: #fff;
   --ok: #3ddc97; --warn: #ffb84a; --bad: #ff5c70; --shadow: 0 18px 50px rgba(0,0,0,.55);
@@ -1322,7 +1322,7 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    These selectors are CLASSES ONLY, deliberately: YouTube gives its iframe the id it was handed (#pvt), and one id
    selector outranks any chain of classes -- `.pv-stage #pvp { opacity: 0 }` used to outrank `.pv.live .pv-stage iframe
    { opacity: 1 }`, which is how a trailer that was really playing stayed invisible behind a black stage. */
-.tile { --pv-w: 448px; --pv-t: width .6s var(--pv-ease); transition: var(--pv-t); }
+.tile { --pv-w: 448px; --pv-t: width .9s var(--pv-ease); transition: var(--pv-t); }
 /* Grown, a card is a 16:9 box exactly as tall as a poster was: 448 x 252 is 16/9, and 252 is what the poster was, so the
    row's height never changes and the tiles beside it only shift sideways. A wide card is 16:9 to begin with, so it gets its
    own grown width and its own height (450 x 253) rather than the poster's. */
@@ -1355,8 +1355,57 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    tall as the card, centred on it: the video, letterboxed to the card's width, lands exactly on the card, and everything
    YouTube draws at the iframe's own edges is cropped away by the stage. */
 .pv-stage > * { position: absolute; left: 0; top: -100%; width: 100%; height: 300%; border: 0; pointer-events: none; opacity: 0; transition: opacity .25s ease; }
-/* It appears once the card has nearly finished opening, so the picture never stretches with the width. */
-.tile.pv-live .pv-stage > * { opacity: 1; transition: opacity .5s ease .35s; }
+/* It appears once it has played for a moment (see ytSettled in app.js), easing in as the glow bursts; leaving, it eases out
+   while the card starts to come back, and the player is torn down only once it is invisible. */
+.tile.pv-live .pv-stage > * { opacity: 1; transition: opacity .7s cubic-bezier(.45,0,.25,1) .1s; }
+.pv-stage.pv-gone > * { opacity: 0 !important; transition: opacity .38s cubic-bezier(.45,0,.55,1) !important; }
+/* ---------- the lead-up to a trailer ----------
+   No numbers: a light gathers round the poster's edge, a ring of colour turning slowly with a soft halo behind it. Its
+   pulses start faint and far apart and come quicker and brighter over the rest (--pv-rest, set from app.js), hold at full
+   while the trailer loads, then burst outward and vanish as the picture fades in. */
+@property --pv-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.pv-glow { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 3; transition: opacity .45s cubic-bezier(.45,0,.55,1); }
+.pv-glow > i { position: absolute; inset: -3px; border-radius: calc(var(--radius) + 3px); opacity: 0;
+  animation: pvCharge var(--pv-rest, 5s) linear forwards, pvBreathe 1.5s ease-in-out var(--pv-rest, 5s) infinite; will-change: opacity, transform; }
+/* the ring: a turning band of the accent colours, masked down to the edge */
+.pv-glow > i::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2.5px;
+  background: conic-gradient(from var(--pv-a), rgba(255,255,255,.0) 0deg, var(--accent) 50deg, #fff 95deg, var(--accent-2) 140deg, rgba(255,61,113,.15) 190deg, var(--accent-2) 235deg, #ffd2c4 275deg, var(--accent) 315deg, rgba(255,255,255,0) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: pvTurn 2.6s linear infinite; }
+/* the halo: soft light thrown outward from the edge, growing stronger over the rest */
+.pv-glow > i::after { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: .25;
+  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--accent) 75%, transparent), 0 0 24px 3px color-mix(in srgb, var(--accent-2) 40%, transparent), inset 0 0 16px color-mix(in srgb, var(--accent) 30%, transparent);
+  animation: pvRamp var(--pv-rest, 5s) cubic-bezier(.5,0,.75,0) forwards; }
+@keyframes pvTurn { to { --pv-a: 360deg; } }
+@keyframes pvRamp { to { opacity: 1; } }
+/* Pulses that come closer together and climb in brightness: a heartbeat quickening toward the moment it opens. */
+@keyframes pvCharge {
+  0% { opacity: 0; animation-timing-function: ease-in-out; }
+  16% { opacity: .38; animation-timing-function: ease-in-out; }
+  28% { opacity: .1; animation-timing-function: ease-in-out; }
+  43% { opacity: .55; animation-timing-function: ease-in-out; }
+  53% { opacity: .22; animation-timing-function: ease-in-out; }
+  65% { opacity: .74; animation-timing-function: ease-in-out; }
+  72% { opacity: .4; animation-timing-function: ease-in-out; }
+  81% { opacity: .9; animation-timing-function: ease-in-out; }
+  86% { opacity: .62; animation-timing-function: ease-in-out; }
+  93% { opacity: 1; transform: scale(1); }
+  100% { opacity: 1; transform: scale(1.006); }
+}
+@keyframes pvBreathe { 0%, 100% { opacity: 1; transform: scale(1.006); } 50% { opacity: .72; transform: scale(1); } }
+/* A press and hold on a phone has no rest to count down: the light comes up at once and breathes until the picture is ready. */
+.pv-glow.quick > i { animation: pvQuick .35s ease-out forwards, pvBreathe 1.5s ease-in-out .35s infinite; }
+.pv-glow.quick > i::after { animation: none; opacity: 1; }
+@keyframes pvQuick { from { opacity: 0; } to { opacity: 1; transform: scale(1.006); } }
+/* The pop: one bright flash that swells past the card's edge and dissolves as the trailer fades in. */
+.pv-glow.pop > i { animation: pvPop .85s cubic-bezier(.2,.7,.3,1) forwards; }
+.pv-glow.pop > i::after { animation: none; opacity: 1; }
+@keyframes pvPop {
+  0% { opacity: 1; transform: scale(1.006); filter: brightness(1); }
+  22% { opacity: 1; transform: scale(1.018); filter: brightness(1.8); }
+  100% { opacity: 0; transform: scale(1.045); filter: brightness(1.2); }
+}
+.pv-glow.out { opacity: 0; }
 @media (hover: hover) { .tile.pv-grow:hover .poster { transform: none; } }
 /* A grown card is showing a 16:9 picture: scaling it up 7% for the highlight would push it into the tile beside it and
    soften a trailer that is already the right size. */
@@ -1726,4 +1775,4 @@ html.native-video, html.native-video body, html.native-video main#app, html.nati
    width one: the card then snapped to size, and after the cascade's per-tile delay. Width is listed again, with no delay. */
 html .reveal.in .tile.rise, html.tv .reveal.in .tile.rise { transition: opacity .6s var(--ease-out), transform .7s var(--ease-out), width .6s var(--pv-ease); transition-delay: calc(var(--i, 0) * 50ms), calc(var(--i, 0) * 50ms), 0s; }
 html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
-@media (prefers-reduced-motion: reduce) { .tile, .qcard, html .reveal.in .tile.rise, html.tv .tile { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .tile, .qcard, html .reveal.in .tile.rise, html.tv .tile { transition: none; } .pv-glow { display: none; } }

@@ -387,9 +387,11 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (web != null) web.onResume();
-        if (BuildConfig.SELF_UPDATE) { // the Play build is updated by Play
+        if (BuildConfig.SELF_UPDATE) { // the sideload build updates itself from GitHub releases
             Updater.showPendingMessage(this);
             Updater.check(this);
+        } else { // the Play build asks Play, which installs a newer release from the testing track right away
+            PlayUpdates.check(this);
         }
     }
 

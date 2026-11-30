@@ -3,13 +3,23 @@ name: Build and publish container image
 # Flix's image, built from this repo and published to ghcr as
 # ghcr.io/viberific/flix:<version>. The app package that offers it on Umbrel
 # lives in the Autora app-store repo (blofstedt/Autora, blofstedt-flix/).
+#
+# A merge to main does not start this directly: release.yml gives the merge a
+# version nobody has had, tags it v<version> and starts this on that tag. Once
+# the image is pushed, the Umbrel app-store package is moved to it (version,
+# image tag and release notes), which is what makes Umbrel offer the update.
+# That step needs the repository secret AUTORA_TOKEN: a fine-grained token
+# with "Contents: read and write" on the app-store repo (the variable
+# AUTORA_REPO overrides which one; default blofstedt/Autora).
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -19,17 +29,23 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      AUTORA_TOKEN: ${{ secrets.AUTORA_TOKEN }}
+      AUTORA_REPO: ${{ vars.AUTORA_REPO || 'blofstedt/Autora' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the commits since the last release become the Umbrel release notes
 
       # A version already in the registry is a version nobody is offered: Umbrel
       # compares the version string, so an image rebuilt under the number it
-      # already had is not an update. That is how a finished branch sat
-      # unshipped -- the work was merged to main with the version left standing
-      # and both this build and the app-store build went green. Fail here
-      # instead, on the push that carries the unbumped version to main.
+      # already had is not an update (0.3.154 was published twice that way).
+      # release.yml picks an unused version for every merge; this catches a
+      # hand-started run on a branch that would overwrite a published image.
+      # n=10000: ghcr pages its tag list at 100, and this check used to read
+      # only the first page, so it never saw anything after 0.3.99.
       - name: The version must not already be published
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/v')
         run: |
           version="$(node -p "require('./package.json').version")"
           echo "package.json version: $version"
@@ -39,14 +55,14 @@ jobs:
             echo "::warning::could not reach ghcr to check whether $version is already published - allowing the build"
             exit 0
           fi
-          if ! tags="$(curl -fsS -H "Authorization: Bearer $token" https://ghcr.io/v2/viberific/flix/tags/list)"; then
+          if ! tags="$(curl -fsS -H "Authorization: Bearer $token" "https://ghcr.io/v2/viberific/flix/tags/list?n=10000")"; then
             echo "::warning::could not list the tags of viberific/flix - allowing the build"
             exit 0
           fi
           if echo "$tags" | python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in (json.load(sys.stdin).get("tags") or []) else 1)' "$version"; then
             echo "::error::ghcr.io/viberific/flix:$version already exists and package.json still says $version."
-            echo "Umbrel compares versions, so this build publishes nothing anyone is offered."
-            echo "Bump the version in package.json, and give the new version its releaseNotes in the app-store repo (blofstedt-flix/umbrel-app.yml), then push again."
+            echo "Umbrel compares versions, so this build would replace what people already have without offering it."
+            echo "Merge to main instead (release.yml picks a new version), or bump the version in package.json."
             exit 1
           fi
           echo "ghcr.io/viberific/flix:$version does not exist yet: this build publishes a new version."
@@ -87,3 +103,56 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max,ignore-error=true
+
+      # Umbrel offers an update only when the app-store package's version changes, and pulls the image tag named in
+      # its docker-compose.yml, so both move here -- after the image exists, or the update would fail with
+      # "manifest unknown". The release notes are this release's commit subjects.
+      - name: Offer it on Umbrel (app-store package)
+        if: startsWith(github.ref, 'refs/tags/v') && env.AUTORA_TOKEN != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          prev="$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)"
+          git log --no-merges --format=%s ${prev:+$prev..}HEAD | grep -vE '^Release [0-9]' | head -12 > "$RUNNER_TEMP/notes.txt" || true
+          git clone -q --depth 1 "https://x-access-token:${AUTORA_TOKEN}@github.com/${AUTORA_REPO}.git" "$RUNNER_TEMP/autora"
+          cd "$RUNNER_TEMP/autora"
+          python3 - "$VERSION" "$RUNNER_TEMP/notes.txt" <<'PY'
+          import re, sys, textwrap
+          version, notes_file = sys.argv[1], sys.argv[2]
+          lines = []
+          for raw in open(notes_file, encoding='utf-8').read().splitlines():
+              line = re.sub(r'^\d+\.\d+\.\d+:\s*', '', raw).strip()
+              if line:
+                  lines.append(line[:1].upper() + line[1:])
+          notes = '\n\n'.join(lines) or f'Flix {version}.'
+          app = open('blofstedt-flix/umbrel-app.yml', encoding='utf-8').read()
+          app = re.sub(r'(?m)^version: .*$', f'version: "{version}"', app, count=1)
+          block = 'releaseNotes: >-\n' + '\n\n'.join(textwrap.indent(textwrap.fill(p, 116), '  ') for p in notes.split('\n\n')) + '\n'
+          if re.search(r'(?m)^releaseNotes:', app):
+              app = re.sub(r'(?ms)^releaseNotes:.*?(?=^\S|\Z)', block, app, count=1)
+          else:
+              app = app.rstrip('\n') + '\n' + block
+          open('blofstedt-flix/umbrel-app.yml', 'w', encoding='utf-8').write(app)
+          comp = open('blofstedt-flix/docker-compose.yml', encoding='utf-8').read()
+          comp = re.sub(r'(?m)^version: .*$', f'version: "{version}"', comp, count=1)
+          comp, n = re.subn(r'ghcr\.io/viberific/flix:[^\s"\']+', f'ghcr.io/viberific/flix:{version}', comp)
+          if not n:
+              sys.exit('docker-compose.yml names no ghcr.io/viberific/flix image')
+          open('blofstedt-flix/docker-compose.yml', 'w', encoding='utf-8').write(comp)
+          PY
+          if git diff --quiet; then echo "The app-store package already offers $VERSION."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "Flix $VERSION"
+          for i in 1 2 3; do
+            git push -q origin HEAD && break
+            [ "$i" = 3 ] && { echo "::error::could not push Flix $VERSION to $AUTORA_REPO"; exit 1; }
+            sleep $((i * 5)); git pull -q --rebase origin HEAD
+          done
+          echo "::notice::Umbrel will now offer Flix $VERSION ($AUTORA_REPO)."
+
+      - name: No app-store token
+        if: startsWith(github.ref, 'refs/tags/v') && env.AUTORA_TOKEN == ''
+        run: |
+          echo "::warning::The image is published, but Umbrel will not offer it until blofstedt-flix/umbrel-app.yml and docker-compose.yml in ${AUTORA_REPO} say ${{ steps.version.outputs.version }}. Add the repository secret AUTORA_TOKEN (fine-grained token, Contents read/write on ${AUTORA_REPO}) to do this automatically."

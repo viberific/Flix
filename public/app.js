@@ -911,6 +911,24 @@ async function homeView(q, local = false) {
    the server's header) makes sure the browser sends the site's origin; these say the same thing inside the player's own
    parameters, as YouTube's player API asks, so a WebView or proxy that drops the header still names the site. */
 const ytIdentity = () => ({ origin: location.origin, widget_referrer: location.origin + '/' })
+/**
+ * Calls `done` once the player has really been playing for most of a second. Even with controls=0, YouTube draws its big
+ * play/pause mark over the first moments of a muted autoplay (and its spinner while that first frame buffers), so a picture
+ * revealed the instant it reports "playing" flashes that mark. Waiting until the clock has moved on is what keeps the home
+ * screen's trailers free of any of YouTube's controls. Where the player has no clock to ask, wall time stands in for it.
+ * Returns the function that stops waiting.
+ */
+function ytSettled(player, lastState, done, needS = 0.8) {
+  let t0 = null, w0 = null
+  const iv = setInterval(() => {
+    let s = lastState(), c = null
+    try { const ps = player?.getPlayerState?.(); if (typeof ps === 'number') s = ps; const ct = player?.getCurrentTime?.(); if (typeof ct === 'number') c = ct } catch { return }
+    if (s !== 1) { t0 = w0 = null; return }
+    if (c != null) { if (t0 == null) t0 = c; else if (c - t0 >= needS) { clearInterval(iv); done() } return }
+    if (w0 == null) w0 = Date.now(); else if (Date.now() - w0 >= needS * 1000) { clearInterval(iv); done() }
+  }, 100)
+  return () => clearInterval(iv)
+}
 /* ---------- the billboard's trailer ---------- */
 /**
  * A trailer that never plays leaves nothing behind: this is the one line per attempt in the device's own log, through the same
@@ -930,7 +948,7 @@ function trailerDiag(where, videoId, code, state) {
  */
 function heroTrailer(hero, seriesId) {
   if (!hero || rmq.matches || !bigScreen() || !store.get('previews', !isTv) || !navigator.onLine) return null
-  let dead = false, player = null, box = null, io = null, visible = true, shown = false, watch = null, timer = setTimeout(start, 5000), cur = null, last = null, said = false
+  let dead = false, player = null, box = null, io = null, visible = true, shown = false, settling = null, watch = null, timer = setTimeout(start, 5000), cur = null, last = null, said = false
   /** The player's own answer to "what were you doing", with the last state it reported as the fallback: a player that never
       got as far as reporting one has no getPlayerState to ask. */
   const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
@@ -955,7 +973,8 @@ function heroTrailer(hero, seriesId) {
         // The iframe is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (visible) e.target.playVideo() },
         // Only a picture that is really moving is shown; the still stays up through buffering and any error.
-        onStateChange: (e) => { last = e.data; if (e.data === 1) { clearTimeout(watch); watch = null; if (!shown) { shown = true; trailerStarted() } fade(true) } else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) } },
+        // It is shown only once it has played for a moment, so YouTube's play/pause mark is never seen (see ytSettled).
+        onStateChange: (e) => { last = e.data; if (e.data === 1) { if (shown) fade(true); else settling ??= ytSettled(player, () => last, () => { settling = null; clearTimeout(watch); watch = null; if (dead) return; shown = true; trailerStarted(); fade(true) }) } else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) } },
         onError: (e) => { say(e?.data); next() },
       } })
     // Off screen, it stops: nothing plays under the rows, and it picks up again when the billboard is back.
@@ -969,7 +988,7 @@ function heroTrailer(hero, seriesId) {
     watch = setTimeout(() => { if (!shown) { say(null); gone() } }, 15000)
   }
   const onVis = () => { try { document.hidden ? player?.pauseVideo?.() : visible && player?.playVideo?.() } catch { /* not ready */ } }
-  function gone() { clearTimeout(watch); watch = null; if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
+  function gone() { settling?.(); settling = null; clearTimeout(watch); watch = null; if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
   return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); gone() }
 }
 
@@ -1004,11 +1023,11 @@ function revealGrown(t) {
     const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 12
     const dx = b.right > r.right - pad ? b.right - r.right + pad : b.left < r.left + pad ? b.left - r.left - pad : 0
     if (dx) row.scrollBy({ left: dx, behavior: isTv || rmq.matches ? 'instant' : 'smooth' })
-  }, 520)
+  }, 940)
 }
 const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
 function tilePreviews() {
-  let timer = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false
+  let timer = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null
   const noTrailer = new Set()
   const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
   /** Back to the poster: the player goes first (its iframe is the thing being seen), then the card's own size. */
@@ -1016,37 +1035,62 @@ function tilePreviews() {
     clearTimeout(timer); timer = null
     clearTimeout(giveUp); giveUp = null
     seq++
-    try { player?.destroy?.() } catch { /* already gone */ }
-    player = null
-    if (stage) { stage.remove(); stage = null }
+    settling?.(); settling = null
+    dimGlow()
+    // The picture fades out while the card starts to come back, rather than vanishing a frame before it: the old player and
+    // its stage are let go of here (and lose the id the next one is made with), and are torn down once they are invisible.
+    const oldPlayer = player, oldStage = stage
+    player = null; stage = null
+    if (oldStage) {
+      oldStage.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
+      oldStage.classList.add('pv-gone')
+      setTimeout(() => { try { oldPlayer?.destroy?.() } catch { /* already gone */ } oldStage.remove() }, 420)
+    } else try { oldPlayer?.destroy?.() } catch { /* already gone */ }
     if (playing) { playing = false; trailerStopped() }
     const t = tile
     if (t) {
       t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row')
-      // The picture keeps the height it had until the width has finished coming back (.3s): given its 2:3 shape back at once,
+      // The picture keeps the height it had until the width has finished coming back (.9s): given its 2:3 shape back at once,
       // a card still 448 wide is 672 tall for a moment, and the row and everything under it bounced down and up again.
-      if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 640) }
+      if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 960) }
     }
   }
+  /**
+   * The lead-up: while you rest on a show, a light gathers round the edge of its poster -- slow, faint pulses that come
+   * quicker and brighter as the moment nears -- and once the trailer is really moving it bursts outward and is gone, as the
+   * picture takes its place. It is only lit where a trailer will be tried, and leaving puts it out gently.
+   */
+  const lightGlow = (t, quick) => {
+    const poster = $('.poster', t)
+    if (!poster) return
+    glow = document.createElement('span'); glow.className = 'pv-glow' + (quick ? ' quick' : ''); glow.setAttribute('aria-hidden', 'true')
+    glow.style.setProperty('--pv-rest', PREVIEW_REST_MS + 'ms')
+    glow.innerHTML = '<i></i>'
+    poster.append(glow)
+  }
+  const dimGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('out'); setTimeout(() => g.remove(), 500) }
+  const popGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('pop'); setTimeout(() => g.remove(), 900) }
   const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
   const arm = (t, now = false) => {
     if (t === tile && !now) return
     close(); tile = t
     const id = idOf(t)
     if (!id || noTrailer.has(id) || !allowed()) return
+    lightGlow(t, now)
     if (now) open(t, id, ++seq)
     else timer = setTimeout(() => open(t, id, ++seq), PREVIEW_REST_MS)
   }
   async function open(t, id, mine) {
-    if (!t.isConnected || !allowed()) return
+    const quit = () => { if (mine === seq) dimGlow() }
+    if (!t.isConnected || !allowed()) return quit()
     let ids
-    try { ids = (await api(`/api/trailer/${id}`)).ids } catch { return }
+    try { ids = (await api(`/api/trailer/${id}`)).ids } catch { return quit() }
     if (mine !== seq) return
-    if (!ids?.length) { noTrailer.add(id); return }
-    try { await ytApi() } catch { return }
+    if (!ids?.length) { noTrailer.add(id); return quit() }
+    try { await ytApi() } catch { return quit() }
     if (mine !== seq || !t.isConnected) return
     const poster = $('.poster', t)
-    if (!poster) return
+    if (!poster) return quit()
     stage = document.createElement('span'); stage.className = 'pv-stage'; stage.setAttribute('aria-hidden', 'true')
     stage.innerHTML = '<span id="pvt"></span>'
     poster.append(stage)
@@ -1067,14 +1111,15 @@ function tilePreviews() {
     /** One line per attempt, on the error YouTube reported or when the wait runs out with no picture (see trailerDiag). */
     const say = (code) => { if (said) return; said = true; trailerDiag('preview', cur, code, pstate()) }
     /** Nothing is revealed until the player says it is playing: buffering, refused embeds and a silent codec all look the same from here. */
-    const live = () => { clearTimeout(giveUp); giveUp = null; if (!playing) { playing = true; t.classList.add('pv-live'); trailerStarted() } }
+    const live = () => { settling = null; if (mine !== seq) return; clearTimeout(giveUp); giveUp = null; if (!playing) { playing = true; t.classList.add('pv-live'); popGlow(); trailerStarted() } }
     giveUp = setTimeout(() => { if (!t.classList.contains('pv-live')) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
     player = new YT.Player('pvt', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
-        onStateChange: (e) => { last = e.data; if (e.data === 1) live(); else if (e.data === 0) close() },
+        // Revealed only once it has played for a moment, so YouTube's play/pause mark never shows (see ytSettled).
+        onStateChange: (e) => { last = e.data; if (e.data === 1) { if (!playing) settling ??= ytSettled(player, () => last, live) } else if (e.data === 0) close() },
         onError: (e) => { say(e?.data); next() },
       } })
   }
