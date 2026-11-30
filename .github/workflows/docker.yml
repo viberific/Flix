@@ -2,7 +2,7 @@ name: Build and publish container image
 
 # Flix's image, built from this repo and published to ghcr as
 # ghcr.io/viberific/flix:<version>. The app package that offers it on Umbrel
-# lives in the Autora app-store repo (blofstedt/Autora, blofstedt-flix/).
+# lives in the Autora app-store repo (viberific/Autora, blofstedt-flix/).
 #
 # A merge to main does not start this directly: release.yml gives the merge a
 # version nobody has had, tags it v<version> and starts this on that tag. Once
@@ -10,7 +10,7 @@ name: Build and publish container image
 # image tag and release notes), which is what makes Umbrel offer the update.
 # That step needs the repository secret AUTORA_TOKEN: a fine-grained token
 # with "Contents: read and write" on the app-store repo (the variable
-# AUTORA_REPO overrides which one; default blofstedt/Autora).
+# AUTORA_REPO overrides which one; default viberific/Autora).
 
 on:
   pull_request:
@@ -31,7 +31,7 @@ jobs:
       packages: write
     env:
       AUTORA_TOKEN: ${{ secrets.AUTORA_TOKEN }}
-      AUTORA_REPO: ${{ vars.AUTORA_REPO || 'blofstedt/Autora' }}
+      AUTORA_REPO: ${{ vars.AUTORA_REPO || 'viberific/Autora' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,27 +119,51 @@ jobs:
           cd "$RUNNER_TEMP/autora"
           python3 - "$VERSION" "$RUNNER_TEMP/notes.txt" <<'PY'
           import re, sys, textwrap
+
           version, notes_file = sys.argv[1], sys.argv[2]
+          APP = 'blofstedt-flix/umbrel-app.yml'
+          COMP = 'blofstedt-flix/docker-compose.yml'
+
+          def semver(text):
+              return tuple(int(part) for part in text.strip().strip('"').split('.'))
+
           lines = []
           for raw in open(notes_file, encoding='utf-8').read().splitlines():
               line = re.sub(r'^\d+\.\d+\.\d+:\s*', '', raw).strip()
               if line:
                   lines.append(line[:1].upper() + line[1:])
           notes = '\n\n'.join(lines) or f'Flix {version}.'
-          app = open('blofstedt-flix/umbrel-app.yml', encoding='utf-8').read()
-          app = re.sub(r'(?m)^version: .*$', f'version: "{version}"', app, count=1)
+
+          app = open(APP, encoding='utf-8').read()
+          comp = open(COMP, encoding='utf-8').read()
+
+          # Only ever upward. Two releases can be building side by side and finish out of order, and the store serves
+          # every app on the box: it must never be moved back to a version older than the one it already offers.
+          offered = re.search(r'(?m)^version:\s*"?([0-9][0-9.]*)"?\s*$', app)
+          if offered and semver(offered.group(1)) >= semver(version):
+              print(f'{APP} already offers {offered.group(1)}, which is not older than {version}: leaving it alone.')
+              sys.exit(0)
+
           block = 'releaseNotes: >-\n' + '\n\n'.join(textwrap.indent(textwrap.fill(p, 116), '  ') for p in notes.split('\n\n')) + '\n'
+          app = re.sub(r'(?m)^version: .*$', f'version: "{version}"', app, count=1)
           if re.search(r'(?m)^releaseNotes:', app):
               app = re.sub(r'(?ms)^releaseNotes:.*?(?=^\S|\Z)', block, app, count=1)
           else:
               app = app.rstrip('\n') + '\n' + block
-          open('blofstedt-flix/umbrel-app.yml', 'w', encoding='utf-8').write(app)
-          comp = open('blofstedt-flix/docker-compose.yml', encoding='utf-8').read()
+
           comp = re.sub(r'(?m)^version: .*$', f'version: "{version}"', comp, count=1)
-          comp, n = re.subn(r'ghcr\.io/viberific/flix:[^\s"\']+', f'ghcr.io/viberific/flix:{version}', comp)
-          if not n:
-              sys.exit('docker-compose.yml names no ghcr.io/viberific/flix image')
-          open('blofstedt-flix/docker-compose.yml', 'w', encoding='utf-8').write(comp)
+          comp, replaced = re.subn(r'ghcr\.io/viberific/flix:[^\s"\']+', f'ghcr.io/viberific/flix:{version}', comp)
+          if not replaced:
+              sys.exit(f'{COMP} names no ghcr.io/viberific/flix image')
+
+          # Read both back before committing anything: a half-applied offer would leave the tile unable to update.
+          for path, text, want in ((APP, app, f'version: "{version}"'), (COMP, comp, f'ghcr.io/viberific/flix:{version}')):
+              if want not in text:
+                  sys.exit(f'{path} does not name {want} after the edit')
+              if not text.endswith('\n'):
+                  text += '\n'
+              open(path, 'w', encoding='utf-8').write(text)
+          print(f'{APP} and {COMP} now name {version}.')
           PY
           if git diff --quiet; then echo "The app-store package already offers $VERSION."; exit 0; fi
           git config user.name "github-actions[bot]"
