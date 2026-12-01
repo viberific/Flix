@@ -133,16 +133,17 @@ test('pressing and holding a show lifts its trailer out to the middle of the scr
   const p = await page()
   try {
     const before = (await state(p)).hash
-    await finger(p, await spot(p), 700)
+    await finger(p, await spot(p), 2300)
     await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 5000 })
     const s = await state(p)
     assert.ok(s.lifted && s.live, 'the trailer lifted out and is playing: ' + JSON.stringify(s))
     assert.equal(s.grown, false, 'the tile does not grow in its row on a phone (it wrapped onto a line of its own in a grid)')
     assert.equal(s.hash, before, 'letting go after a hold is not a tap: the show did not open')
     assert.deepEqual(s.errs, [])
-    // The next touch puts it away, as any touch does.
+    // A touch on the dimmed page around it puts it away.
     await finger(p, { x: 20, y: 20 }, 50)
     assert.equal((await state(p)).lifted, false, 'a touch elsewhere puts the trailer away')
+    assert.equal((await state(p)).hash, before, 'without opening anything')
   } finally { await p.context().close() }
 })
 
@@ -161,7 +162,7 @@ test('a finger that moves is a swipe, not a hold', { skip }, async () => {
   const p = await page()
   try {
     const at = await spot(p)
-    await finger(p, at, 700, { x: at.x - 120, y: at.y })
+    await finger(p, at, 2300, { x: at.x - 120, y: at.y })
     const s = await state(p)
     assert.equal(s.players, 0, 'no trailer for a swipe')
     assert.equal(s.grown, false)
@@ -185,10 +186,10 @@ test('a hold the phone itself cancels (its own long-press, or a drag of the pict
     const at = await spot(p)
     const cdp = await p.context().newCDPSession(p)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
-    // Android's long-press is 400 ms, before the hold's own 450: the browser takes the touch over and cancels it.
+    // Android's long-press is 400 ms, well before the two-second hold: the browser takes the touch over and cancels it.
     await p.waitForTimeout(400)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
-    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 5000 })
+    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 6000 })
     const s = await state(p)
     assert.ok(s.lifted && s.live, 'the trailer plays: ' + JSON.stringify(s))
     assert.equal(s.hash, before, 'and the show did not open')
@@ -210,7 +211,33 @@ test('a touch cancelled at once is not a hold', { skip }, async () => {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
     await p.waitForTimeout(60)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
-    await p.waitForTimeout(900)
+    await p.waitForTimeout(2600)
     assert.equal((await state(p)).players, 0, 'no trailer')
+  } finally { await p.context().close() }
+})
+
+test('a finger let go before two seconds is a tap: the show opens, no trailer', { skip }, async () => {
+  const p = await page()
+  try {
+    await finger(p, await spot(p), 1200)
+    await p.waitForTimeout(500)
+    const s = await state(p)
+    assert.match(s.hash, /series\/501/, 'opened: ' + s.hash)
+    assert.equal(s.players, 0, 'no trailer')
+  } finally { await p.context().close() }
+})
+
+test('tapping the trailer that is playing opens the show\'s page', { skip }, async () => {
+  const p = await page()
+  try {
+    await finger(p, await spot(p), 2300)
+    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 5000 })
+    await p.waitForTimeout(700)
+    const mid = await p.evaluate(() => { const b = document.querySelector('.pv-float > .pv-stage')!.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } })
+    await finger(p, mid, 60)
+    await p.waitForTimeout(300)
+    const s = await state(p)
+    assert.match(s.hash, /series\/501/, 'the show opened: ' + s.hash)
+    assert.equal(s.lifted, false, 'and the trailer is put away')
   } finally { await p.context().close() }
 })

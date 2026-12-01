@@ -36,7 +36,7 @@ const YT_STUB = `(() => {
     const api = { destroy() {}, getIframe: () => ifr, loadVideoById() {},
       mute() { snd.muted = true; snd.log.push(['mute']) }, unMute() { snd.muted = false; snd.log.push(['unMute']) },
       isMuted: () => snd.muted, getVolume: () => snd.vol, setVolume(v) { snd.vol = v; snd.log.push(['vol', v]) },
-      playVideo() { snd.log.push(['play']) }, pauseVideo() { snd.log.push(['pause']) } }
+      seekTo(s) { snd.log.push(['seek', s]) }, playVideo() { snd.log.push(['play']) }, pauseVideo() { snd.log.push(['pause']) } }
     ;(window.__ytPlayers ??= []).push({ el, snd })
     window.__ytLast = { opts, ifr }
     window.__ytLog.push({ id: el })
@@ -109,14 +109,16 @@ async function page(state = 1, opts: { reducedMotion?: 'reduce'; init?: string; 
 }
 const firstTile = (p: Page) => p.evaluate(() => {
   const t = document.querySelector(`#app .row-scroll .tile[data-s="501"], #app .row-scroll .tile[href="#/series/501"]`) as HTMLElement | null
-  if (t) t.focus()
+  if (t) { t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) }
   return !!t
 })
+/** The remote's OK, held down on the highlighted card (no key-up: it is still held). */
+const holdOk = (p: Page) => p.evaluate(() => { const t = document.activeElement as HTMLElement; t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
 /** Focus the card at the far end of the row, where growing it has to bring the row round. */
 const lastTile = (p: Page) => p.evaluate(() => {
   const tiles = [...document.querySelectorAll('#app .row-scroll .tile')] as HTMLElement[]
   const t = tiles[tiles.length - 1]
-  if (t) t.focus()
+  if (t) { t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) }
   return !!t
 })
 const snap = (p: Page) => p.evaluate(() => {
@@ -154,12 +156,12 @@ const snap = (p: Page) => p.evaluate(() => {
   }
 })
 
-test('the card waits five seconds, then grows in its own row to a 16:9 box as tall as the poster', { skip }, async () => {
+test('holding OK for two seconds pops the card open in its own row to a 16:9 box as tall as the poster', { skip }, async () => {
   const p = await page()
   try {
     assert.ok(await firstTile(p), 'a tile of the first row')
-    await p.waitForTimeout(3500)
-    assert.equal((await snap(p)).grown, false, 'nothing before the rest')
+    await p.waitForTimeout(1400)
+    assert.equal((await snap(p)).grown, false, 'nothing before the two seconds are up')
     const before = await snap(p)
     assert.equal(before.width, 168, 'a poster is 168 wide')
     assert.equal(before.posterH, 252, 'and its picture 252 tall (2/3)')
@@ -203,7 +205,7 @@ test('a wide card in the Queue grows to a 16:9 box of its own, not to a poster\'
       w.innerHTML = '<div class="row-scroll qgrid qwide"><div class="qcard wide" data-id="501"><button class="tile wide rise" data-s="501" data-season="1" data-label="S1E1"><div class="poster ph" style="--h:200"><img class="fade in" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><span class="wide-play"></span></div><div class="tt">Show 501</div><div class="ts">S1E1</div></button></div></div>'
       document.querySelector('#app')!.append(w)
       const t = w.querySelector('.tile') as HTMLElement
-      t.focus()
+      t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
       const r = t.getBoundingClientRect(), pr = t.querySelector('.poster') as HTMLElement
       return { w: Math.round(r.width), h: pr.offsetHeight }
     })
@@ -232,6 +234,7 @@ test('a plain Queue card (Ready to watch) grows to the same 16:9 box, not to a s
       document.querySelector('#app')!.prepend(w)
       ;(w.querySelector('.tile') as HTMLElement).focus()
     })
+    await holdOk(p)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
     await p.waitForTimeout(1000) // the card grows over .9s
     const s = await snap(p)
@@ -255,7 +258,7 @@ test('the picture is really shown once the player is playing, and the poster is 
   } finally { await p.close() }
 })
 
-test('it contracts to poster size when the trailer ends', { skip }, async () => {
+test('it snaps back to poster size when you leave it (Back)', { skip }, async () => {
   const p = await page(1)
   try {
     await firstTile(p)
@@ -264,7 +267,7 @@ test('it contracts to poster size when the trailer ends', { skip }, async () => 
     await p.waitForTimeout(400)
     const wide = await snap(p)
     assert.equal(wide.width, 448, 'grown first')
-    await p.evaluate(() => (window as any).__ytFire(0))
+    await p.keyboard.press('Escape')
     await p.waitForFunction(() => !document.activeElement?.classList.contains('pv-grow'), null, { timeout: 4000 })
     await p.waitForTimeout(500) // the width has .3s to come back
     const s = await snap(p)
@@ -289,13 +292,14 @@ test('a Queue card never changes the row\'s height while it grows or comes back 
       document.querySelector('#app')!.prepend(w)
       ;(w.querySelector('.tile') as HTMLElement).focus()
     })
+    await holdOk(p)
     const rowH = await p.evaluate(() => (document.querySelector('#app .qgrid') as HTMLElement).offsetHeight)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
     await p.waitForTimeout(500)
     // A string, not a function: tsx wraps named functions in a __name() helper the page does not have (see snap).
     const heights: number[] = await p.evaluate(`new Promise((done) => {
       const row = document.querySelector('#app .qgrid'), out = [], t0 = performance.now()
-      window.__ytFire(0)
+      document.dispatchEvent(new WheelEvent('wheel', { deltaY: 40 }))
       const tick = () => { out.push(row.offsetHeight, row.querySelector('.poster').offsetHeight); if (performance.now() - t0 < 700) requestAnimationFrame(tick); else done(out) }
       requestAnimationFrame(tick)
     })`)
@@ -458,8 +462,8 @@ test('leaving, the sound eases out with the picture, and the card waits for that
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
     await p.waitForTimeout(2300)
     const at = (await rowSound(p)).log.length
-    await p.evaluate(() => (window as any).__ytFire(0)) // the trailer ends
-    await p.waitForTimeout(120)
+    await p.keyboard.press('Escape') // put away
+    await p.waitForTimeout(60)
     assert.equal((await snap(p)).grown, true, 'still open while the trailer fades back to the poster')
     await p.waitForTimeout(700)
     assert.equal((await snap(p)).grown, false, 'then it comes back')
@@ -485,7 +489,7 @@ test('a browser that will not have sound yet: the trailer goes on silently inste
   } finally { await p.close() }
 })
 
-test('expanding glides over .9s and coming back is a softer .75s, for a Queue card too', { skip }, async () => {
+test('opening pops over .7s and coming back snaps in .32s, for a Queue card too', { skip }, async () => {
   const p = await page(1)
   try {
     const t = await p.evaluate(() => {
@@ -498,8 +502,8 @@ test('expanding glides over .9s and coming back is a softer .75s, for a Queue ca
       card.classList.add('pv-grow'); tile.classList.add('pv-grow')
       return { back, out: [card, tile].map((el) => getComputedStyle(el).transitionProperty + ' ' + getComputedStyle(el).transitionDuration) }
     })
-    assert.deepEqual(t.back, ['width 0.75s', 'width 0.75s'], 'coming back')
-    assert.deepEqual(t.out, ['width 0.9s', 'width 0.9s'], 'opening out')
+    assert.deepEqual(t.back, ['width 0.32s', 'width 0.32s'], 'coming back')
+    assert.deepEqual(t.out, ['width 0.7s', 'width 0.7s'], 'opening out')
   } finally { await p.close() }
 })
 
@@ -520,5 +524,57 @@ test('a row trailer starting sends the billboard\'s trailer quiet and paused, an
     await p.waitForTimeout(2200)
     const back = await heroSnd()
     assert.equal(back.muted, false); assert.equal(back.vol, 100, 'its sound swells back in')
+  } finally { await p.close() }
+})
+
+test('a trailer that reaches its end starts again rather than closing: it plays until it is left', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.evaluate(() => (window as any).__ytFire(0))
+    await p.waitForTimeout(600)
+    const s = await snap(p)
+    assert.equal(s.grown, true, 'still open')
+    assert.deepEqual((await rowSound(p)).log.slice(-2), [['seek', 0], ['play']], 'back to the start')
+  } finally { await p.close() }
+})
+
+test('OK let go before two seconds is an ordinary press: the show opens, no trailer', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForTimeout(500)
+    await p.evaluate(() => (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true })))
+    await p.waitForTimeout(400)
+    assert.match(await p.evaluate(() => location.hash), /series\/501/)
+    assert.equal(await p.evaluate(() => ((window as any).__ytLog || []).filter((x: any) => x.id === 'pvt').length), 0, 'no player')
+  } finally { await p.close() }
+})
+
+test('OK on the open trailer goes to the show\'s page', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.evaluate(() => (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true })))
+    await p.waitForTimeout(200)
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/, 'letting go of the hold does not open the show')
+    await p.keyboard.press('Enter')
+    await p.waitForTimeout(400)
+    assert.match(await p.evaluate(() => location.hash), /series\/501/)
+  } finally { await p.close() }
+})
+
+test('a mouse held on a show for two seconds opens its trailer too, and its click does not open the show', { skip }, async () => {
+  const p = await page(1)
+  try {
+    const b = await p.evaluate(() => { const t = document.querySelector('#app .row-scroll .tile') as HTMLElement; t.scrollIntoView({ block: 'center' }); const r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 3 } })
+    await p.mouse.move(b.x, b.y)
+    await p.mouse.down()
+    await p.waitForTimeout(2300)
+    await p.mouse.up()
+    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 8000 })
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/)
   } finally { await p.close() }
 })
