@@ -386,8 +386,9 @@ app.get('/api/series/:id', auth, async (req) => {
   let genres: string[] = []
   try { genres = JSON.parse(info.genres ?? '[]') } catch { /* none */ }
   const { trailer, ...rest } = info
-  // Checked trailers first (BTN's own link is only used while none are known: it can be private or removed). The player tries them in turn.
-  const trailerIds = d?.trailers.length ? d.trailers : [youtubeId(trailer) ?? youtubeId(d?.trailer)].filter((x): x is string => !!x)
+  // Checked trailers only, once the show has been looked up (BTN's own link can be private, removed, or another show's); its
+  // link is used only until then. The player tries them in turn.
+  const trailerIds = d ? d.trailers : [youtubeId(trailer)].filter((x): x is string => !!x)
   const trailerId = trailerIds[0] ?? null
   // Only episodes are exposed: sources are chosen server-side, and torrent_link (passkey!) never leaves the server.
   // Per-file progress: "ready to watch" means THIS episode's file is on disk in full, not that its release exists.
@@ -587,7 +588,7 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
   const d = getDetails(id)
   if (!d) void queueDetails(id).catch(() => {}) // found for next time
   const row = db.prepare('SELECT MAX(youtube_trailer) AS u FROM releases WHERE series_id = ?').get(id) as { u: string | null } | undefined
-  const ids = d?.trailers.length ? d.trailers : [youtubeId(row?.u) ?? youtubeId(d?.trailer)].filter((x): x is string => !!x)
+  const ids = d ? d.trailers : [youtubeId(row?.u)].filter((x): x is string => !!x) // BTN's own link only until the checked ones are known
   return { ids: ids.slice(0, 3) }
 })
 

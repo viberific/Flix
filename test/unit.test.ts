@@ -1614,3 +1614,18 @@ test('that order is remade only when the catalogue moves, not on every two-secon
   releasesChanged()
   assert.equal(latestBySeries().get(501), 500)
 })
+
+test('a trailer found by search or pasted on BTN is kept only when its title is this show\'s trailer', async () => {
+  const { trailerTitleFits: fits, bareName } = await import('../src/details.ts')
+  assert.equal(bareName('Doctor Who (2005)'), 'Doctor Who')
+  assert.equal(bareName('The Office (US)'), 'The Office')
+  assert.ok(fits('Severance — Official Trailer | Apple TV+', 'Severance', 2022))
+  assert.ok(fits('Succession Season 4 | Official Trailer | HBO', 'Succession', 2018))
+  assert.ok(fits('DARK | Official Trailer | Netflix', 'Dark', 2017))
+  assert.ok(fits('Shōgun | Official Trailer | FX', 'Shogun (2024)', 2024))
+  assert.ok(!fits('Dark Matter — Official Trailer | Apple TV+', 'Dark', 2017), 'another show whose name starts the same')
+  assert.ok(!fits('Office Space - Trailer', 'The Office (US)', 2005))
+  assert.ok(!fits('Doctor Who Season 1 Trailer (1963)', 'Doctor Who (2005)', 2005), 'an older show of the same name')
+  assert.ok(!fits('Industry Season 3 Trailer Reaction', 'Industry', 2020), 'a reaction, not the trailer')
+  assert.ok(!fits('Industry Season 3 | Episode 1 Clip', 'Industry', 2020), 'not a trailer at all')
+})

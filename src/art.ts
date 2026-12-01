@@ -136,7 +136,7 @@ const btnUrl = (seriesId: number, kind: 'poster' | 'banner'): string | null => {
 function trailerIdFor(seriesId: number): string | null {
   const r = db.prepare('SELECT MAX(youtube_trailer) AS u FROM releases WHERE series_id = ?').get(seriesId) as { u: string | null } | undefined
   const d = getDetails(seriesId)
-  return d?.trailers[0] ?? youtubeId(d?.trailer) ?? youtubeId(r?.u) // a checked trailer first: BTN's own link may be private
+  return d ? d.trailers[0] ?? null : youtubeId(r?.u) // the checked trailer once looked up: BTN's own link may be private or another show's
 }
 
 /** Where to try getting this picture from, best first. Later entries are only looked up when the earlier ones fail. */
