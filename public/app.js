@@ -930,6 +930,49 @@ function ytSettled(player, lastState, done, needS = 0.8) {
   }, 100)
   return () => clearInterval(iv)
 }
+/* ---------- a trailer's sound ----------
+ * Trailers play with their sound, but it never arrives all at once. Every trailer starts muted, because that is the only
+ * way any browser lets a video start on its own, and the volume then swells in from silence under the picture once the
+ * picture is showing (TRAILER_SOUND_IN_MS), easing up gently at first; leaving, it eases down while the picture fades
+ * (TRAILER_SOUND_OUT_MS). A browser that will not let this page make sound yet (nothing on it has been touched or
+ * clicked) pauses the video the moment it is unmuted: then it is muted again and carries on silently, never stopped.
+ * The TV app lets a page play sound without a press. */
+const TRAILER_SOUND_IN_MS = 1800, TRAILER_SOUND_OUT_MS = 420, TRAILER_VOLUME = 100
+/** Ease a YouTube player's volume from where it is to `to` (0-100) over `ms`. Rising, it starts slowly (the ear hears the
+    first steps most); falling, it slows into silence and mutes. Returns a function that stops it where it is. */
+function ytVolume(player, to, ms, done) {
+  let from = 0
+  try { from = player.isMuted() ? 0 : Number(player.getVolume()) || 0 } catch { /* not ready */ }
+  if (to > 0) try { player.setVolume(Math.round(from)); player.unMute() } catch { /* not ready */ }
+  const t0 = performance.now()
+  const iv = setInterval(() => {
+    const k = Math.min(1, (performance.now() - t0) / ms)
+    const e = to > from ? k * k * (3 - 2 * k) * k : 1 - (1 - k) * (1 - k)
+    try { player.setVolume(Math.round(from + (to - from) * e)) } catch { /* gone */ }
+    if (k >= 1) { clearInterval(iv); if (to <= 0) try { player.mute() } catch { /* gone */ } done?.() }
+  }, 40)
+  return () => clearInterval(iv)
+}
+/** The sound side of one trailer: up() swells it in, down() eases it out; refused() is asked of a pause that arrives just
+    after up(), and answers true (having muted and restarted it) when that pause was the browser refusing the sound. */
+function trailerSound(player) {
+  let stop = null, upAt = 0, refusedOnce = false
+  return {
+    up() { stop?.(); if (refusedOnce) return; upAt = Date.now(); stop = ytVolume(player, TRAILER_VOLUME, TRAILER_SOUND_IN_MS) },
+    down(ms = TRAILER_SOUND_OUT_MS, done) { stop?.(); upAt = 0; stop = ytVolume(player, 0, ms, done) },
+    refused() {
+      if (!upAt || Date.now() - upAt > 2500) return false
+      stop?.(); stop = null; upAt = 0; refusedOnce = true
+      try { player.mute(); player.playVideo() } catch { /* gone */ }
+      return true
+    },
+    cancel() { stop?.(); stop = null },
+  }
+}
+/** A row trailer coming on or going off (tilePreviews): the billboard's own trailer steps aside meanwhile, so two
+    soundtracks never play over each other. */
+const PREVIEW_EVENT = 'flix:preview'
+
 /* ---------- the billboard's trailer ---------- */
 /**
  * A trailer that never plays leaves nothing behind: this is the one line per attempt in the device's own log, through the same
@@ -954,7 +997,7 @@ function previewNote(why, show, more = {}) {
   try { api('/api/diag/client', { kind: 'trailer', area: 'trailer', ctx: { where: 'preview', why, show: Number(show) || null, tv: isTv, ...more } }).catch(() => {}) } catch { /* logging must never break the page */ }
 }
 /**
- * A few seconds after the billboard has been on screen, the show's trailer fades in behind the title -- muted, no controls,
+ * A few seconds after the billboard has been on screen, the show's trailer fades in behind the title -- its sound swelling in, no controls,
  * just the picture moving -- and fades back to the still when it ends. It runs only where there is a screen to watch from
  * (a television or a big window), never in a hidden tab, and it pauses whenever the billboard
  * scrolls out of view. It talks to YouTube (the privacy-friendly nocookie host), so it can be turned off per device on the
@@ -965,6 +1008,19 @@ const previewsOn = () => store.get('previews', true)
 function heroTrailer(hero, seriesId) {
   if (!hero || !bigScreen() || !previewsOn() || !navigator.onLine) return null
   let dead = false, player = null, box = null, io = null, visible = true, shown = false, settling = null, watch = null, timer = setTimeout(start, 5000), cur = null, last = null, said = false
+  let sound = null, aside = false
+  /** Whether it should be playing now: on screen, the tab in front, and no row trailer playing. */
+  const wanted = () => visible && !aside && !document.hidden
+  /** Play with its sound swelling in, or ease the sound out and then pause, as `wanted` says. */
+  const follow = () => {
+    if (!player) return
+    // Paused, the billboard goes back to its still rather than show a frozen frame (or YouTube's pause mark over one).
+    if (wanted()) { try { player.playVideo?.() } catch { /* not ready */ } if (shown) { fade(true); sound?.up() } }
+    else if (shown && sound) { fade(false); sound.down(TRAILER_SOUND_OUT_MS, () => { if (!wanted()) try { player?.pauseVideo?.() } catch { /* gone */ } }) }
+    else try { player.pauseVideo?.() } catch { /* not ready */ }
+  }
+  const onPreview = (e) => { aside = !!e.detail?.on; follow() }
+  document.addEventListener(PREVIEW_EVENT, onPreview)
   /** The player's own answer to "what were you doing", with the last state it reported as the fallback: a player that never
       got as far as reporting one has no getPlayerState to ask. */
   const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
@@ -990,25 +1046,32 @@ function heroTrailer(hero, seriesId) {
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The iframe is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
-        onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (visible) e.target.playVideo() },
+        onReady: (e) => { e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (wanted()) e.target.playVideo() },
         // Only a picture that is really moving is shown; the still stays up through buffering and any error.
         // It is shown only once it has played for a moment, so YouTube's play/pause mark is never seen (see ytSettled).
-        onStateChange: (e) => { last = e.data; if (e.data === 1) { if (shown) fade(true); else settling ??= ytSettled(player, () => last, () => { settling = null; clearTimeout(watch); watch = null; if (dead) return; shown = true; trailerStarted(); fade(true) }) } else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) } },
+        onStateChange: (e) => {
+          last = e.data
+          if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
+          if (e.data === 1) { if (shown) fade(true); else settling ??= ytSettled(player, () => last, () => { settling = null; clearTimeout(watch); watch = null; if (dead) return; shown = true; trailerStarted(); fade(true); if (wanted()) sound?.up() }) }
+          else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) }
+        },
         onError: (e) => { say(e?.data); next() },
       } })
-    // Off screen, it stops: nothing plays under the rows, and it picks up again when the billboard is back.
+    // Off screen, its sound eases out and it stops: nothing plays under the rows, and it picks up (sound swelling back in)
+    // when the billboard is back.
     io = new IntersectionObserver(([en]) => {
-      visible = en.isIntersecting && en.intersectionRatio > 0.35
-      try { if (visible) player.playVideo?.(); else player.pauseVideo?.() } catch { /* not ready yet */ }
+      const now = en.isIntersecting && en.intersectionRatio > 0.35
+      if (now === visible) return
+      visible = now; follow()
     }, { threshold: [0, 0.35, 0.6] })
     io.observe(hero)
     document.addEventListener('visibilitychange', onVis)
     // A player that has shown no picture is not going to: put it away rather than leave an invisible one running under the billboard.
     watch = setTimeout(() => { if (!shown) { say(null); gone() } }, 15000)
   }
-  const onVis = () => { try { document.hidden ? player?.pauseVideo?.() : visible && player?.playVideo?.() } catch { /* not ready */ } }
-  function gone() { settling?.(); settling = null; clearTimeout(watch); watch = null; hero.classList.remove('tr-on'); if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
-  return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); gone() }
+  const onVis = () => { if (document.hidden) { sound?.cancel(); try { player?.mute?.(); player?.pauseVideo?.() } catch { /* not ready */ } } else follow() }
+  function gone() { sound?.cancel(); sound = null; settling?.(); settling = null; clearTimeout(watch); watch = null; hero.classList.remove('tr-on'); if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
+  return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); document.removeEventListener(PREVIEW_EVENT, onPreview); gone() }
 }
 
 
@@ -1016,7 +1079,7 @@ function heroTrailer(hero, seriesId) {
 /**
  * Rest on a show for five seconds -- the mouse over its tile, or the remote's highlight on it -- and a light slowly gathers
  * round its poster; then, once the trailer is really moving, the tile itself grows to 16:9 where it stands and the picture
- * fades in, muted, with nothing of YouTube's drawn over it. It grows INSIDE its row: the tiles beside it move aside, nothing is
+ * fades in with its sound swelling up under it, nothing of YouTube's drawn over it. It grows INSIDE its row: the tiles beside it move aside, nothing is
  * covered, and the row makes the room. When the trailer ends, or YouTube will not play it, or the highlight leaves, the card
  * shrinks back to its poster and the artwork is what you see again -- there is never a black box, because the still is behind
  * the player and only a picture that is really moving is shown.
@@ -1059,10 +1122,14 @@ const trailerIdsOf = (id) => {
   return trailerIds.get(id)
 }
 function tilePreviews() {
-  let timer = null, pre = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null, showT = null, endWatch = null
+  let timer = null, pre = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null, showT = null, endWatch = null, sound = null
   const noTrailer = new Set()
+  /** How long the picture (and the sound with it) takes to go before the card starts to come back: leaving runs in order,
+      the trailer fading to the poster and then the card easing back to its size, so the video is never seen squeezed. */
+  const PREVIEW_OUT_MS = 340
   const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
-  /** Back to the poster: the picture fades out while the card eases back to its own size, and the player goes once unseen. */
+  /** Back to the poster: the sound eases out as the poster fades back over the picture, then the card eases back to its own
+      size; the player is torn down once it is unseen and silent. */
   const close = () => {
     clearTimeout(timer); timer = null
     clearTimeout(pre); pre = null
@@ -1074,20 +1141,24 @@ function tilePreviews() {
     dimGlow()
     // The old player and its stage are let go of here (and lose the id the next one is made with), and are torn down once
     // they are invisible.
-    const oldPlayer = player, oldStage = stage
-    player = null; stage = null
+    const oldPlayer = player, oldStage = stage, oldSound = sound, wasLive = playing
+    player = null; stage = null; sound = null
     if (oldStage) {
       oldStage.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
       oldStage.classList.add('pv-gone')
-      setTimeout(() => { try { oldPlayer?.destroy?.() } catch { /* already gone */ } oldStage.remove() }, 420)
+      if (wasLive) oldSound?.down(TRAILER_SOUND_OUT_MS); else oldSound?.cancel()
+      setTimeout(() => { oldSound?.cancel(); try { oldPlayer?.destroy?.() } catch { /* already gone */ } oldStage.remove() }, TRAILER_SOUND_OUT_MS + 80)
     } else try { oldPlayer?.destroy?.() } catch { /* already gone */ }
-    if (playing) { playing = false; trailerStopped() }
+    if (playing) { playing = false; trailerStopped(); document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: false } })) }
     const t = tile
-    if (t) shrink(t)
+    if (!t) return
+    clearTimeout(t._pvShrink)
+    if (wasLive) t._pvShrink = setTimeout(() => shrink(t), PREVIEW_OUT_MS); else shrink(t)
   }
   /** The card opens out to 16:9 where it stands; the tiles beside it move aside and the row keeps its height. */
   const grow = (t) => {
     const poster = $('.poster', t)
+    clearTimeout(t._pvShrink) // opened again before it had begun to come back: it simply stays open
     if (!poster || t.classList.contains('pv-grow')) return
     // A poster card holds the height it has now while it widens to 16:9 (see style.css), rather than dipping to a 16:9 box
     // of its old width first. A wide card is 16:9 already and keeps its shape.
@@ -1182,6 +1253,9 @@ function tilePreviews() {
         showT = null
         if (mine !== seq) return
         playing = true; t.classList.add('pv-live'); popGlow(); trailerStarted()
+        // The sound swells in under the picture as it fades up, and the billboard's trailer steps aside meanwhile.
+        sound?.up()
+        document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: true } }))
         // What YouTube says it is doing a few seconds in, the first time on this page: a trailer that "plays" without a
         // picture reads as the quality it chose, its clock and how much it has loaded, rather than as nothing at all.
         setTimeout(() => {
@@ -1200,12 +1274,13 @@ function tilePreviews() {
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
-        onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
+        onReady: (e) => { e.target.mute(); if (mine === seq) sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
         // Playing: the card opens out now, and the picture is revealed once it has played for a moment, so YouTube's
         // play/pause mark never shows (see ytSettled). Paused or ended: it is put away, so no mark is ever seen.
         onStateChange: (e) => {
           last = e.data
           if (mine !== seq) return
+          if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
           if (e.data === 1) { if (!grownAt) { grownAt = Date.now(); grow(t) } if (!playing) settling ??= ytSettled(player, () => last, live) }
           else if (e.data === 0 || (e.data === 2 && playing)) close()
         },

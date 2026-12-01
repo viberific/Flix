@@ -31,7 +31,13 @@ const YT_STUB = `(() => {
     const ifr = document.createElement('iframe')
     ifr.id = el
     if (host) host.replaceWith(ifr)
-    const api = { destroy() {}, mute() {}, playVideo() {}, getIframe: () => ifr, loadVideoById() {} }
+    // The sound, as Flix drives it: every mute, unmute, volume and play is written down, in order, per player.
+    const snd = { muted: true, vol: 100, log: [] }
+    const api = { destroy() {}, getIframe: () => ifr, loadVideoById() {},
+      mute() { snd.muted = true; snd.log.push(['mute']) }, unMute() { snd.muted = false; snd.log.push(['unMute']) },
+      isMuted: () => snd.muted, getVolume: () => snd.vol, setVolume(v) { snd.vol = v; snd.log.push(['vol', v]) },
+      playVideo() { snd.log.push(['play']) }, pauseVideo() { snd.log.push(['pause']) } }
+    ;(window.__ytPlayers ??= []).push({ el, snd })
     window.__ytLast = { opts, ifr }
     window.__ytLog.push({ id: el })
     if (window.__ytState === undefined) window.__ytState = 1
@@ -203,7 +209,7 @@ test('a wide card in the Queue grows to a 16:9 box of its own, not to a poster\'
     })
     assert.deepEqual(before, { w: 300, h: 169 }, 'a wide card is 300 x 169 to begin with')
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
-    await p.waitForTimeout(600)
+    await p.waitForTimeout(1000) // the card grows over .9s
     const s = await snap(p)
     assert.ok(s.grown, 'the wide card grows too')
     assert.equal(s.width, 450, 'its own width, 1.5 x 300')
@@ -227,7 +233,7 @@ test('a plain Queue card (Ready to watch) grows to the same 16:9 box, not to a s
       ;(w.querySelector('.tile') as HTMLElement).focus()
     })
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
-    await p.waitForTimeout(600)
+    await p.waitForTimeout(1000) // the card grows over .9s
     const s = await snap(p)
     const card = await p.evaluate(() => (document.activeElement!.parentElement as HTMLElement).offsetWidth)
     assert.equal(card, 448, 'the card itself is 448 wide')
@@ -420,5 +426,99 @@ test('the billboard trailer plays under its backdrop at full opacity, and the ba
       return { box: getComputedStyle(box).opacity, ifr: getComputedStyle(box.querySelector('iframe')!).opacity, bd: getComputedStyle(bd).opacity, under: !!(box.compareDocumentPosition(bd) & Node.DOCUMENT_POSITION_FOLLOWING) }
     })
     assert.deepEqual(s, { box: '1', ifr: '1', bd: '0', under: true })
+  } finally { await p.close() }
+})
+
+/** The sound log of the row trailer's player (#pvt), the last one made. */
+const rowSound = (p: Page) => p.evaluate(() => ((window as any).__ytPlayers as any[]).filter((x) => x.el === 'pvt').at(-1)?.snd)
+
+test('a trailer plays with its sound, swelling in from silence once the picture shows, never all at once', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.waitForTimeout(400)
+    const early = await rowSound(p)
+    assert.equal(early.muted, false, 'unmuted once the picture is up')
+    assert.ok(early.vol > 0 && early.vol < 40, `still quiet a moment in (${early.vol})`)
+    await p.waitForTimeout(1800)
+    const later = await rowSound(p)
+    assert.equal(later.vol, 100, 'full sound once the swell is over')
+    const vols = later.log.filter((x: any[]) => x[0] === 'vol').map((x: any[]) => x[1])
+    assert.ok(vols.length >= 10, `a gradual rise, not a jump (${vols.length} steps)`)
+    assert.ok(vols.every((v: number, i: number) => i === 0 || v >= vols[i - 1]), 'only ever rising')
+    assert.ok(later.log.findIndex((x: any[]) => x[0] === 'vol') < later.log.findIndex((x: any[]) => x[0] === 'unMute'), 'the volume is set to silence before it is unmuted')
+  } finally { await p.close() }
+})
+
+test('leaving, the sound eases out with the picture, and the card waits for that before it comes back', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.waitForTimeout(2300)
+    const at = (await rowSound(p)).log.length
+    await p.evaluate(() => (window as any).__ytFire(0)) // the trailer ends
+    await p.waitForTimeout(120)
+    assert.equal((await snap(p)).grown, true, 'still open while the trailer fades back to the poster')
+    await p.waitForTimeout(700)
+    assert.equal((await snap(p)).grown, false, 'then it comes back')
+    const out = (await rowSound(p)).log.slice(at)
+    const vols = out.filter((x: any[]) => x[0] === 'vol').map((x: any[]) => x[1])
+    assert.ok(vols.length >= 5 && vols.every((v: number, i: number) => i === 0 || v <= vols[i - 1]), `eased down, not cut (${vols.join(',')})`)
+    assert.deepEqual(out.at(-1), ['mute'], 'and silent at the end')
+  } finally { await p.close() }
+})
+
+test('a browser that will not have sound yet: the trailer goes on silently instead of stopping', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.waitForTimeout(150)
+    await p.evaluate(() => (window as any).__ytFire(2)) // what YouTube does when an unmuted autoplay is refused
+    await p.waitForTimeout(400)
+    const s = await snap(p)
+    assert.equal(s.live, true, 'still playing in its card')
+    const log = (await rowSound(p)).log
+    assert.deepEqual(log.slice(-2), [['mute'], ['play']], 'muted and started again')
+  } finally { await p.close() }
+})
+
+test('expanding glides over .9s and coming back is a softer .75s, for a Queue card too', { skip }, async () => {
+  const p = await page(1)
+  try {
+    const t = await p.evaluate(() => {
+      const w = document.createElement('div')
+      w.innerHTML = '<div class="row-scroll qgrid"><div class="qcard"><a class="tile" href="#/series/1"><div class="poster"></div></a></div></div>'
+      document.querySelector('#app')!.append(w)
+      const card = w.querySelector('.qcard') as HTMLElement, tile = w.querySelector('.tile') as HTMLElement
+      // No helper function in here (tsx wraps a named one in a __name() the page does not have).
+      const back = [card, tile].map((el) => getComputedStyle(el).transitionProperty + ' ' + getComputedStyle(el).transitionDuration)
+      card.classList.add('pv-grow'); tile.classList.add('pv-grow')
+      return { back, out: [card, tile].map((el) => getComputedStyle(el).transitionProperty + ' ' + getComputedStyle(el).transitionDuration) }
+    })
+    assert.deepEqual(t.back, ['width 0.75s', 'width 0.75s'], 'coming back')
+    assert.deepEqual(t.out, ['width 0.9s', 'width 0.9s'], 'opening out')
+  } finally { await p.close() }
+})
+
+test('a row trailer starting sends the billboard\'s trailer quiet and paused, and it comes back after', { skip }, async () => {
+  const p = await page(1, { hero: true })
+  try {
+    await p.waitForFunction(() => !!document.querySelector('.hero.tr-on'), null, { timeout: 15_000 })
+    await p.waitForTimeout(2000)
+    const heroSnd = () => p.evaluate(() => ((window as any).__ytPlayers as any[]).find((x) => x.el === 'htp')?.snd)
+    assert.equal((await heroSnd()).vol, 100, 'the billboard plays with its sound')
+    await p.evaluate(() => document.dispatchEvent(new CustomEvent('flix:preview', { detail: { on: true } })))
+    await p.waitForTimeout(600)
+    const aside = await heroSnd()
+    assert.equal(aside.muted, true, 'quiet while a row trailer plays')
+    assert.deepEqual(aside.log.at(-1), ['pause'], 'and paused')
+    assert.equal(await p.evaluate(() => document.querySelector('.hero')!.classList.contains('tr-on')), false, 'its still is back')
+    await p.evaluate(() => document.dispatchEvent(new CustomEvent('flix:preview', { detail: { on: false } })))
+    await p.waitForTimeout(2200)
+    const back = await heroSnd()
+    assert.equal(back.muted, false); assert.equal(back.vol, 100, 'its sound swells back in')
   } finally { await p.close() }
 })

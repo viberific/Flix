@@ -1340,7 +1340,14 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    These selectors are CLASSES ONLY, deliberately: YouTube gives its iframe the id it was handed (#pvt), and one id
    selector outranks any chain of classes -- `.pv-stage #pvp { opacity: 0 }` used to outrank `.pv.live .pv-stage iframe
    { opacity: 1 }`, which is how a trailer that was really playing stayed invisible behind a black stage. */
-.tile { --pv-w: 448px; --pv-t: width .9s var(--pv-ease); transition: var(--pv-t); }
+/* Opening out glides (.9s, easing in and out: the card gathers itself, glides and settles); coming back is a little quicker
+   and softer (.75s, a gentle ease) and starts only once the trailer has faded back to the poster (app.js). Each direction
+   takes the timing of the state it is going TO, so the two are set on the grown card and on everything else. Set on the
+   root, so the Queue's own card (which holds the tile, and carries the width) has them too: on the tile alone, the card's
+   var(--pv-t) was undefined and a Queue card jumped to its new width instead of growing. */
+:root { --pv-t: width .75s cubic-bezier(.4,0,.2,1); }
+.tile.pv-grow, .qcard.pv-grow { --pv-t: width .9s var(--pv-ease); }
+.tile { --pv-w: 448px; transition: var(--pv-t); }
 /* Grown, a card is a 16:9 box exactly as tall as a poster was: 448 x 252 is 16/9, and 252 is what the poster was, so the
    row's height never changes and the tiles beside it only shift sideways. A wide card is 16:9 to begin with, so it gets its
    own grown width and its own height (450 x 253) rather than the poster's. */
@@ -1784,6 +1791,6 @@ html.native-video, html.native-video body, html.native-video main#app, html.nati
 
 /* Rows that cascade in on scroll (.reveal) and the television give their tiles their own `transition`, which used to replace the
    width one: the card then snapped to size, and after the cascade's per-tile delay. Width is listed again, with no delay. */
-html .reveal.in .tile.rise, html.tv .reveal.in .tile.rise { transition: opacity .6s var(--ease-out), transform .7s var(--ease-out), width .6s var(--pv-ease); transition-delay: calc(var(--i, 0) * 50ms), calc(var(--i, 0) * 50ms), 0s; }
+html .reveal.in .tile.rise, html.tv .reveal.in .tile.rise { transition: opacity .6s var(--ease-out), transform .7s var(--ease-out), var(--pv-t); transition-delay: calc(var(--i, 0) * 50ms), calc(var(--i, 0) * 50ms), 0s; }
 html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
 @media (prefers-reduced-motion: reduce) { .tile, .qcard, html .reveal.in .tile.rise, html.tv .tile { transition: none; } .pv-glow { display: none; } }
