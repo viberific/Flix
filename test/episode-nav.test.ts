@@ -48,6 +48,7 @@ const INFO = {
 
 // Which /info answer is given, and the audio track each ask was for.
 let info: Record<string, unknown> = INFO
+let watch: Record<string, unknown> = WATCH
 const asked: number[] = []
 
 let server: Server | null = null, base = '', browser: Browser | null = null
@@ -65,8 +66,10 @@ before(async () => {
       if (p === '/api/home') return json({ sections: [], myList: [], ready: [], picked: [], because: null, hero: null, listIds: [] })
       if (p === '/api/continue') return json({ items: [] })
       if (p === '/api/leaving') return json({ items: [] })
-      if (p === '/api/watch') return json(WATCH)
-      if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: ['S01E01', 'S01E02', 'S01E03'].map((label) => ({ label, season: 1, available: true })) })
+      if (p === '/api/watch') return json(watch)
+      if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: ['S01E01', 'S01E02', 'S01E03'].map((label, i) => ({ label, season: 1, episode: i + 1, available: true,
+        still: `/api/still/5/1/${i + 1}`, overview: label === 'S01E03' ? 'The one where everything that was set up comes to a head, at last.' : null })) })
+      if (p.startsWith('/api/still/')) { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')) }
       if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) { const a = Number(url.searchParams.get('a') ?? 0); asked.push(a); return json({ ...info, audioIndex: a }) }
       if (/^\/api\/stream\/\d+\/\d+\/status$/.test(p)) return json({ fileProgress: 1, dlspeed: 0, seeds: 9, peers: 2, downloaded: 1, size: 1 })
       return json({})
@@ -93,9 +96,9 @@ before(async () => {
 after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
 
 /** Open the player and wait until the episode is really playing (the intro holds the picture for four seconds first). */
-async function playing(): Promise<Page> {
+async function playing(init = ''): Promise<Page> {
   const page = await browser!.newPage({ viewport: { width: 1920, height: 1080 }, userAgent: 'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36' })
-  await page.addInitScript({ content: MEDIA })
+  await page.addInitScript({ content: MEDIA + ';' + init })
   // Home first, then the episode: opening the app straight onto a deep page is a separate path (the app puts Home behind it
   // in the history), and this test is about the player, not the router.
   await page.goto(`${base}/`)
@@ -109,24 +112,23 @@ async function playing(): Promise<Page> {
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
 async function press(page: Page, k: string) { await page.keyboard.press(k); await page.waitForTimeout(120) }
 
-test('a remote reaches the previous and next episode pills', { skip }, async () => {
+test('a remote reaches the next-episode pill, and there is no previous-episode pill', { skip }, async () => {
   const page = await playing()
   try {
     await page.waitForFunction(() => !document.getElementById('peps')?.hidden, null, { timeout: 10_000 })
+    assert.equal(await page.$('#pl #peps .p-ep.prev'), null, 'going back an episode is the show page\'s job')
     await press(page, 'ArrowUp')
     assert.equal(await focused(page), 'ppp', 'up from the picture lands on play/pause')
     await press(page, 'ArrowUp')
     assert.equal(await focused(page), 'pnext', 'up again reaches the next-episode pill')
     await press(page, 'ArrowLeft')
-    assert.equal(await focused(page), 'pprev', 'left walks to the previous-episode pill')
-    await press(page, 'ArrowRight')
-    assert.equal(await focused(page), 'pnext')
+    assert.equal(await focused(page), 'pnext', 'with nothing beside it, left stays put')
     await press(page, 'ArrowDown')
     assert.equal(await focused(page), 'ppp', 'down comes back to play/pause')
     await press(page, 'ArrowLeft'); await press(page, 'ArrowLeft'); await press(page, 'ArrowLeft')
-    assert.equal(await focused(page), 'pbw', 'left along the bar stops at back-10, not inside the pills')
-    await press(page, 'ArrowUp'); await press(page, 'ArrowLeft'); await press(page, 'Enter')
-    await page.waitForFunction(() => location.hash === '#/play/5/1/S01E01', null, { timeout: 5000 })
+    assert.equal(await focused(page), 'pbw', 'left along the bar stops at back-10')
+    await press(page, 'ArrowUp'); await press(page, 'Enter')
+    await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
   } finally { await page.close() }
 })
 
@@ -191,5 +193,101 @@ test('Skip intro goes by itself once the intro is over', { skip }, async () => {
     await seek(page, 41)
     await page.waitForFunction(() => !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 4000 })
     await page.waitForFunction(() => (document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 10_000 })
+  } finally { await page.close(); info = INFO }
+})
+
+test('the Up next card shows the next episode\'s still and what it is about', { skip }, async () => {
+  const page = await playing()
+  try {
+    await seek(page, 1210)
+    await page.waitForSelector('#pl .p-next.has-still .p-next-still img.in', { timeout: 6000 })
+    assert.match(await page.$eval('#pl .p-next .p-next-o', (p) => p.textContent ?? ''), /comes to a head/)
+  } finally { await page.close() }
+})
+
+test('an episode opened partway says where it resumes, and Start over takes it back to the beginning', { skip }, async () => {
+  watch = { ...WATCH, position: 754 }
+  const page = await playing()
+  try {
+    await page.waitForFunction(() => !(document.getElementById('presume') as HTMLElement).hidden, null, { timeout: 5000 })
+    assert.equal(await page.$eval('#prt', (e) => e.textContent), 'Resuming from 12:34')
+    assert.equal(await focused(page), 'prgo', 'on a television Resume has the remote, so a stray OK changes nothing')
+    await page.waitForFunction(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime > 750, null, { timeout: 10_000 })
+    await press(page, 'ArrowRight')
+    assert.equal(await focused(page), 'prso', 'right walks to Start over')
+    await press(page, 'Enter')
+    const t = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
+    assert.ok(t < 2, `back at the start (${t})`)
+    await page.waitForFunction(() => (document.getElementById('presume') as HTMLElement).hidden, null, { timeout: 2000 })
+  } finally { await page.close(); watch = WATCH }
+})
+
+test('the resume card goes by itself a few seconds into the picture', { skip }, async () => {
+  watch = { ...WATCH, position: 300 }
+  const page = await playing()
+  try {
+    await page.waitForFunction(() => !(document.getElementById('presume') as HTMLElement).hidden, null, { timeout: 5000 })
+    await page.waitForFunction(() => (document.getElementById('presume') as HTMLElement).hidden, null, { timeout: 15_000 })
+    const t = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
+    assert.ok(t >= 300, `and it resumed (${t})`)
+  } finally { await page.close(); watch = WATCH }
+})
+
+test('a recap chapter gets Skip recap, then the intro after it gets Skip intro', { skip }, async () => {
+  info = { ...INFO, chapters: [{ start: 0, end: 45, title: 'Previously on' }, { start: 45, end: 1400, title: 'Episode' }], intro: { start: 50, end: 95 } }
+  const page = await playing()
+  try {
+    await seek(page, 3)
+    await page.waitForFunction(() => !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 4000 })
+    assert.match(await page.$eval('#pskip', (b) => b.textContent ?? ''), /Skip recap/)
+    await press(page, 'Enter')
+    const t = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
+    assert.ok(t >= 45 && t < 47, `past the recap (${t})`)
+    await page.waitForFunction(() => /Skip intro/.test(document.getElementById('pskip')!.textContent ?? '') && !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 10_000 })
+  } finally { await page.close(); info = INFO }
+})
+
+test('a show set to always skip its intro skips it, and Watch intro brings it back', { skip }, async () => {
+  info = { ...INFO, intro: { start: 40, end: 95 } }
+  const page = await playing(`localStorage.setItem('flix.autoskip', JSON.stringify({ 5: 1 }))`)
+  try {
+    await seek(page, 39)
+    await page.waitForFunction(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime >= 95, null, { timeout: 6000 })
+    await page.waitForFunction(() => /Watch intro/.test(document.getElementById('pskip')!.textContent ?? '') && !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 3000 })
+    await page.click('#pskip')
+    const t = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
+    assert.ok(t >= 40 && t < 42, `back to where it began (${t})`)
+    await page.waitForTimeout(1500)
+    const t2 = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
+    assert.ok(t2 < 90, `and left to play this time (${t2})`)
+  } finally { await page.close(); info = INFO }
+})
+
+test('skipping the intro in a second episode in a row offers to always skip it', { skip }, async () => {
+  info = { ...INFO, intro: { start: 40, end: 95 } }
+  const page = await playing(`localStorage.setItem('flix.skipruns', JSON.stringify({ 5: { n: 1, last: 'S01E01' } }))`)
+  try {
+    await seek(page, 41)
+    await page.waitForFunction(() => !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 4000 })
+    await press(page, 'Enter')
+    await page.waitForFunction(() => !(document.getElementById('pask') as HTMLElement).hidden, null, { timeout: 3000 })
+    assert.match(await page.$eval('#pakt', (e) => e.textContent ?? ''), /Always skip the intro of Test Show\?/)
+    assert.equal(await focused(page), 'paky')
+    await press(page, 'Enter')
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('flix.autoskip') || '{}')), { 5: 1 })
+  } finally { await page.close(); info = INFO }
+})
+
+test('after ten episodes that started themselves, the next one asks "Still watching?" first', { skip }, async () => {
+  info = { ...INFO, creditsFrom: 'print' }
+  const page = await playing(`localStorage.setItem('flix.stillAfter', '0')`) // the same check, reached without ten real episodes
+  try {
+    await seek(page, 1206)
+    await page.waitForFunction(() => !(document.getElementById('pstill') as HTMLElement).hidden, null, { timeout: 25_000 })
+    assert.equal(await page.evaluate(() => location.hash), '#/play/5/1/S01E02', 'nothing more opened by itself')
+    assert.match(await page.$eval('#pstt', (e) => e.textContent ?? ''), /Still watching Test Show\?/)
+    assert.equal(await focused(page), 'pstg')
+    await press(page, 'Enter')
+    await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
   } finally { await page.close(); info = INFO }
 })

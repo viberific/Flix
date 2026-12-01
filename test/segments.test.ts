@@ -109,3 +109,13 @@ test('through ffmpeg: two episodes find their intro and credits to within a seco
   assert.equal(segmentsFor(1, 0, da + 60).creditsAt, null, 'a file whose length changed is not trusted with old markers')
   assert.equal(segmentsNeedWork(1, 0), false, 'found both: not compared again')
 })
+
+test('an episode is compared with its neighbours first: the one before, then the one after, then outwards', async () => {
+  const { nearestFirst } = await import('../src/extras.ts')
+  // Episode 4, with 5 not on the box yet: 3 (just before), then 2, then 6, 1, 7 -- by distance, the earlier of two as near.
+  const eps = [1, 2, 3, 6, 7, null].map((episode, i) => ({ episode, same: i % 2, id: i }))
+  assert.deepEqual(nearestFirst(4, eps).map((e) => e.episode), [3, 2, 6, 1, 7, null])
+  assert.deepEqual(nearestFirst(5, eps).map((e) => e.episode), [6, 3, 7, 2, 1, null], 'from 5: 6 (one after) is nearer than 3 (two before)')
+  assert.deepEqual(nearestFirst(4, [{ episode: 3, same: 0 }, { episode: 5, same: 0 }, { episode: 3, same: 1 }]).map((e) => [e.episode, e.same]), [[3, 1], [3, 0], [5, 0]],
+    'the one before first, and the same release first among copies of it')
+})

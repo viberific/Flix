@@ -79,20 +79,23 @@ export async function planExtras() {
 }
 
 /**
- * Other finished episodes of the same show and season, to be compared with this one: files of the same release first (a
- * season pack's other episodes share its encode), then other releases of that season someone has played or fetched.
+ * Other finished episodes of the same show and season, to be compared with this one: the NEAREST episodes first -- the one
+ * before, then the one after, then outwards -- because a show that shortens its title sequence mid-season, or changes its
+ * closing music, still matches its neighbours. Among episodes as near, a file of the same release (a season pack's other
+ * episodes share its encode) before one from another release.
  */
 async function partnersOf(t: number, f: number): Promise<Array<{ t: number; f: number; source: string; duration: number }>> {
-  const me = db.prepare(`SELECT r.series_id, COALESCE(pf.season, r.season) AS season FROM releases r LEFT JOIN pack_files pf ON pf.torrent_id = r.torrent_id AND pf.idx = ?
-    WHERE r.torrent_id = ?`).get(f, t) as { series_id: number | null; season: number | null } | undefined
+  const me = db.prepare(`SELECT r.series_id, COALESCE(pf.season, r.season) AS season, COALESCE(pf.episode, r.episode) AS episode FROM releases r
+    LEFT JOIN pack_files pf ON pf.torrent_id = r.torrent_id AND pf.idx = ? WHERE r.torrent_id = ?`).get(f, t) as { series_id: number | null; season: number | null; episode: number | null } | undefined
   if (!me?.series_id) return []
-  const siblings = db.prepare('SELECT torrent_id AS t, idx AS f FROM pack_files WHERE torrent_id = ? AND idx != ? AND (season IS ? OR ? IS NULL) ORDER BY episode').all(t, f, me.season, me.season) as { t: number; f: number }[]
-  const others = db.prepare(`SELECT DISTINCT i.torrent_id AS t, i.file_index AS f FROM interests i JOIN releases r ON r.torrent_id = i.torrent_id
+  type C = { t: number; f: number; episode: number | null; same: number }
+  const siblings = db.prepare('SELECT torrent_id AS t, idx AS f, episode, 1 AS same FROM pack_files WHERE torrent_id = ? AND idx != ? AND (season IS ? OR ? IS NULL)').all(t, f, me.season, me.season) as C[]
+  const others = db.prepare(`SELECT DISTINCT i.torrent_id AS t, i.file_index AS f, COALESCE(pf.episode, r.episode) AS episode, 0 AS same FROM interests i JOIN releases r ON r.torrent_id = i.torrent_id
     LEFT JOIN pack_files pf ON pf.torrent_id = i.torrent_id AND pf.idx = i.file_index
-    WHERE r.series_id = ? AND COALESCE(pf.season, r.season) IS ? AND NOT (i.torrent_id = ? AND i.file_index = ?)`).all(me.series_id, me.season, t, f) as { t: number; f: number }[]
+    WHERE r.series_id = ? AND COALESCE(pf.season, r.season) IS ? AND NOT (i.torrent_id = ? AND i.file_index = ?)`).all(me.series_id, me.season, t, f) as C[]
   const out: Array<{ t: number; f: number; source: string; duration: number }> = []
   const seen = new Set<string>()
-  for (const c of [...siblings, ...others]) {
+  for (const c of nearestFirst(me.episode, [...siblings, ...others])) {
     if (out.length >= MAX_PARTNERS) break
     const key = `${c.t}:${c.f}`
     if (seen.has(key)) continue
@@ -104,6 +107,13 @@ async function partnersOf(t: number, f: number): Promise<Array<{ t: number; f: n
     if (p?.duration) out.push({ t: c.t, f: c.f, source, duration: p.duration })
   }
   return out
+}
+
+/** Episodes in the order they are worth comparing with episode `mine`: the one before, the one after, the one before that,
+    and so on; the same release first where two are as near; episodes with no number last. Exported for its test. */
+export function nearestFirst<T extends { episode: number | null; same: number }>(mine: number | null, xs: T[]): T[] {
+  const dist = (x: T) => (mine == null || x.episode == null ? 1e6 : Math.abs(x.episode - mine) * 2 - (x.episode < mine ? 1 : 0))
+  return [...xs].sort((a, b) => dist(a) - dist(b) || b.same - a.same)
 }
 
 export function startExtrasPlanner() {

@@ -288,6 +288,23 @@ html.tv .disc-lb { font-size: 13px; }
 .p-stats { font-size: 12px; color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; }
 .p-stats[hidden] { display: none; }
 .ring { width: 46px; height: 46px; border-radius: 50%; border: 3px solid rgba(255,255,255,.18); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+/* Resume, or start over: a small glass card at the bottom centre, over the loading screen (which is z-index 4) and for
+   the first seconds of the picture. It rises in and fades away by itself; its buttons are the player's own. */
+.p-resume { position: absolute; z-index: 7; left: 50%; bottom: max(64px, calc(env(safe-area-inset-bottom, 0px) + 40px)); translate: -50% 0;
+  display: flex; align-items: center; gap: 18px; padding: 12px 12px 12px 22px; border-radius: 18px; color: #fff; max-width: calc(100vw - 32px);
+  background: rgba(18,20,27,.72); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 18px 50px rgba(0,0,0,.5);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); animation: resumeIn .5s cubic-bezier(.16,1,.3,1) both; transition: opacity .3s ease, translate .3s ease; }
+.p-resume[hidden] { display: none; }
+.p-resume > span { font-size: 15px; font-weight: 600; white-space: nowrap; color: rgba(255,255,255,.88); }
+.p-resume .actions { display: flex; gap: 8px; }
+.p-resume .btn { padding: 9px 16px; }
+.p-resume .btn svg { width: 16px; height: 16px; }
+.p-resume.out { opacity: 0; translate: -50% 8px; pointer-events: none; }
+@keyframes resumeIn { from { opacity: 0; translate: -50% 10px; } to { opacity: 1; translate: -50% 0; } }
+@media (max-width: 520px) { .p-resume { flex-direction: column; align-items: stretch; gap: 10px; padding: 14px; text-align: center; } .p-resume .btn { flex: 1; } }
+html.tv .p-resume { background: rgba(18,20,27,.94); }
+html.tv .p-resume .btn:focus { box-shadow: 0 0 0 3px var(--fg); }
+@media (prefers-reduced-motion: reduce) { .p-resume { animation: none; transition: none; } }
 /* Skip intro: a pill of the player's glass at the bottom right, where streaming services put it, above the control bar's
    reach. It eases in a few pixels up as the title sequence starts and away again as it ends; on a television it holds the
    remote's focus, shown by the same white ring as every other control there. */
@@ -302,6 +319,9 @@ html.tv .disc-lb { font-size: 13px; }
 .p-skip:hover, .p-skip:focus-visible { background: rgba(255,255,255,.92); color: #0b0d14; outline: none; }
 .p-skip:active { transform: scale(.96); }
 .p-skip.out { opacity: 0; translate: 0 6px; pointer-events: none; }
+/* "Watch intro" after an automatic skip: the same pill, its arrow pointing back the way it came. */
+.p-skip.back svg { order: -1; transform: rotate(180deg); }
+.p-skip.back { padding: 12px 22px 12px 18px; }
 @keyframes skipIn { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
 html.tv .p-skip { right: 48px; transform-origin: right center; background: rgba(18,20,27,.9); font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
 html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: 0 0 0 3px var(--fg); transform: scale(1.06); outline: none; }
@@ -363,6 +383,16 @@ html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-s
    right edge, and the fade lifts once the row is scrolled to its end. */
 .p-info-c.more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
 .p-next small { color: rgba(255,255,255,.65); } .p-next b { display: block; font-size: 20px; margin: 2px 0 14px; } .p-next .actions { display: flex; gap: 10px; }
+/* The richer card: the next episode's still across the top (16:9), and two lines of what it is
+   about under its title. The still fades in as it arrives; one that never does takes the space it had with it. */
+.p-next.has-still { width: min(380px, calc(100vw - 36px)); padding-top: 12px; }
+.p-next-still { position: relative; aspect-ratio: 16 / 9; margin: 0 -6px 14px; border-radius: 10px; overflow: hidden; background: rgba(255,255,255,.06); }
+.p-next-still img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .5s ease; }
+.p-next-still img.in { opacity: 1; }
+.p-next b:has(+ .p-next-o) { margin-bottom: 6px; }
+.p-next-o { margin: 0 0 14px; font-size: 13px; line-height: 1.45; color: rgba(255,255,255,.72); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* A short screen (a phone on its side) keeps the plain card: the still would push it up over the picture. */
+@media (max-height: 560px) { .p-next-still, .p-next-o { display: none; } .p-next.has-still { width: min(340px, calc(100vw - 36px)); padding-top: 18px; } }
 .p-next .btn { padding: 10px 16px; flex: 1; }
 
 /* ---------- Flix's own player bar ----------
@@ -1119,6 +1149,8 @@ html.tv .skel { animation-duration: 1.8s; }
 .prefrow { display: flex; gap: 14px; align-items: flex-start; max-width: 70ch; cursor: pointer; line-height: 1.45; }
 .prefrow input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); flex: none; }
 .prefrow b { color: var(--fg); }
+#pautoskip { align-items: center; justify-content: space-between; cursor: default; }
+#pautoskip .btn { flex: none; padding: 8px 16px; }
 
 /* The grey play button a WebView draws on a video that has no picture yet (its default poster) must never show through the
    moment the logo lifts: the video has an empty poster of its own, and its native start button is hidden outright. */
@@ -1758,16 +1790,13 @@ form.person .rcell, form.person > * { padding-left: 0; grid-column: auto; grid-r
 .p-eps[hidden] { display: none; }
 .p-btn.p-ep { width: auto; height: 44px; border-radius: 99px; display: inline-flex; align-items: center; gap: 9px; font: 600 14px/1.15 inherit; font-family: inherit; opacity: 1; }
 .p-btn.p-ep svg { width: 18px; height: 18px; flex: none; }
-.p-btn.p-ep.prev { padding: 0 16px 0 12px; border: 1px solid rgba(255,255,255,.24); background: rgba(10,12,16,.45); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: rgba(255,255,255,.92); }
 .p-btn.p-ep.next { padding: 0 12px 0 18px; background: #fff; color: #111; max-width: min(340px, 60vw); }
 .p-btn.p-ep.next:hover { background: #f0f1f4; }
-.p-btn.p-ep.prev:hover { background: rgba(255,255,255,.14); }
 .p-ep-t { display: flex; flex-direction: column; gap: 2px; text-align: left; min-width: 0; }
 .p-ep-t small { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #5b6170; }
 .p-ep-t b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .p-btn.p-ep:disabled { opacity: .38; cursor: default; }
 .p-btn.p-ep:focus-visible, html.tv .p-btn.p-ep:focus { transform: scale(1.06); outline: 3px solid var(--accent); outline-offset: 3px; }
-html.tv .p-btn.p-ep.prev:focus { background: #fff; color: #111; }
 /* Play / pause: a solid white circle, the one thing on the bar that is never missed. */
 .p-btn.big { background: #fff; color: #111; backdrop-filter: none; opacity: 1; }
 .p-btn.big:hover { background: #f0f1f4; }

@@ -1725,6 +1725,15 @@ async function seriesView(id) {
   }
 }
 
+/* ---------- still watching? ----------
+   Up next moves on by itself, and a viewer who has fallen asleep would have it open episode after episode all night --
+   each one not on the box yet fetched from BTN and held to its seeding rules. So episodes that started themselves are
+   counted, and any key, click or touch at all sets the count back to nothing; after ten in a row with nobody touching
+   anything, the eleventh asks first. */
+const STILL_WATCHING_AFTER = 10
+let autoRun = 0
+for (const ev of ['keydown', 'pointerdown', 'touchstart', 'wheel']) addEventListener(ev, () => { autoRun = 0 }, { capture: true, passive: true })
+
 /* ---------- player ---------- */
 /** One language however the file spells it: "en", "eng" and "English" are the same track language. */
 const AUDIO_LANG = { en: 'eng', english: 'eng', ja: 'jpn', japanese: 'jpn', jp: 'jpn', es: 'spa', spanish: 'spa', fr: 'fre', fra: 'fre', french: 'fre', de: 'ger', deu: 'ger', german: 'ger', it: 'ita', ko: 'kor', kr: 'kor', zh: 'chi', zho: 'chi', pt: 'por', ru: 'rus' }
@@ -1787,7 +1796,6 @@ const qAsk = () => { const s = qSetting(); return s === 'auto' ? autoQuality : s
 
 /** "S01E03" reads as "E03" in a short note, the way it is said out loud; anything else is left alone. */
 const ICON = {
-  prevEp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14"/><path d="M18 6 9 12l9 6z" fill="currentColor"/></svg>',
   nextEp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 5v14"/><path d="M6 6l9 6-9 6z" fill="currentColor"/></svg>',
   back10: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">10</text></svg>',
   fwd10: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">10</text></svg>',
@@ -1878,12 +1886,15 @@ function playView(seriesId, season, label) {
         <span class="chip" id="q" style="color:#fff;border-color:rgba(255,255,255,.3)" hidden></span></div>
       <div id="vw"></div>
         <button class="p-skip" id="pskip" hidden>Skip intro ${I.next}</button>
+        <div class="p-resume p-still" id="pstill" hidden><span id="pstt"></span><div class="actions"><button class="btn primary" id="pstg">${I.play} Continue</button><button class="btn" id="pstn">Stop</button></div></div>
+        <div class="p-resume p-ask" id="pask" hidden><span id="pakt"></span><div class="actions"><button class="btn primary" id="paky">Always skip</button><button class="btn" id="pakn">Not now</button></div></div>
+        <div class="p-resume" id="presume" hidden><span id="prt"></span><div class="actions"><button class="btn primary" id="prgo">${I.play} Resume</button><button class="btn" id="prso">Start over</button></div></div>
         <div class="p-info" id="pinfo" hidden><span class="p-info-show" id="pis"></span><div class="p-info-h"><b id="pit"></b><span class="p-info-rate" id="pir" hidden></span></div><p class="p-info-m" id="pim" hidden></p><p class="p-info-o" id="pio" hidden></p><div class="p-info-c" id="pic" hidden></div></div>
         <div class="p-spin" id="pspin" hidden aria-hidden="true"><i class="ring"></i></div>
         <div class="p-ctl" id="pctl">
           ${isCar ? `<div class="p-title"><b id="pt">${esc(label)}</b><span id="pe"></span></div>` : ''}
           ${isCar ? '<div class="p-sync" id="psync"><span>Sound delay</span><button class="p-btn" id="psyncm" aria-label="Show the picture sooner">−</button><b id="psyncv"></b><button class="p-btn" id="psyncp" aria-label="Hold the picture back longer">+</button></div>' : ''}
-          ${isCar ? '' : `<div class="p-eps" id="peps" hidden><button class="p-btn p-ep prev" id="pprev" aria-label="Previous episode">${ICON.prevEp}<span></span></button><button class="p-btn p-ep next" id="pnext" aria-label="Next episode"><span class="p-ep-t"><small>Next episode</small><b></b></span>${ICON.nextEp}</button></div>`}
+          ${isCar ? '' : `<div class="p-eps" id="peps" hidden><button class="p-btn p-ep next" id="pnext" aria-label="Next episode"><span class="p-ep-t"><small>Next episode</small><b></b></span>${ICON.nextEp}</button></div>`}
           <div class="p-seek" id="pseek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="p-tip" id="ptip" hidden><i class="p-tipshot" id="ptipimg" aria-hidden="true"></i><b id="ptipt">0:00</b></div><div class="p-rail"><i class="p-have" id="phave"></i><i class="p-buf" id="pbuf"></i><i class="p-fill" id="pprog"></i><i class="p-dot" id="pdot"></i></div></div>
           <div class="p-row"><div class="p-l"><span class="p-time" id="ptime">0:00</span><span class="p-ends" id="pends"></span></div>
             <div class="p-c"><button class="p-btn" id="pbw" aria-label="Back 10 seconds">${ICON.back10}</button><button class="p-btn big" id="ppp" aria-label="Play">${ICON.play}</button><button class="p-btn" id="pfw" aria-label="Forward 10 seconds">${ICON.fwd10}</button></div>
@@ -2139,9 +2150,9 @@ function playView(seriesId, season, label) {
       }
       // While the up-next box is up its two buttons are what a remote is pointed at, so left and right walk between them
       // instead of seeking the picture. Enter and OK already work, because the button has the focus.
-      if ((k === 'ArrowLeft' || k === 'ArrowRight') && e.target.closest?.('.p-next')) {
+      if ((k === 'ArrowLeft' || k === 'ArrowRight') && e.target.closest?.('.p-next, .p-resume')) {
         e.preventDefault()
-        const b = [...e.target.closest('.p-next').querySelectorAll('button')]
+        const b = [...e.target.closest('.p-next, .p-resume').querySelectorAll('button')]
         const i = b.indexOf(e.target)
         if (b.length) b[(Math.max(0, i) + (k === 'ArrowRight' ? 1 : -1) + b.length) % b.length].focus()
         return
@@ -2400,12 +2411,18 @@ function playView(seriesId, season, label) {
       pic.onscroll()
     }
     function wirePlayer() {
+      $('#prgo').onclick = closeResume
+      $('#prso').onclick = startOver
       // Skip intro: straight to where the title sequence ends, as a seek of the viewer's own (it is theirs from here).
       $('#pskip').onclick = () => {
-        const i = introSpanNow
+        // "Watch intro" after an automatic skip: back to where it began, and left alone for the rest of this episode.
+        if (autoSkipped) { const s = autoSkipped.span; autoSkipped = null; introWanted = true; $('#pskip').classList.remove('back'); clog('skip', {}, { what: 'watch-intro' }); setT(s.start); skipUp = null; syncSkip(); return }
+        const i = skipUp
         if (!i || !v) return
-        clog('skipintro', {}, { from: Math.round(v.currentTime), to: Math.round(i.end), how: info?.chapters?.some((c) => INTRO_RE.test(String(c.title).trim())) ? 'chapter' : 'print' })
+        clog('skip', {}, { what: i.kind, from: Math.round(v.currentTime), to: Math.round(i.end), how: i.kind === 'recap' || info?.chapters?.some((c) => INTRO_RE.test(String(c.title).trim())) ? 'chapter' : 'print' })
+        noteSkip(i.kind)
         setT(i.end)
+        skipUp = { ...i, pressed: true } // passed by a press, not sat through (see introSat)
         syncSkip()
       }
       const bar = $('#pseek')
@@ -2551,33 +2568,29 @@ function playView(seriesId, season, label) {
       fillEpisodeButtons()
     }
     /**
-     * Previous and next episode, above the bar on the right: a quiet pill naming the one before, a white one naming the one
-     * after. Next is the server's own choice (play.next, the same one Up next offers) when it has one, else the following
-     * playable episode in the show's order. Either end of the show greys its button out rather than hiding it, so nothing
-     * moves between episodes. Moving on keeps the place in this episode (it is not marked watched) and replaces it in the
-     * history, so Back still goes to the show.
+     * Next episode, above the bar on the right: a white pill naming the one after. (There was a previous-episode pill beside
+     * it; going back an episode is the show page's job, and the pill was one more thing in the remote's way.) Next is the
+     * server's own choice (play.next, the same one Up next offers) when it has one, else the following playable episode in
+     * the show's order. At the end of the show it greys out rather than going, so nothing moves between episodes. Moving on
+     * keeps the place in this episode (it is not marked watched) and replaces it in the history, so Back still goes to the show.
      */
     function fillEpisodeButtons() {
       const box = $('#peps'); if (!box || !meta?.episodes?.length || !play) return
       const list = meta.episodes.filter((e) => e.available)
       const here = meta.episodes.findIndex((e) => e.label === play.title && (e.season ?? null) === (season === 'x' ? null : +season))
-      const prev = here > 0 ? [...meta.episodes.slice(0, here)].reverse().find((e) => e.available) : null
       const after = here >= 0 ? meta.episodes.slice(here + 1).find((e) => e.available) : null
       const next = play.next ? meta.episodes.find((e) => e.label === play.next.label && (e.season ?? null) === (play.next.season ?? null)) ?? { ...play.next, available: true } : after
       box.hidden = list.length < 2
       const name = (e) => `${epShort(e)}${e.title ? ' · ' + e.title : ''}`
-      const pb = $('#pprev'), nb = $('#pnext')
-      pb.disabled = !prev; $('span', pb).textContent = prev ? epShort(prev) : 'First episode'
-      pb.setAttribute('aria-label', prev ? `Previous episode: ${name(prev)}` : 'No previous episode')
+      const nb = $('#pnext')
       nb.disabled = !next; $('b', nb).textContent = next ? name(next) : 'Last episode'
       nb.setAttribute('aria-label', next ? `Next episode: ${name(next)}` : 'No next episode')
-      const to = (e) => async () => {
-        if (!e) return
-        closeWhy = `${e === prev ? 'previous' : 'next'} episode button`; clog('nav', {}, { via: e === prev ? 'prev' : 'next', to: e.label })
+      nb.onclick = async () => {
+        if (!next) return
+        closeWhy = 'next episode button'; clog('nav', {}, { via: 'next', to: next.label })
         await Promise.race([report(), new Promise((res) => setTimeout(res, 1200))])
-        location.replace(`#/play/${seriesId}/${e.season ?? 'x'}/${encodeURIComponent(e.label)}`)
+        location.replace(`#/play/${seriesId}/${next.season ?? 'x'}/${encodeURIComponent(next.label)}`)
       }
-      pb.onclick = to(prev); nb.onclick = to(next)
     }
     addEventListener('keydown', key)
     // The app was in the background and has been brought back to the front. Android keeps the page exactly as it was, and
@@ -2658,7 +2671,7 @@ function playView(seriesId, season, label) {
       // Nothing about the old file carries over to the new one. Its "on the box" share kept the bar (and the drag-to-seek
       // that a whole file allows) at the old file's level, the old poll kept running beside the new one's, and its credits
       // moment could bring up "Up next" in the middle of the new copy, which is cut differently.
-      haveFrac = 0; stuckRetried = false; creditAt = null; creditDur = -1; creditFrom = null; creditChecked = 0; prefetched = false; introSpanNow = null; if (skipUp) { skipUp = false; const sb = $('#pskip'); if (sb) sb.hidden = true }
+      haveFrac = 0; stuckRetried = false; creditAt = null; creditDur = -1; creditFrom = null; creditChecked = 0; prefetched = false; skipNow = []; introWanted = false; autoSkipped = null; if (skipUp) { skipUp = null; const sb = $('#pskip'); if (sb) sb.hidden = true }
       // A new source is a new file, so the box goes and its countdown with it: leaving the interval running would send the
       // viewer to the next episode while the episode they are watching is still being fetched.
       clearInterval(cdT); upNextBox = null
@@ -2785,6 +2798,8 @@ function playView(seriesId, season, label) {
         // What the server holds for this file, read fresh as the episode is opened: the resume condition that outranks
         // whatever startAt the caller passed (see resumeTarget in attach).
         savedPos = Number(play.position) > 5 ? Number(play.position) : 0
+        startOverAsked = false
+        if (savedPos > 30) offerResume(savedPos)
         $('#pt').textContent = play.seriesName || label; $('#pe').textContent = label + (play.episodeTitle ? ' · ' + play.episodeTitle : '')
         $('#rep').hidden = false
         fillEpisodeButtons()
@@ -2816,7 +2831,7 @@ function playView(seriesId, season, label) {
       const got = await api(`${base}/info${q ? '?' + q : ''}`)
       if (seq !== infoSeq || !alive) return
       info = got
-      introSpanNow = introSpan(info) // where the Skip intro button belongs in this file (a new source can differ)
+      skipNow = skipSpans(info) // where the skip button belongs in this file (a new source can differ)
       clog('info', {}, { ms: Date.now() - infoAskedAt, asked: q.replace(/cv=[^&]*/, '').slice(0, 60), seekable: !!got.seekable, converting: !!got.converting, qualities: got.qualities ?? [], subs: (got.subs ?? []).length, audioTracks: (got.audio ?? []).length })
       // The audio language chosen on this device wins over the file's default track, and with no choice made yet that is
       // English: an anime release's first track is usually Japanese, with the English dub second. Subtitles stay on either way.
@@ -2927,7 +2942,7 @@ function playView(seriesId, season, label) {
        * frame, a recovery whose swap zeroed the clock). Behind the live clock it is ignored, not applied.
        */
       const resumeTarget = () => {
-        const at = resumePoint({ clock: v && v.currentTime, held, saved: savedPos, asked: startAt })
+        const at = resumePoint({ clock: v && v.currentTime, held, saved: savedPos, asked: startOverAsked ? 0 : startAt })
         return at > 1 ? at : 0
       }
       if (!v) {
@@ -3024,6 +3039,7 @@ function playView(seriesId, season, label) {
           // desktop and the moment is a whole minute wide, so this is answered on a throttle rather than on every tick.
           const now = Date.now()
           syncSkip()
+          syncResume()
           if (now - creditChecked > 1000) {
             creditChecked = now
             const m = creditMoment(info, v)
@@ -3392,21 +3408,115 @@ function playView(seriesId, season, label) {
       if (!s || !(s.end - s.start >= 8) || (dur && s.end > dur / 2)) return null
       return { start: Math.max(0, s.start), end: s.end }
     }
-    /** Whether the button is up at `t`: from the intro's first second until three seconds before it ends, where skipping
-        it would save nothing. */
-    const skipShows = (intro, t) => !!intro && t >= intro.start && t < intro.end - 3
+    // "Previously on" is different in every episode, so nothing the episodes share can find it: only a chapter named for it.
+    const RECAP_RE = /^(recap|previously|previously on\b.*|last time\b.*)$/i
+    /** Where this episode's recap is, from a chapter named for it, or null. */
+    function recapSpan(info) {
+      const ch = info?.chapters?.find((c) => RECAP_RE.test(String(c.title).trim()) && c.end > c.start)
+      const dur = Number(info?.duration) || 0
+      if (!ch || !(ch.end - ch.start >= 8) || (dur && ch.end > dur / 2)) return null
+      return { start: Math.max(0, ch.start), end: ch.end }
+    }
+    /** What the skip button can skip in this file, in order: the recap, then the intro. */
+    const skipSpans = (info) => [['recap', recapSpan(info)], ['intro', introSpan(info)]].filter(([, s]) => s).map(([kind, s]) => ({ kind, ...s }))
+    /** Whether the button is up at `t`: from a span's first second until three seconds before it ends, where skipping it
+        would save nothing. */
+    const skipShows = (span, t) => !!span && t >= span.start && t < span.end - 3
     /* intro-end */
-    let introSpanNow = null, skipUp = false
+    /* ---------- resume, or start over ----------
+       An episode opened partway through says so, with a way back to its start: "Resuming from 23:14", Resume and Start
+       over, over the loading screen and for eight seconds of the picture, then gone by itself. It never waits on an
+       answer -- the episode resumes either way. On a television Resume has the remote, so an OK pressed out of habit
+       changes nothing. */
+    let startOverAsked = false, resumeSince = 0
+    function offerResume(at) {
+      const box = $('#presume')
+      if (!box) return
+      $('#prt').textContent = `Resuming from ${fmtT(at)}`
+      box.hidden = false; box.classList.remove('out'); resumeSince = 0
+      if (isTv) $('#prgo').focus({ preventScroll: true })
+    }
+    function closeResume() {
+      const box = $('#presume')
+      if (!box || box.hidden || box.classList.contains('out')) return
+      const had = box.contains(document.activeElement)
+      box.classList.add('out')
+      setTimeout(() => { box.hidden = true }, 320)
+      if (had) (pl.tabIndex >= 0 ? pl : document.body).focus?.({ preventScroll: true })
+    }
+    /** Eight seconds after the picture is up, the offer goes by itself. */
+    function syncResume() {
+      if ($('#presume')?.hidden || !started || holding) return
+      if (!resumeSince) resumeSince = Date.now()
+      else if (Date.now() - resumeSince > 8000) closeResume()
+    }
+    function startOver() {
+      clog('startover', {}, { from: Math.round(savedPos || held || v?.currentTime || 0) })
+      startOverAsked = true; savedPos = 0; held = 0; resumeOwed = 0
+      if (v && (v.currentSrc || v.getAttribute('src'))) setT(0)
+      closeResume()
+    }
+    /* ---------- always skip the intro (per show, on this device) ----------
+       Pressing Skip intro in two different episodes of a show in a row offers to do it from now on. Said yes to, the intro
+       is skipped as it starts, and the button stays a few seconds as "Watch intro" for the time it is wanted after all.
+       "Not now" is remembered too, so the question is asked once per show. The list lives on the Profile page. */
+    const autoSkip = () => store.get('autoskip', {}) // { [seriesId]: 1 always skip, 0 declined }
+    let askedHere = false, introWanted = false, autoSkipped = null
+    function noteSkip(kind) {
+      if (kind !== 'intro') return
+      const runs = store.get('skipruns', {}), r = runs[seriesId] ?? { n: 0, last: null }
+      if (r.last === label) return // the same episode twice is one press
+      r.n += 1; r.last = label; runs[seriesId] = r; store.set('skipruns', runs)
+      if (r.n >= 2 && autoSkip()[seriesId] == null && !askedHere) askAutoSkip()
+    }
+    /** An intro played through without a press: the run of skips is broken. */
+    function introSat() { const runs = store.get('skipruns', {}); if (runs[seriesId]) { delete runs[seriesId]; store.set('skipruns', runs) } }
+    function askAutoSkip() {
+      const box = $('#pask'); if (!box) return
+      askedHere = true
+      $('#pakt').textContent = `Always skip the intro of ${play?.seriesName || 'this show'}?`
+      box.hidden = false; box.classList.remove('out')
+      if (isTv) $('#paky').focus({ preventScroll: true })
+      const done = (answer) => {
+        clearTimeout(box._t)
+        if (answer != null) { const a = autoSkip(); a[seriesId] = answer; store.set('autoskip', a); clog('autoskip', {}, { on: !!answer }) }
+        const had = box.contains(document.activeElement)
+        box.classList.add('out'); setTimeout(() => { box.hidden = true }, 320)
+        if (had) (pl.tabIndex >= 0 ? pl : document.body).focus?.({ preventScroll: true })
+      }
+      $('#paky').onclick = () => done(1)
+      $('#pakn').onclick = () => done(0)
+      box._t = setTimeout(() => done(null), 12_000) // unanswered: asked again another day, never assumed
+    }
+    let skipNow = [], skipUp = null
     /** Put the Skip intro button up or away for where the picture is now. On a television it takes the remote's focus as
         it appears (one press of OK skips, as on a streaming service) unless the viewer is already on the control bar, and
         hands it back to the picture as it goes. */
     function syncSkip() {
       const b = $('#pskip')
       if (!b) return
-      const up = !!(v && started && !holding && skipShows(introSpanNow, v.currentTime))
-      if (up === skipUp) return
-      skipUp = up
-      if (up) {
+      const t = v?.currentTime ?? 0
+      const span = v && started && !holding ? skipNow.find((s) => skipShows(s, t)) ?? null : null
+      // Skipped by itself (see autoSkip): the button stays six seconds as "Watch intro", then goes like any other.
+      if (autoSkipped) {
+        if (Date.now() - autoSkipped.at < 6000 && !span) { if (b.hidden) { b.firstChild.textContent = 'Watch intro '; b.classList.add('back'); b.hidden = false; b.classList.remove('out') } return }
+        autoSkipped = null; b.classList.remove('back')
+        if (!span) { b.classList.add('out'); setTimeout(() => { if (!skipUp && !autoSkipped) b.hidden = true }, 300); skipUp = null; return }
+      }
+      if (span?.kind === 'intro' && !introWanted && autoSkip()[seriesId] === 1 && span !== skipUp) {
+        clog('skip', {}, { what: 'intro', from: Math.round(t), to: Math.round(span.end), how: 'always' })
+        autoSkipped = { at: Date.now(), span }
+        setT(span.end)
+        return
+      }
+      // The intro ran past its end with nobody pressing Skip: the run of skips for "always skip" starts again.
+      if (!span && skipUp?.kind === 'intro' && !skipUp.pressed && t >= skipUp.end - 3.5 && t < skipUp.end + 10) introSat()
+      if (span === skipUp) return
+      const was = skipUp
+      skipUp = span
+      if (span) {
+        b.firstChild.textContent = span.kind === 'recap' ? 'Skip recap ' : 'Skip intro '
+        if (was) return // straight from the recap into the intro: same button, new words, focus kept
         b.hidden = false; b.classList.remove('out')
         const a = document.activeElement
         if (isTv && (!a || a === document.body || a === pl || !a.closest?.('#pctl, .p-menu, .p-next, #peps, #top'))) b.focus({ preventScroll: true })
@@ -3439,8 +3549,12 @@ function playView(seriesId, season, label) {
       // twelve seconds a cold one spends waiting for its first bytes. Fire and forget: this box must never wait on it.
       api('/api/warm', { seriesId: +seriesId, season: season === 'x' ? null : +season, label }).catch(() => {})
       const nx = play.next, target = `#/play/${seriesId}/${nx.season ?? 'x'}/${encodeURIComponent(nx.label)}`
-      const box = document.createElement('div'); box.className = 'p-next'
-      box.innerHTML = `<small>Up next</small><b>${esc(nx.label)}${nx.title ? ' · ' + esc(nx.title) : ''}</b><div class="actions"><button class="btn primary" id="nn">${I.play} Play now</button><button class="btn" id="nc">Not now</button></div><div class="cd"><i id="cdb"></i></div>`
+      // The episode as the show page knows it (meta, loaded with the player): its still and the first lines of what it is
+      // about, so the card says what comes next rather than only its number. Without them it is the plain card as before.
+      const known = meta?.episodes?.find((e) => e.label === nx.label && (e.season ?? null) === (nx.season ?? null))
+      const still = known?.still, about = known?.overview
+      const box = document.createElement('div'); box.className = 'p-next' + (still ? ' has-still' : '')
+      box.innerHTML = `${still ? `<div class="p-next-still"><img alt="" src="${esc(still)}" onload="this.classList.add('in')" onerror="this.closest('.p-next').classList.remove('has-still');this.parentElement.remove()"></div>` : ''}<small>Up next</small><b>${esc(nx.label)}${nx.title ? ' · ' + esc(nx.title) : ''}</b>${about ? `<p class="p-next-o">${esc(about)}</p>` : ''}<div class="actions"><button class="btn primary" id="nn">${I.play} Play now</button><button class="btn" id="nc">Not now</button></div><div class="cd"><i id="cdb"></i></div>`
       pl.appendChild(box)
       upNextBox = box
       // The box comes up when the credits are thought to begin, but the countdown does not start until the file itself is
@@ -3463,6 +3577,11 @@ function playView(seriesId, season, label) {
       let moving = false
       const onward = async () => {
         if (moving) return
+        // The countdown ran out on its own: one more episode nobody asked for. Past ten in a row, ask first.
+        if (left <= 0) {
+          if (autoRun >= Number(store.get('stillAfter', STILL_WATCHING_AFTER))) { stillWatching(); return } // stillAfter: a test's way in
+          autoRun++
+        }
         moving = true
         closeWhy = left <= 0 ? 'up next countdown' : 'up next play now'; clog('nav', {}, { via: left <= 0 ? 'countdown' : 'upnext', to: nx.label })
         clearInterval(cdT)
@@ -3504,6 +3623,20 @@ function playView(seriesId, season, label) {
       const dismiss = () => { upNextMuted = true; cancel() }
       $('#nn').onclick = onward
       $('#nc').onclick = dismiss
+      /** Ten episodes have started themselves: the box makes way for the question, and nothing more opens until it is
+          answered. Continue carries on (and pressing it starts the count again); Stop goes back to the show. */
+      function stillWatching() {
+        clearInterval(cdT)
+        clog('stillwatching', {}, { after: autoRun })
+        upNextMuted = true // the credits check must not bring the box (and its countdown) straight back
+        cancel()
+        const q = $('#pstill'); if (!q) return
+        $('#pstt').textContent = `Still watching ${play?.seriesName || ''}?`.replace(' ?', '?')
+        q.hidden = false; q.classList.remove('out')
+        if (isTv || !document.activeElement || document.activeElement === document.body || document.activeElement === pl) $('#pstg').focus({ preventScroll: true })
+        $('#pstg').onclick = () => { autoRun = 0; q.classList.add('out'); setTimeout(() => { q.hidden = true }, 320); clog('nav', {}, { via: 'stillwatching', to: nx.label }); moving = true; report(true); location.replace(target) }
+        $('#pstn').onclick = () => { q.hidden = true; closeWhy = 'still watching: stop'; leavePlayer() }
+      }
       // A remote needs something to land on, so on a television Play now takes the focus. A computer keeps what it was
       // doing: taking the focus off the seek bar, a field being typed into or a button already pressed would drop it.
       const a = document.activeElement
@@ -4761,6 +4894,7 @@ function profileView() {
       <h2 class="sec">On this device</h2>
       <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds (on a phone, press and hold it). They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
+      ${(() => { const n = Object.values(store.get('autoskip', {})).filter((x) => x === 1).length; return n ? `<div class="prefrow" id="pautoskip"><span><b>Skipping intros</b><span class="dim"> automatically for ${n} show${n === 1 ? '' : 's'} on this device.</span></span><button class="btn" id="pautostop" type="button">Stop</button></div>` : '' })()}
       <h2 class="sec">Name</h2>
       <form id="nform" class="pform"><input class="field" name="name" value="${esc(me.name)}" autocomplete="username" maxlength="32" required><button class="btn">Save name</button><div class="err" id="nerr" role="alert"></div></form>
       <h2 class="sec">Password</h2>
@@ -4768,6 +4902,8 @@ function profileView() {
 
     $('#pprev').onchange = (e) => store.set('previews', e.target.checked)
     $('#psting').onchange = (e) => store.set('sting', e.target.checked)
+    // Stop always skipping: every show goes back to the button (and may be offered "always skip" again later).
+    if ($('#pautostop')) $('#pautostop').onclick = () => { const a = store.get('autoskip', {}); for (const k of Object.keys(a)) if (a[k] === 1) delete a[k]; store.set('autoskip', a); store.set('skipruns', {}); $('#pautoskip')?.remove() }
     // Save name is only offered once the name is actually different.
     const nIn = $('#nform input[name=name]'), nBtn = $('#nform button')
     const nSync = () => { nBtn.disabled = !nIn.value.trim() || nIn.value.trim() === me.name }
