@@ -1877,6 +1877,7 @@ function playView(seriesId, season, label) {
         <button class="icon-btn p-report" id="rep" aria-label="Something’s wrong with this" title="Something’s wrong? Try another source" hidden>${ICON.flag}</button>
         <span class="chip" id="q" style="color:#fff;border-color:rgba(255,255,255,.3)" hidden></span></div>
       <div id="vw"></div>
+        <button class="p-skip" id="pskip" hidden>Skip intro ${I.next}</button>
         <div class="p-info" id="pinfo" hidden><span class="p-info-show" id="pis"></span><div class="p-info-h"><b id="pit"></b><span class="p-info-rate" id="pir" hidden></span></div><p class="p-info-m" id="pim" hidden></p><p class="p-info-o" id="pio" hidden></p><div class="p-info-c" id="pic" hidden></div></div>
         <div class="p-spin" id="pspin" hidden aria-hidden="true"><i class="ring"></i></div>
         <div class="p-ctl" id="pctl">
@@ -2399,6 +2400,14 @@ function playView(seriesId, season, label) {
       pic.onscroll()
     }
     function wirePlayer() {
+      // Skip intro: straight to where the title sequence ends, as a seek of the viewer's own (it is theirs from here).
+      $('#pskip').onclick = () => {
+        const i = introSpanNow
+        if (!i || !v) return
+        clog('skipintro', {}, { from: Math.round(v.currentTime), to: Math.round(i.end), how: info?.chapters?.some((c) => INTRO_RE.test(String(c.title).trim())) ? 'chapter' : 'print' })
+        setT(i.end)
+        syncSkip()
+      }
       const bar = $('#pseek')
       // The picture above the bar is one tile of a sheet the server cut in the background once the download finished
       // (/api/stream/<t>/<f>/sprite); the geometry in its metadata is the same arithmetic as src/sprites.ts. Nothing is
@@ -2649,7 +2658,7 @@ function playView(seriesId, season, label) {
       // Nothing about the old file carries over to the new one. Its "on the box" share kept the bar (and the drag-to-seek
       // that a whole file allows) at the old file's level, the old poll kept running beside the new one's, and its credits
       // moment could bring up "Up next" in the middle of the new copy, which is cut differently.
-      haveFrac = 0; stuckRetried = false; creditAt = null; creditDur = -1; creditFrom = null; creditChecked = 0; prefetched = false
+      haveFrac = 0; stuckRetried = false; creditAt = null; creditDur = -1; creditFrom = null; creditChecked = 0; prefetched = false; introSpanNow = null; if (skipUp) { skipUp = false; const sb = $('#pskip'); if (sb) sb.hidden = true }
       // A new source is a new file, so the box goes and its countdown with it: leaving the interval running would send the
       // viewer to the next episode while the episode they are watching is still being fetched.
       clearInterval(cdT); upNextBox = null
@@ -2807,6 +2816,7 @@ function playView(seriesId, season, label) {
       const got = await api(`${base}/info${q ? '?' + q : ''}`)
       if (seq !== infoSeq || !alive) return
       info = got
+      introSpanNow = introSpan(info) // where the Skip intro button belongs in this file (a new source can differ)
       clog('info', {}, { ms: Date.now() - infoAskedAt, asked: q.replace(/cv=[^&]*/, '').slice(0, 60), seekable: !!got.seekable, converting: !!got.converting, qualities: got.qualities ?? [], subs: (got.subs ?? []).length, audioTracks: (got.audio ?? []).length })
       // The audio language chosen on this device wins over the file's default track, and with no choice made yet that is
       // English: an anime release's first track is usually Japanese, with the English dub second. Subtitles stay on either way.
@@ -3013,6 +3023,7 @@ function playView(seriesId, season, label) {
           // Is this the credits? Reading a chapter list once a second is enough -- timeupdate fires four times a second on a
           // desktop and the moment is a whole minute wide, so this is answered on a throttle rather than on every tick.
           const now = Date.now()
+          syncSkip()
           if (now - creditChecked > 1000) {
             creditChecked = now
             const m = creditMoment(info, v)
@@ -3357,8 +3368,10 @@ function playView(seriesId, season, label) {
       if (!dur && !chapters?.length) return { at: null, dur: 0, from: null }
       const ch = chapters?.find((c) => CREDITS_RE.test(c.title) && c.start > 0 && (!dur || c.start < dur - 5))
       if (ch) return { at: ch.start, dur, from: 'chapter' }
+      // Measured on the box: 'print' when it is where this episode's closing theme begins (the sound it shares with the
+      // others of its season), else 'marker' -- a black card with silence in the closing minutes.
       const m = info?.creditsAt
-      if (m > 0 && (!dur || m < dur - 3)) return { at: m, dur, from: 'marker' }
+      if (m > 0 && (!dur || m < dur - 3)) return { at: m, dur, from: info?.creditsFrom === 'print' ? 'print' : 'marker' }
       // With nothing measured yet, the closing 3.5% of the runtime, held between 25 seconds and a minute: a half-hour
       // sitcom gets its last 46 seconds, an hour-long drama its last minute. The old 8% (45 s to 2.5 min) put the box up
       // over the last scene of most episodes; arriving a little after the credits begin is the lesser mistake.
@@ -3366,10 +3379,52 @@ function playView(seriesId, season, label) {
     }
     /* credits-end */
 
+    /* intro-begin */
+    // A chapter named for the title sequence. "OP" is how anime releases name their opening.
+    const INTRO_RE = /^(intro|opening|opening credits|opening titles|title sequence|titles|op)$/i
+    /** Where this episode's intro is, or null: a chapter named for it, else what the box found the episode shares with
+        others of its season at its start (info.intro). Too short to be worth a button, or reaching past half the
+        episode, it is not one. */
+    function introSpan(info) {
+      const ch = info?.chapters?.find((c) => INTRO_RE.test(String(c.title).trim()) && c.end > c.start)
+      const s = ch ? { start: ch.start, end: ch.end } : info?.intro
+      const dur = Number(info?.duration) || 0
+      if (!s || !(s.end - s.start >= 8) || (dur && s.end > dur / 2)) return null
+      return { start: Math.max(0, s.start), end: s.end }
+    }
+    /** Whether the button is up at `t`: from the intro's first second until three seconds before it ends, where skipping
+        it would save nothing. */
+    const skipShows = (intro, t) => !!intro && t >= intro.start && t < intro.end - 3
+    /* intro-end */
+    let introSpanNow = null, skipUp = false
+    /** Put the Skip intro button up or away for where the picture is now. On a television it takes the remote's focus as
+        it appears (one press of OK skips, as on a streaming service) unless the viewer is already on the control bar, and
+        hands it back to the picture as it goes. */
+    function syncSkip() {
+      const b = $('#pskip')
+      if (!b) return
+      const up = !!(v && started && !holding && skipShows(introSpanNow, v.currentTime))
+      if (up === skipUp) return
+      skipUp = up
+      if (up) {
+        b.hidden = false; b.classList.remove('out')
+        const a = document.activeElement
+        if (isTv && (!a || a === document.body || a === pl || !a.closest?.('#pctl, .p-menu, .p-next, #peps, #top'))) b.focus({ preventScroll: true })
+      } else {
+        const had = document.activeElement === b
+        b.classList.add('out')
+        setTimeout(() => { if (!skipUp) b.hidden = true }, 300)
+        if (had) (pl.tabIndex >= 0 ? pl : document.body).focus?.({ preventScroll: true })
+      }
+    }
+
     // Where that moment is for this file, which answer it came from, and the runtime it was worked out against. Worked out
     // again whenever the answer could have changed -- a runtime that has only just become known, one that moved, or a
     // measured marker arriving where the estimate stood in for it -- and never on every tick: once a second at most.
-    const CREDIT_RANK = { estimate: 0, marker: 1, chapter: 2 }
+    const CREDIT_RANK = { estimate: 0, marker: 1, print: 2, chapter: 3 }
+    /** Answers sure enough that the countdown runs with the credits, as a streaming service's does: a chapter named for them,
+        or the closing theme itself. The others only offer the next episode until the file is about to end. */
+    const CREDITS_SURE = new Set(['chapter', 'print'])
     let creditAt = null, creditDur = -1, creditFrom = null, creditChecked = 0
     // One showing per play. Not now sets `upNextMuted` for the rest of the episode: neither the credits check nor the end
     // of the file brings the box back, and navigating away does not need to because the whole view goes with it.
@@ -3395,6 +3450,9 @@ function playView(seriesId, season, label) {
       // on at once, Not now puts it away, and otherwise the episode plays out. The fifteen seconds start when there are
       // fifteen seconds of file left (fewer if the file has already ended), so the move lands as the file ends.
       // The bar starts empty and fills over the countdown, so it reads as time running out rather than time left.
+      // Where the credits are known for certain, the countdown starts with the box: sitting through two minutes of names
+      // before the next episode came up read as "late". Otherwise it waits for the end of the file, as below.
+      const sure = CREDITS_SURE.has(creditFrom)
       const bar = $('#cdb'), LEFT = 15
       clearInterval(cdT)
       let left = LEFT, counting = false
@@ -3429,7 +3487,7 @@ function playView(seriesId, season, label) {
       let frozen = false
       const tick = () => {
         if (!counting) {
-          if (fileLeft() <= LEFT) startCount()
+          if (sure || fileLeft() <= LEFT) startCount()
           return
         }
         if (v && v.paused && !v.ended) {
@@ -3440,7 +3498,7 @@ function playView(seriesId, season, label) {
         if (--left <= 0) onward()
       }
       cdT = setInterval(tick, 1000)
-      if (fileLeft() <= LEFT) startCount()
+      if (sure || fileLeft() <= LEFT) startCount()
       const cancel = () => { clearInterval(cdT); if (upNextBox === box) { upNextBox = null; upNextCancel = null } box.classList.add('out'); setTimeout(() => box.remove(), 350) }
       upNextCancel = cancel
       const dismiss = () => { upNextMuted = true; cancel() }

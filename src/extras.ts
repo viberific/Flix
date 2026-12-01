@@ -6,6 +6,7 @@ import { keyframes, probe } from './transcode.ts'
 import { offlineReadyPath } from './offline.ts'
 import { buildSprite, spriteMeta } from './sprites.ts'
 import { creditsNeedsWork, measureCredits, saveCredits } from './credits.ts'
+import { measureSegments, segmentsNeedWork } from './segments.ts'
 import { diag } from './diag.ts'
 
 /**
@@ -25,6 +26,11 @@ let busy = false
 /** How many episodes are measured for credits in one pass; the pass runs every few minutes, so a library fills in over hours. */
 const CREDITS_PER_PASS = 4
 
+/** How many episodes are compared with others of their season in one pass (intro and credits by shared sound). */
+const SEGMENTS_PER_PASS = 3
+/** How many other episodes each one is compared with: one is enough when it shares both; three settle a disagreement. */
+const MAX_PARTNERS = 3
+
 /** The box is doing something else (a conversion, several streams): leave it alone and try on the next pass. */
 const tooBusy = () => loadavg()[0] > Math.max(1, cpus().length * 0.6)
 
@@ -33,14 +39,15 @@ export async function planExtras() {
   busy = true
   try {
     const rows = db.prepare('SELECT DISTINCT torrent_id, file_index FROM interests').all() as { torrent_id: number; file_index: number }[]
-    let creditsDone = 0
+    let creditsDone = 0, segmentsDone = 0
     for (const r of rows) {
       if (tooBusy()) return
       const t = r.torrent_id, f = r.file_index, key = `${t}:${f}`
       if ((tried.get(key) ?? 0) >= 2) continue // a file ffmpeg cannot read is not worth a third go
       const wantSprite = !spriteMeta(t, f)
       const wantCredits = creditsDone < CREDITS_PER_PASS && creditsNeedsWork(t, f)
-      if (!wantSprite && !wantCredits) continue
+      const wantSegments = segmentsDone < SEGMENTS_PER_PASS && segmentsNeedWork(t, f)
+      if (!wantSprite && !wantCredits && !wantSegments) continue
       const fi = await fileInfo(t, f).catch(() => null)
       if (!fi || fi.file.progress < 1) continue // still arriving: next pass
       const source = join(fi.layout.savePath, fi.file.name)
@@ -58,9 +65,45 @@ export async function planExtras() {
         const at = await measureCredits(source, p.duration)
         saveCredits(t, f, at, p.duration)
       }
+      if (wantSegments && !tooBusy()) {
+        const partners = await partnersOf(t, f)
+        // The first episode of a season to finish has nobody to be compared with yet: it waits, untried, for the second.
+        if (partners.length) {
+          segmentsDone++
+          await measureSegments({ t, f, source, duration: p.duration }, partners)
+        }
+      }
       if (!ok) tried.set(key, (tried.get(key) ?? 0) + 1)
     }
   } finally { busy = false }
+}
+
+/**
+ * Other finished episodes of the same show and season, to be compared with this one: files of the same release first (a
+ * season pack's other episodes share its encode), then other releases of that season someone has played or fetched.
+ */
+async function partnersOf(t: number, f: number): Promise<Array<{ t: number; f: number; source: string; duration: number }>> {
+  const me = db.prepare(`SELECT r.series_id, COALESCE(pf.season, r.season) AS season FROM releases r LEFT JOIN pack_files pf ON pf.torrent_id = r.torrent_id AND pf.idx = ?
+    WHERE r.torrent_id = ?`).get(f, t) as { series_id: number | null; season: number | null } | undefined
+  if (!me?.series_id) return []
+  const siblings = db.prepare('SELECT torrent_id AS t, idx AS f FROM pack_files WHERE torrent_id = ? AND idx != ? AND (season IS ? OR ? IS NULL) ORDER BY episode').all(t, f, me.season, me.season) as { t: number; f: number }[]
+  const others = db.prepare(`SELECT DISTINCT i.torrent_id AS t, i.file_index AS f FROM interests i JOIN releases r ON r.torrent_id = i.torrent_id
+    LEFT JOIN pack_files pf ON pf.torrent_id = i.torrent_id AND pf.idx = i.file_index
+    WHERE r.series_id = ? AND COALESCE(pf.season, r.season) IS ? AND NOT (i.torrent_id = ? AND i.file_index = ?)`).all(me.series_id, me.season, t, f) as { t: number; f: number }[]
+  const out: Array<{ t: number; f: number; source: string; duration: number }> = []
+  const seen = new Set<string>()
+  for (const c of [...siblings, ...others]) {
+    if (out.length >= MAX_PARTNERS) break
+    const key = `${c.t}:${c.f}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const fi = await fileInfo(c.t, c.f).catch(() => null)
+    if (!fi || fi.file.progress < 1 || !/\.(mkv|mp4|m4v|avi|ts|webm)$/i.test(fi.file.name)) continue
+    const source = join(fi.layout.savePath, fi.file.name)
+    const p = await probe(c.t, c.f, { complete: true, source, savePath: fi.layout.savePath }).catch(() => null)
+    if (p?.duration) out.push({ t: c.t, f: c.f, source, duration: p.duration })
+  }
+  return out
 }
 
 export function startExtrasPlanner() {

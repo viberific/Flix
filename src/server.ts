@@ -27,7 +27,8 @@ import { noteStall, prebuildHead, startPrebuild } from './prebuild.ts'
 import { copyPictureFor, ensureHls, hlsBuild, hlsLateness, jobDir, keyframes, notePlayOpen, QUALITIES, qualityOf, subtitleCachePath, touchHls, vodPlaylist, vodSegment, warming } from './transcode.ts'
 import { spriteMeta, spritePath, startSpriteSweeper } from './sprites.ts'
 import { startExtrasPlanner } from './extras.ts'
-import { creditsAt as measuredCredits } from './credits.ts'
+import { creditsAt as blackCredits } from './credits.ts'
+import { segmentsFor } from './segments.ts'
 import { parseEpisodeTag } from './btn/parse.ts'
 import { artPathSql, getArt, getCastPhoto, getPosterThumb, getStill, POSTER_WIDTHS } from './art.ts'
 import { episodeInfoFor, queueEpisodeInfo } from './episodeinfo.ts'
@@ -643,7 +644,14 @@ app.post('/api/watch', auth, async (req) => {
   // Progress is kept per episode (it follows the episode across releases), but startPlayback only knows the position of this
   // exact file. When the episode now comes from another release than the one it was started on, that is 0 and the episode
   // restarted: fall back to where the episode itself was left.
-  const position = play.position > 5 || ep.watched ? play.position : ep.position
+  let position = play.position > 5 || ep.watched ? play.position : ep.position
+  // Watching a finished episode again: its file says 0 (it was watched), but a viewer who stopped partway through the
+  // second time wants to come back there, not to the start. A position written well after it was marked watched, that is
+  // not itself in the credits, is a rewatch in progress.
+  if (ep.watched && position <= 5) {
+    const r = db.prepare('SELECT position, duration, watched_at, updated_at FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ?').get(req.user!.id, play.torrentId, play.fileIndex) as any
+    if (r?.watched_at && r.updated_at - r.watched_at > 60 && r.position > 30 && !watchedAt(play.torrentId, play.fileIndex, r.position, r.duration)) position = r.position
+  }
   diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: !!ep.onServer, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
   return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep),
     // For the wait screen: whether this is the first time the episode is fetched (it is not on the box yet), and what it is about.
@@ -829,6 +837,18 @@ const audioIdx = (v: unknown) => { const n = Number(v ?? 0); return Number.isInt
  * working on a play: a conversion here would take every core the player needs to serve the bytes.
  */
 const CONVERT_OFF = 'This file would need converting, and converting is turned off. Flix plays files as they are.'
+/**
+ * What /info tells the player about where the intro and credits are, and how the credits were found: 'print' (the sound
+ * this episode shares with others of its season, segments.ts: the closing theme itself), else 'black' (a black card with
+ * silence, credits.ts). The player trusts the first enough to start its countdown with the credits; the second only to
+ * offer the next episode. The intro comes from shared sound only.
+ */
+function markers(t: number, f: number, duration: number) {
+  const seg = segmentsFor(t, f, duration)
+  const black = seg.creditsAt == null ? blackCredits(t, f, duration) : null
+  return { creditsAt: seg.creditsAt ?? black, creditsFrom: seg.creditsAt != null ? 'print' : black != null ? 'black' : null, intro: seg.intro }
+}
+
 app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const t0 = Date.now()
   const { t, f } = req.params as any
@@ -901,7 +921,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
     return {
       mode: 'hls', url: `${base}/${seg}/index.m3u8`, tvUrl: `${ht}/index.m3u8`, tvType: mt, seekable: complete || encode, converting: encode,
       duration: p.duration, audioIndex: a, hdr: p.hdr, hdrUrl: null, hdrTvUrl: null,
-      creditsAt: measuredCredits(+t, +f, p.duration ?? 0), audio: p.audio, chapters: p.chapters, subs: subsList, quality: q || null, qualities,
+      ...markers(+t, +f, p.duration ?? 0), audio: p.audio, chapters: p.chapters, subs: subsList, quality: q || null, qualities,
     }
   }
   const path = direct ? 'raw' : 'offline/file'
@@ -921,9 +941,9 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
     // The HDR playlist went with the other conversions. An HDR episode is repacked with its picture copied and its colour
     // tags kept, and the player falls back to that file when there is no hdrUrl.
     hdrUrl: null, hdrTvUrl: null,
-    // Where the credits begin, measured once in the background after the file finished downloading (see planExtras);
-    // null when there is no marker yet, and the player then estimates from the runtime.
-    creditsAt: measuredCredits(+t, +f, p.duration ?? 0),
+    // Where the credits begin and where the intro is, measured once in the background after the file finished downloading
+    // (see planExtras); null when there is no marker yet, and the player then estimates the credits from the runtime.
+    ...markers(+t, +f, p.duration ?? 0),
     audio: p.audio, chapters: p.chapters,
     subs: subsList, quality: null, qualities,
   }
@@ -1249,6 +1269,21 @@ const fileRef = (b: any) => {
 }
 /** A position or a length as the player sent it: a finite number of seconds, never negative; anything else is 0. */
 const seconds = (v: unknown) => { const n = typeof v === 'number' ? v : Number(v ?? NaN); return Number.isFinite(n) && n > 0 ? n : 0 }
+/**
+ * Whether a position this far into a file means the episode has been watched. Once the credits have begun: where they
+ * are known (markers: the shared closing theme, or a black card in the closing minutes), from there. Otherwise from the
+ * closing stretch the player itself takes for the credits (the last 3.5% of the runtime, held between 25 s and a minute).
+ * The old flat 92% marked a 45-minute episode watched with 3.6 minutes of story left: stop before the last scene and
+ * "Resume" moved on to the next episode. WATCHED_THRESHOLD, when the box sets it, is still obeyed where nothing is known.
+ */
+function watchedAt(t: number, f: number, position: number, duration: number) {
+  if (!(duration > 0)) return false
+  if (duration - position <= 3) return true // the end (the reported length and the position rarely agree to the frame)
+  const credits = markers(t, f, duration).creditsAt
+  if (credits != null) return position >= credits - 2
+  if (process.env.WATCHED_THRESHOLD) return config.watchedThreshold < 1 && position / duration >= config.watchedThreshold
+  return position >= duration - Math.min(60, Math.max(25, duration * 0.035))
+}
 app.post('/api/progress', auth, async (req) => {
   const b = (req.body ?? {}) as any
   const { torrentId, fileIndex } = fileRef(b), ended = !!b.ended
@@ -1257,10 +1292,7 @@ app.post('/api/progress', auth, async (req) => {
   const position = seconds(b.position), duration = seconds(b.duration)
   if (!ended) void setWatching(true, `${torrentId}:${fileIndex}`).catch(() => {}) // a position report is a pulse of playback too
   const frac = duration > 0 ? position / duration : 0
-  // "Watched" means played past the threshold (92% by default: the credits are rarely sat through), or to the end -- the player says
-  // so when the video ends, and the last few seconds count as the end (the reported length and the playing position rarely
-  // agree to the frame). A threshold of 1 keeps the strict reading.
-  const done = !!ended || (config.watchedThreshold >= 1 ? duration > 0 && duration - position <= 3 : frac >= config.watchedThreshold)
+  const done = !!ended || watchedAt(torrentId, fileIndex, position, duration)
   // A length that is not known this time leaves the one already kept alone.
   db.prepare(`UPDATE interests SET position=?, duration = CASE WHEN ? > 0 THEN ? ELSE duration END, updated_at=?, watched_at = CASE WHEN ? THEN COALESCE(watched_at, ?) ELSE watched_at END
     WHERE user_id=? AND torrent_id=? AND file_index=?`).run(position, duration, duration, now(), done ? 1 : 0, now(), req.user!.id, torrentId, fileIndex)

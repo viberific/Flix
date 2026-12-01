@@ -156,3 +156,40 @@ test('Play now still moves on at once during the credits', { skip }, async () =>
     await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
   } finally { await page.close() }
 })
+
+test('credits found by the closing theme start the countdown with the box, not three minutes later', { skip }, async () => {
+  info = { ...INFO, creditsFrom: 'print' }
+  const page = await playing()
+  try {
+    await seek(page, 1206) // the box comes 5 s into the credits (a moment's grace past the last frame of the scene)
+    await page.waitForSelector('#pl .p-next', { timeout: 5000 })
+    assert.equal(await page.$eval('#pl .p-next', (b) => b.classList.contains('counting')), true, 'counting from the moment it is up')
+    await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 20_000 })
+  } finally { await page.close(); info = INFO }
+})
+
+test('Skip intro appears over the intro, takes the remote, and one OK jumps to where it ends', { skip }, async () => {
+  info = { ...INFO, intro: { start: 40, end: 95 } }
+  const page = await playing()
+  try {
+    assert.equal(await page.$eval('#pskip', (b) => (b as HTMLElement).hidden), true, 'not before the intro')
+    await seek(page, 42)
+    await page.waitForFunction(() => !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 4000 })
+    assert.equal(await focused(page), 'pskip', 'on a television it has the focus')
+    await press(page, 'Enter')
+    const t = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
+    assert.ok(t >= 95 && t < 97, `at the end of the intro (${t})`)
+    await page.waitForFunction(() => (document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 2000 })
+    assert.notEqual(await focused(page), 'pskip', 'and the focus is handed back')
+  } finally { await page.close(); info = INFO }
+})
+
+test('Skip intro goes by itself once the intro is over', { skip }, async () => {
+  info = { ...INFO, intro: { start: 40, end: 50 } }
+  const page = await playing()
+  try {
+    await seek(page, 41)
+    await page.waitForFunction(() => !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 4000 })
+    await page.waitForFunction(() => (document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 10_000 })
+  } finally { await page.close(); info = INFO }
+})
