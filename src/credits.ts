@@ -28,6 +28,14 @@ const MIN_BLACK = 3
 const SANITY = 0.55
 /** A black run that runs out the clock within this many seconds of the end is the credits even without silence. */
 const NEAR_END = 20
+/** Credits begin in the closing minutes: at most this long before the end, or this share of the runtime if that is more.
+    A fade to black with a quiet beat before the last scene (at 75% of an episode, say) was taken for the credits, and Up
+    next came up over the ending. */
+const CLOSING_S = 240, CLOSING_SHARE = 0.12
+/** Which way of measuring wrote a row: rows from an older one are measured again (see creditsNeedsWork). 2: black that
+    allows the credits' own text over it (pic_th 0.90, where 0.98 called a card of white names "not black"), and only in
+    the closing minutes. */
+export const CREDITS_METHOD = 2
 /** Silence counts as following a black run if it starts within this many seconds of the picture coming back. */
 const FOLDS = 10
 
@@ -87,6 +95,7 @@ export function pickCreditsAt(black: Run[], silence: Run[], duration: number): n
   if (!Number.isFinite(duration) || duration <= 0) return null
   for (const b of [...black].sort((x, y) => x.start - y.start)) {
     if (b.start < 0.70 * duration) continue // the credits are not in the first 70% of anything
+    if (b.start < duration - Math.max(CLOSING_S, CLOSING_SHARE * duration)) continue // nor long before the end
     if (b.end - b.start < MIN_BLACK) continue
     const quiet = silence.some((s) => s.start < b.end + FOLDS && s.end > b.start)
     const runsOut = b.end >= duration - NEAR_END
@@ -130,7 +139,7 @@ export async function measureCredits(source: string, duration: number): Promise<
   // a keyframe, so the start of the black is still found to within a frame or two; what is lost is only precision about
   // where it ends, which nothing here needs. That is what keeps this pass to a sliver of one core: 0.3.44 decoded every
   // frame of the last quarter and was measured at 3.46 of the box's 4 cores. The sound is cheap to decode as it is.
-  const [vlog, alog] = [await stderrOf(['-skip_frame', 'nokey', ...tail, '-map', '0:v:0', '-an', '-vf', 'blackdetect=d=2:pix_th=0.10', ...out]),
+  const [vlog, alog] = [await stderrOf(['-skip_frame', 'nokey', ...tail, '-map', '0:v:0', '-an', '-vf', 'blackdetect=d=2:pix_th=0.10:pic_th=0.90', ...out]),
     await stderrOf([...tail, '-map', '0:a:0', '-vn', '-af', 'silencedetect=n=-35dB:d=2', ...out])]
   // One process at a time, not two: this runs on the same box the family is watching, and the pass is in no hurry.
   if (vlog == null) return null // nothing to say without the picture
@@ -139,28 +148,31 @@ export async function measureCredits(source: string, duration: number): Promise<
   return pickCreditsAt(black, silence, duration)
 }
 
+try { db.exec('ALTER TABLE credits_marker ADD COLUMN method INTEGER NOT NULL DEFAULT 1') } catch { /* already present */ }
+
 /** The marker remembered for this file, and how many times it has been looked at. Null when it never has. */
-export function creditsRow(t: number, f: number): { at: number | null; duration: number | null; tries: number } | null {
+export function creditsRow(t: number, f: number): { at: number | null; duration: number | null; tries: number; method: number } | null {
   try {
-    const r = db.prepare('SELECT at, duration, tries FROM credits_marker WHERE torrent_id = ? AND file_index = ?').get(t, f) as any
+    const r = db.prepare('SELECT at, duration, tries, method FROM credits_marker WHERE torrent_id = ? AND file_index = ?').get(t, f) as any
     if (!r) return null
-    return { at: r.at ?? null, duration: r.duration ?? null, tries: Number(r.tries) || 0 }
+    return { at: r.at ?? null, duration: r.duration ?? null, tries: Number(r.tries) || 0, method: Number(r.method) || 1 }
   } catch { return null }
 }
 
 /** Remember what the last look found: `at` null means it looked and there were no credits to be sure of. */
 export function saveCredits(t: number, f: number, at: number | null, duration: number) {
   try {
-    const tries = (creditsRow(t, f)?.tries ?? 0) + 1
-    db.prepare('INSERT OR REPLACE INTO credits_marker (torrent_id, file_index, at, duration, tries, made_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(t, f, at, Math.round(duration), tries, now())
+    const old = creditsRow(t, f)
+    const tries = (old && old.method === CREDITS_METHOD ? old.tries : 0) + 1
+    db.prepare('INSERT OR REPLACE INTO credits_marker (torrent_id, file_index, at, duration, tries, made_at, method) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(t, f, at, Math.round(duration), tries, now(), CREDITS_METHOD)
   } catch { /* the player falls back; never a reason to fail a play */ }
 }
 
 /** Whether this file still wants a look: never looked at, or looked at and failed, twice at most. */
 export function creditsNeedsWork(t: number, f: number): boolean {
   const r = creditsRow(t, f)
-  return !r ? true : r.at == null && r.tries < 2
+  return !r || r.method < CREDITS_METHOD ? true : r.at == null && r.tries < 2
 }
 
 /**
@@ -169,7 +181,7 @@ export function creditsNeedsWork(t: number, f: number): boolean {
  */
 export function creditsAt(t: number, f: number, duration: number): number | null {
   const r = creditsRow(t, f)
-  if (!r || !(r.at != null && r.at > 0)) return null
+  if (!r || r.method < CREDITS_METHOD || !(r.at != null && r.at > 0)) return null
   if (!Number.isFinite(duration) || duration <= 0) return null
   if (r.duration != null && Math.abs(r.duration - duration) > Math.max(3, duration * 0.02)) return null
   if (r.at < 0.55 * duration || r.at > duration - 3) return null

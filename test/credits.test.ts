@@ -20,6 +20,7 @@ process.env.LOG_LEVEL = 'silent'
 
 const { parseBlackdetect, parseSilencedetect, shiftRuns, pickCreditsAt, saveCredits, creditsAt, creditsNeedsWork, creditsRow } =
   await import('../src/credits.ts')
+const await_db = await import('../src/db.ts')
 
 // ---- what ffmpeg actually says -------------------------------------------------------------------------------------
 
@@ -114,7 +115,7 @@ test('a file looked at twice with nothing to find is left alone', () => {
   saveCredits(202, 1, null, 2700)
   assert.equal(creditsNeedsWork(202, 1), false)
   assert.equal(creditsAt(202, 1, 2700), null)
-  assert.deepEqual(creditsRow(202, 1), { at: null, duration: 2700, tries: 2 })
+  assert.deepEqual(creditsRow(202, 1), { at: null, duration: 2700, tries: 2, method: 2 })
 })
 
 test('a marker that lands somewhere absurd is refused however it got stored', () => {
@@ -179,4 +180,55 @@ test('the credits pass decodes keyframes only, on one thread, at the lowest prio
   const sprites = readFileSync(new URL('../src/sprites.ts', import.meta.url), 'utf8')
   assert.match(sprites, /'-skip_frame', 'nokey'/, 'the seek pictures are keyframes too')
   assert.match(sprites, /spawn\(\.\.\.lowPriority\(args\)/)
+})
+
+test('a fade to black before the last scene is not the credits: they begin in the closing minutes', () => {
+  // A 45-minute episode with a black card and silence at 36:00 (80%), then the last act, then the real credits at 43:20.
+  const black = [{ start: 2160, end: 2166 }, { start: 2600, end: 2700 }]
+  const silence = [{ start: 2160, end: 2165 }, { start: 2605, end: 2700 }]
+  assert.equal(pickCreditsAt(black, silence, 2700), 2600)
+  // With only the early one there is no answer, rather than a wrong one: the player falls back to its estimate.
+  assert.equal(pickCreditsAt([black[0]], [silence[0]], 2700), null)
+})
+
+test('a marker from the old black test is measured again, and not used meanwhile', () => {
+  const { db } = await_db
+  saveCredits(404, 0, 2600, 2700)
+  db.prepare('UPDATE credits_marker SET method = 1 WHERE torrent_id = 404').run()
+  assert.equal(creditsAt(404, 0, 2700), null, 'an old row is not trusted')
+  assert.equal(creditsNeedsWork(404, 0), true, 'and is looked at again')
+  saveCredits(404, 0, 2610, 2700)
+  assert.equal(creditsAt(404, 0, 2700), 2610)
+  assert.equal(creditsRow(404, 0)?.tries, 1, 'counted afresh under the new method')
+})
+
+test('credits found by the closing theme itself say so, and outrank a black card', () => {
+  assert.deepEqual(creditMoment({ duration: 2700, creditsAt: 2590, creditsFrom: 'print' }, { duration: 2700 }), { at: 2590, dur: 2700, from: 'print' })
+  assert.equal(creditMoment({ duration: 2700, creditsAt: 2590, creditsFrom: 'black' }, { duration: 2700 }).from, 'marker')
+  // A chapter named for the credits is still the surest answer of all.
+  const info = { duration: 2700, creditsAt: 2590, creditsFrom: 'print', chapters: [{ start: 0, end: 2600, title: 'Episode' }, { start: 2600, end: 2700, title: 'Credits' }] }
+  assert.equal(creditMoment(info, { duration: 2700 }).from, 'chapter')
+})
+
+// ---- Skip intro: where the button belongs ----------------------------------------------------------------------------
+const iFrom = appJs.indexOf('/* intro-begin */'), iTo = appJs.indexOf('/* intro-end */')
+const intro = new Function(`${appJs.slice(iFrom, iTo)}\nreturn { introSpan, skipShows }`)() as {
+  introSpan: (i: any) => { start: number; end: number } | null; skipShows: (s: any, t: number) => boolean }
+
+test('Skip intro comes from a chapter named for it, else from what the box found the season shares', () => {
+  assert.deepEqual(intro.introSpan({ duration: 2700, chapters: [{ start: 0, end: 62, title: 'Cold open' }, { start: 62, end: 120, title: 'Opening' }] }), { start: 62, end: 120 })
+  assert.deepEqual(intro.introSpan({ duration: 1420, chapters: [{ start: 90, end: 179.5, title: 'OP' }] }), { start: 90, end: 179.5 }, 'anime names its opening OP')
+  assert.deepEqual(intro.introSpan({ duration: 2700, intro: { start: 95.2, end: 140.1 } }), { start: 95.2, end: 140.1 })
+  assert.equal(intro.introSpan({ duration: 2700 }), null, 'nothing known: no button')
+  assert.equal(intro.introSpan({ duration: 2700, intro: { start: 10, end: 14 } }), null, 'a few seconds is not worth a button')
+  assert.equal(intro.introSpan({ duration: 2700, intro: { start: 1300, end: 1400 } }), null, 'nor is anything past half the episode')
+})
+
+test('the button is up from the intro\'s start until three seconds before it ends', () => {
+  const s = { start: 95, end: 140 }
+  assert.equal(intro.skipShows(s, 94.9), false)
+  assert.equal(intro.skipShows(s, 95), true)
+  assert.equal(intro.skipShows(s, 136.9), true)
+  assert.equal(intro.skipShows(s, 137), false, 'skipping the last moments would save nothing')
+  assert.equal(intro.skipShows(null, 100), false)
 })

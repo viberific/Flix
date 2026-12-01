@@ -75,6 +75,21 @@ public class MainActivity extends Activity {
         return ui != null && ui.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
     }
 
+    /**
+     * The TV's user agent. A WebView's own one names the set's model and carries the old "Version/4.0" token, and the WebView
+     * sends it from every frame, YouTube's embedded player included: from those YouTube files the set as a TV ("platform":
+     * "TV"), and for many models as the long-retired stock "Android Webkit 4.0" browser rather than Chrome. That is not
+     * what it serves the phone (Chrome, mobile), where the row trailers play; on the TV the card opened round the still
+     * and the trailer never came. So the TV says it is the Chrome it really is, with no model and no Version/4.0 --
+     * which YouTube reads as Chrome on a mobile device, like the phone -- and keeps the "Android TV FlixApp" ending
+     * that every version of the web app (index.html and app.js) recognises a TV by.
+     */
+    static String tvUserAgent(String stock) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("Chrome/([0-9.]+)").matcher(stock == null ? "" : stock);
+        String chrome = m.find() ? m.group(1) : "120.0.0.0";
+        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chrome + " Safari/537.36 Android TV FlixApp";
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private void openFlix(String url, Bundle state) {
         if (setup != null) { root.removeView(setup); setup = null; }
@@ -133,7 +148,7 @@ public class MainActivity extends Activity {
                 }
                 return insets;
             });
-            if (isTv()) s.setUserAgentString(s.getUserAgentString() + " Android TV FlixApp");
+            if (isTv()) s.setUserAgentString(tvUserAgent(s.getUserAgentString()));
             else s.setUserAgentString(s.getUserAgentString() + " FlixApp");
             CookieManager.getInstance().setAcceptCookie(true);
             CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);

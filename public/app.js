@@ -113,26 +113,26 @@ const pct = (p, d) => Math.min(100, Math.round((p / (d || 1)) * 100))
 const DISCOVER_SORTS = [['trending', 'Trending'], ['new', 'Newest'], ['rating', 'Best rated']]
 const discPill = (label, value) => `<button class="pill" role="tab" data-v="${esc(value)}" aria-selected="false">${esc(label)}</button>`
 
-/* ---------- little creatures ---------- */
-// The pictures a person can choose for their own profile. Drawn here as flat shapes so there is nothing to download,
-// they stay sharp at any size, and the whole set costs a few hundred bytes. Each one is a round badge that fills the slot.
+/* ---------- profile marks ---------- */
+// What a person chooses for their profile is a colour: their initial, set in the app's own type, on a deep two-tone
+// gradient with the same glass edge as the logo -- quiet enough to sit in the top bar, distinct enough to tell people apart
+// on "Who's watching?". The ids are the ones the server has always stored (src/auth.ts AVATAR_IDS: they were little
+// creatures once), so everyone's saved choice simply becomes its colour. Someone who never chose gets one from their name.
 const AVATARS = ['fox', 'owl', 'cat', 'bunny', 'frog', 'whale', 'octopus', 'bee', 'panda', 'axolotl', 'raccoon', 'hedgehog']
-const AV_ART = {
-  fox: '<circle cx="24" cy="24" r="24" fill="#ffbb85"/><path d="M12 17 9 6l11 5Z" fill="#e2703a"/><path d="M36 17l3-11-11 5Z" fill="#e2703a"/><path d="M24 13c8 0 13 6 13 13s-6 13-13 13-13-5-13-13 5-13 13-13Z" fill="#f2843b"/><path d="M24 39c-5 0-9-4-9-9 0-3 2-5 5-5h8c3 0 5 2 5 5 0 5-4 9-9 9Z" fill="#fff3e6"/><circle cx="18.5" cy="23" r="2" fill="#3a2418"/><circle cx="29.5" cy="23" r="2" fill="#3a2418"/><path d="m24 29 2.2 2.4h-4.4Z" fill="#3a2418"/>',
-  owl: '<circle cx="24" cy="24" r="24" fill="#9b8ce0"/><path d="M13 15l-1-6 7 3ZM35 15l1-6-7 3Z" fill="#c3b6f5"/><path d="M24 11c9 0 15 7 15 16s-6 14-15 14-15-5-15-14 6-16 15-16Z" fill="#bfb1f7"/><circle cx="17.5" cy="25" r="5" fill="#fff"/><circle cx="30.5" cy="25" r="5" fill="#fff"/><circle cx="17.5" cy="25" r="2.4" fill="#3b2f5c"/><circle cx="30.5" cy="25" r="2.4" fill="#3b2f5c"/><path d="m24 27 3 4h-6Z" fill="#ffb020"/><path d="M19 38h10" stroke="#8a76d8" stroke-width="2" stroke-linecap="round"/>',
-  cat: '<circle cx="24" cy="24" r="24" fill="#b6c6d6"/><path d="M12 18 11 8l9 5ZM36 18l1-10-9 5Z" fill="#dbe6f0"/><path d="M24 12c8 0 14 6 14 14s-6 14-14 14-14-6-14-14 6-14 14-14Z" fill="#e7eff7"/><path d="M17 23c1.4-2 4-2 5.4 0M25.6 23c1.4-2 4-2 5.4 0" stroke="#41525f" stroke-width="1.9" stroke-linecap="round" fill="none"/><path d="m24 27 1.8 2h-3.6Z" fill="#e0778f"/><path d="M8 27h5M8 31h5M40 27h-5M40 31h-5" stroke="#8496a6" stroke-width="1.4" stroke-linecap="round"/>',
-  bunny: '<circle cx="24" cy="24" r="24" fill="#ffd3e3"/><path d="M17 20c-2-6-1-13 2-13s4 8 3 13ZM31 20c2-6 1-13-2-13s-4 8-3 13Z" fill="#fff5f9"/><path d="M17 19c-1-5 0-10 2-10s3 6 2 10ZM31 19c1-5 0-10-2-10s-3 6-2 10Z" fill="#ffb8d0"/><circle cx="24" cy="28" r="12" fill="#fff5f9"/><circle cx="19.5" cy="26" r="1.8" fill="#4a3a42"/><circle cx="28.5" cy="26" r="1.8" fill="#4a3a42"/><path d="m24 30 1.8 1.8h-3.6Z" fill="#f08ba8"/>',
-  frog: '<circle cx="24" cy="24" r="24" fill="#8ddf7a"/><circle cx="16" cy="17" r="6" fill="#7ed957"/><circle cx="32" cy="17" r="6" fill="#7ed957"/><circle cx="16" cy="17" r="3" fill="#2f4a2a"/><circle cx="32" cy="17" r="3" fill="#2f4a2a"/><path d="M12 25c0-5 5-8 12-8s12 3 12 8c0 7-5 12-12 12s-12-5-12-12Z" fill="#9ee98a"/><path d="M16 29c3 4 13 4 16 0" stroke="#3f7a35" stroke-width="2.4" stroke-linecap="round" fill="none"/>',
-  whale: '<circle cx="24" cy="24" r="24" fill="#6cc4f7"/><path d="M14 18c0-2 1-4 3-4s2 3 0 4Z" fill="#bfe9ff"/><path d="M12 26c0-7 6-11 14-11s13 5 13 12-6 10-14 10-13-4-13-11Z" fill="#8fd8ff"/><path d="M39 27c3-2 5 1 3 4-1 2-4 2-5 0Z" fill="#5fb0e0"/><circle cx="19" cy="25" r="2.2" fill="#123a52"/><path d="M17 32c5 3 11 2 14-1" stroke="#3f9ecc" stroke-width="2.2" stroke-linecap="round" fill="none"/>',
-  octopus: '<circle cx="24" cy="24" r="24" fill="#c084f5"/><path d="M24 11c7 0 12 6 12 13v9H12v-9c0-7 5-13 12-13Z" fill="#d6a4ff"/><path d="M13 33c-2 2-2 5 0 6M19 33c-2 3-1 6 1 7M29 33c2 3 1 6-1 7M35 33c2 2 2 5 0 6" stroke="#a967e0" stroke-width="3" stroke-linecap="round" fill="none"/><circle cx="19" cy="24" r="2.2" fill="#3d1f5c"/><circle cx="29" cy="24" r="2.2" fill="#3d1f5c"/><path d="M21 29c2 1.6 4 1.6 6 0" stroke="#3d1f5c" stroke-width="1.8" stroke-linecap="round" fill="none"/>',
-  bee: '<circle cx="24" cy="24" r="24" fill="#ffd66b"/><ellipse cx="16" cy="17" rx="7" ry="5" fill="#fff" opacity=".8" transform="rotate(-20 16 17)"/><ellipse cx="32" cy="17" rx="7" ry="5" fill="#fff" opacity=".8" transform="rotate(20 32 17)"/><ellipse cx="24" cy="28" rx="13" ry="12" fill="#ffc63d"/><path d="M12 24h24M13 31h22" stroke="#3a2f14" stroke-width="3.4" stroke-linecap="round"/><circle cx="19" cy="20" r="2" fill="#3a2f14"/><circle cx="29" cy="20" r="2" fill="#3a2f14"/>',
-  panda: '<circle cx="24" cy="24" r="24" fill="#eef3f8"/><circle cx="13" cy="14" r="6" fill="#2f3439"/><circle cx="35" cy="14" r="6" fill="#2f3439"/><circle cx="24" cy="26" r="15" fill="#fff"/><ellipse cx="17" cy="24" rx="5" ry="6" fill="#2f3439" transform="rotate(-15 17 24)"/><ellipse cx="31" cy="24" rx="5" ry="6" fill="#2f3439" transform="rotate(15 31 24)"/><circle cx="17.5" cy="24" r="1.8" fill="#fff"/><circle cx="30.5" cy="24" r="1.8" fill="#fff"/><path d="m24 29 2 2h-4Z" fill="#2f3439"/>',
-  axolotl: '<circle cx="24" cy="24" r="24" fill="#ffb3c9"/><path d="M9 16h6M8 22h7M10 28h6" stroke="#ff7ba6" stroke-width="2.6" stroke-linecap="round"/><path d="M39 16h-6M40 22h-7M38 28h-6" stroke="#ff7ba6" stroke-width="2.6" stroke-linecap="round"/><circle cx="24" cy="26" r="13" fill="#ffc9d9"/><circle cx="24" cy="10" r="4" fill="#ffd7e3"/><circle cx="19" cy="25" r="2" fill="#5c2739"/><circle cx="29" cy="25" r="2" fill="#5c2739"/><path d="M20 31c2.5 2 5.5 2 8 0" stroke="#b5517a" stroke-width="2" stroke-linecap="round" fill="none"/>',
-  raccoon: '<circle cx="24" cy="24" r="24" fill="#a9b7c4"/><path d="M11 16 10 7l8 4ZM37 16l1-9-8 4Z" fill="#cfdae4"/><path d="M24 12c9 0 15 6 15 14s-6 14-15 14S9 34 9 26s6-14 15-14Z" fill="#dde6ee"/><path d="M11 22c4-3 9-4 13-4s9 1 13 4c-1 4-6 6-13 6s-12-2-13-6Z" fill="#454f59"/><circle cx="18" cy="22" r="2.2" fill="#fff"/><circle cx="30" cy="22" r="2.2" fill="#fff"/><path d="m24 29 2 2.2h-4Z" fill="#2f3740"/>',
-  hedgehog: '<circle cx="24" cy="24" r="24" fill="#e0b378"/><path d="M10 27c2-10 7-16 14-16s12 6 14 16Z" fill="#8a5a33"/><path d="M13 26l3-5 3 5 3-6 3 6 3-6 3 6 3-5 3 5" stroke="#6d4526" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 28c0-4 4-6 10-6s10 2 10 6-4 8-10 8-10-4-10-8Z" fill="#f3d3a8"/><circle cx="20" cy="28" r="1.9" fill="#3f2a1a"/><circle cx="28" cy="28" r="1.9" fill="#3f2a1a"/><circle cx="24" cy="32" r="2" fill="#3f2a1a"/>',
+/** [name, light corner, deep corner] for each id. */
+const AV_TONES = {
+  fox: ['Ember', '#ff9a6b', '#8f2a1c'], owl: ['Dusk', '#b4a2ff', '#3b2178'], cat: ['Slate', '#a9b8cc', '#2c3a4e'],
+  bunny: ['Blush', '#ffb0cf', '#86234f'], frog: ['Moss', '#9be2a6', '#1d5a38'], whale: ['Tide', '#8fd6ff', '#0e4a73'],
+  octopus: ['Orchid', '#efa0ff', '#5e1d70'], bee: ['Amber', '#ffd77a', '#8a5310'], panda: ['Pearl', '#eef0f4', '#545b69'],
+  axolotl: ['Coral', '#ffab9c', '#9c2f3c'], raccoon: ['Graphite', '#8c93a1', '#16191f'], hedgehog: ['Sand', '#ecd2a8', '#6e4f2f'],
 }
-/** One creature as inline SVG. Nothing is returned for an id this build does not know, so callers fall back to the initial. */
-function avSvg(id, cls = '') { const a = AV_ART[id]; return a ? `<svg class="avsvg ${cls}" viewBox="0 0 48 48" aria-hidden="true">${a}</svg>` : '' }
+/** A profile's mark: its chosen colour (or one from its name) with its initial on it. It fills whatever holds it. */
+function avMark(id, name) {
+  const key = AV_TONES[id] ? id : AVATARS[hue(name || '?') % AVATARS.length]
+  const [, a, b] = AV_TONES[key]
+  const ch = [...String(name || '?').trim()][0]?.toUpperCase() || '?'
+  return `<span class="avm" style="--a:${a};--b:${b}" aria-hidden="true"><span>${esc(ch)}</span></span>`
+}
 
 const I = {
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
@@ -230,7 +230,7 @@ function renderTop() {
   top.innerHTML = `<a class="brand" href="#/" aria-label="Flix home">${I.logo}<span>Flix</span></a>
     ${isTv ? `<a class="search tvsearch" id="tvs" href="#/search" aria-label="Search shows">${I.search}<span>Search shows</span></a>` : ''}
     <form class="search" id="sf" role="search"${isTv ? ' hidden' : ''}>${I.search}<input id="q" type="search" placeholder="Search shows" aria-label="Search shows" autocomplete="off" enterkeyhint="search"></form>
-    <div class="hact"><button class="avatar${me.avatar ? ' has-art' : ''}" id="av" aria-label="Account menu" aria-haspopup="true">${avSvg(me.avatar) || esc(me.name[0].toUpperCase())}</button></div>`
+    <div class="hact"><button class="avatar has-art" id="av" aria-label="Account menu" aria-haspopup="true">${avMark(me.avatar, me.name)}</button></div>`
   // The logo always means home. When the address is already `#/` (or a live search has rewritten it), a plain link would not
   // fire hashchange, so the tap did nothing: go there explicitly, clear the search and return to the top.
   $('.brand').onclick = (e) => {
@@ -410,7 +410,7 @@ addEventListener('keydown', (e) => {
 /* ---------- profiles ("Who's watching?") ---------- */
 // Each profile used on this device keeps its own long-lived sign-in in local storage, so switching never asks for a password.
 const profiles = () => store.get('profiles', [])
-/** The creature chosen in Profile, kept on this device's saved profile so "Who's watching?" shows it too. */
+/** The colour chosen in Profile, kept on this device's saved profile so "Who's watching?" shows it too. */
 function syncProfileAvatar() {
   const ps = profiles(), i = ps.findIndex((p) => p.name === me?.name)
   if (i >= 0 && (ps[i].avatar || null) !== (me.avatar || null)) { ps[i] = { ...ps[i], avatar: me.avatar || null }; store.set('profiles', ps) }
@@ -436,7 +436,7 @@ function profilesView() {
   return () => {
     top.hidden = true
     const ps = profiles()
-    app.innerHTML = `<div class="who-wrap"><h1>Who’s watching?</h1><div class="who-grid">${ps.map((p, i) => `<button class="who-tile rise" style="--i:${i}" data-n="${esc(p.name)}"><span class="who-av${AV_ART[p.avatar] ? ' has-art' : ''}" style="--h:${hue(p.name)}">${avSvg(p.avatar) || esc(p.name[0].toUpperCase())}</span><span>${esc(p.name)}</span></button>`).join('')}
+    app.innerHTML = `<div class="who-wrap"><h1>Who’s watching?</h1><div class="who-grid">${ps.map((p, i) => `<button class="who-tile rise" style="--i:${i}" data-n="${esc(p.name)}"><span class="who-av has-art">${avMark(p.avatar, p.name)}</span><span>${esc(p.name)}</span></button>`).join('')}
       <a class="who-tile rise" style="--i:${ps.length}" href="#/signin"><span class="who-av add">+</span><span>Add profile</span></a></div>
       <button class="btn who-manage" id="wm" aria-pressed="false">Manage profiles</button><p class="dim who-hint" id="wh" hidden>Tap a profile to take it off this device. It stays on Flix, and can be added back with its password or a sign-in link.</p></div>`
     // Manage: tapping a profile takes it off this device's list instead of opening it. Nothing on the server changes.
@@ -894,7 +894,8 @@ async function homeView(q, local = false) {
     }
     // The billboard's details and its episode come from the show itself, after the page has drawn: the row data has no
     // summary, and Play should start the same episode the show page's Resume would.
-    if (hs) api('/api/series/' + hs.id).then(({ series: sd, episodes, current }) => {
+    if (hs) api('/api/series/' + hs.id).then(({ series: sd, episodes, current: told }) => {
+      const current = freshCurrent(hs.id, told)
       if (!$('#hwatch')) return
       const bits = [sd.rating && sd.rating !== 'Unrated' ? `<span class="chip">${esc(sd.rating)}</span>` : '', sd.score ? `<span class="star">★ ${esc(sd.score.toFixed(1))}</span>` : '', sd.year ? `<span>${sd.year}</span>` : '', sd.genres?.length ? `<span>${esc(sd.genres.slice(0, 3).join(' · '))}</span>` : '']
       $('#hmeta').innerHTML = bits.filter(Boolean).join('')
@@ -929,6 +930,49 @@ function ytSettled(player, lastState, done, needS = 0.8) {
   }, 100)
   return () => clearInterval(iv)
 }
+/* ---------- a trailer's sound ----------
+ * Trailers play with their sound, but it never arrives all at once. Every trailer starts muted, because that is the only
+ * way any browser lets a video start on its own, and the volume then swells in from silence under the picture once the
+ * picture is showing (TRAILER_SOUND_IN_MS), easing up gently at first; leaving, it eases down while the picture fades
+ * (TRAILER_SOUND_OUT_MS). A browser that will not let this page make sound yet (nothing on it has been touched or
+ * clicked) pauses the video the moment it is unmuted: then it is muted again and carries on silently, never stopped.
+ * The TV app lets a page play sound without a press. */
+const TRAILER_SOUND_IN_MS = 1800, TRAILER_SOUND_OUT_MS = 420, TRAILER_VOLUME = 100
+/** Ease a YouTube player's volume from where it is to `to` (0-100) over `ms`. Rising, it starts slowly (the ear hears the
+    first steps most); falling, it slows into silence and mutes. Returns a function that stops it where it is. */
+function ytVolume(player, to, ms, done) {
+  let from = 0
+  try { from = player.isMuted() ? 0 : Number(player.getVolume()) || 0 } catch { /* not ready */ }
+  if (to > 0) try { player.setVolume(Math.round(from)); player.unMute() } catch { /* not ready */ }
+  const t0 = performance.now()
+  const iv = setInterval(() => {
+    const k = Math.min(1, (performance.now() - t0) / ms)
+    const e = to > from ? k * k * (3 - 2 * k) * k : 1 - (1 - k) * (1 - k)
+    try { player.setVolume(Math.round(from + (to - from) * e)) } catch { /* gone */ }
+    if (k >= 1) { clearInterval(iv); if (to <= 0) try { player.mute() } catch { /* gone */ } done?.() }
+  }, 40)
+  return () => clearInterval(iv)
+}
+/** The sound side of one trailer: up() swells it in, down() eases it out; refused() is asked of a pause that arrives just
+    after up(), and answers true (having muted and restarted it) when that pause was the browser refusing the sound. */
+function trailerSound(player) {
+  let stop = null, upAt = 0, refusedOnce = false
+  return {
+    up() { stop?.(); if (refusedOnce) return; upAt = Date.now(); stop = ytVolume(player, TRAILER_VOLUME, TRAILER_SOUND_IN_MS) },
+    down(ms = TRAILER_SOUND_OUT_MS, done) { stop?.(); upAt = 0; stop = ytVolume(player, 0, ms, done) },
+    refused() {
+      if (!upAt || Date.now() - upAt > 2500) return false
+      stop?.(); stop = null; upAt = 0; refusedOnce = true
+      try { player.mute(); player.playVideo() } catch { /* gone */ }
+      return true
+    },
+    cancel() { stop?.(); stop = null },
+  }
+}
+/** A row trailer coming on or going off (tilePreviews): the billboard's own trailer steps aside meanwhile, so two
+    soundtracks never play over each other. */
+const PREVIEW_EVENT = 'flix:preview'
+
 /* ---------- the billboard's trailer ---------- */
 /**
  * A trailer that never plays leaves nothing behind: this is the one line per attempt in the device's own log, through the same
@@ -940,20 +984,48 @@ function trailerDiag(where, videoId, code, state) {
   try { api('/api/diag/client', { kind: 'trailer', area: 'trailer', ctx: { where, video: String(videoId ?? '').slice(0, 24), code: code ?? null, state: state ?? null, tv: isTv } }).catch(() => {}) } catch { /* logging must never break the page */ }
 }
 /**
- * A few seconds after the billboard has been on screen, the show's trailer fades in behind the title -- muted, no controls,
+ * Every way a row trailer can stop before YouTube is even asked used to be silent, so a television that never once played
+ * one left not a single 'trailer' line in twenty days of log. Each reason now says itself, once per page load (resting on
+ * forty shows with the switch off is one line, not forty): 'off' (the Profile switch), 'offline', 'hidden', 'busy' (the
+ * player or a PIN box is open), 'none' (the show has no trailer), 'ids' (asking Flix for it failed), 'script' (YouTube's
+ * player script did not load), and 'playing' the first time one really does play.
+ */
+const previewNoted = new Set()
+function previewNote(why, show, more = {}) {
+  if (previewNoted.has(why)) return
+  previewNoted.add(why)
+  try { api('/api/diag/client', { kind: 'trailer', area: 'trailer', ctx: { where: 'preview', why, show: Number(show) || null, tv: isTv, ...more } }).catch(() => {}) } catch { /* logging must never break the page */ }
+}
+/**
+ * A few seconds after the billboard has been on screen, the show's trailer fades in behind the title -- its sound swelling in, no controls,
  * just the picture moving -- and fades back to the still when it ends. It runs only where there is a screen to watch from
- * (a television or a big window), never with reduced motion, never in a hidden tab, and it pauses whenever the billboard
+ * (a television or a big window), never in a hidden tab, and it pauses whenever the billboard
  * scrolls out of view. It talks to YouTube (the privacy-friendly nocookie host), so it can be turned off per device on the
  * Profile page. Returns the function that tears it down, or null when it must not run.
  */
+/** The Profile page's "Play trailer previews" switch: on unless this device turned it off, the television included. */
+const previewsOn = () => store.get('previews', true)
 function heroTrailer(hero, seriesId) {
-  if (!hero || rmq.matches || !bigScreen() || !store.get('previews', !isTv) || !navigator.onLine) return null
+  if (!hero || !bigScreen() || !previewsOn() || !navigator.onLine) return null
   let dead = false, player = null, box = null, io = null, visible = true, shown = false, settling = null, watch = null, timer = setTimeout(start, 5000), cur = null, last = null, said = false
+  let sound = null, aside = false
+  /** Whether it should be playing now: on screen, the tab in front, and no row trailer playing. */
+  const wanted = () => visible && !aside && !document.hidden
+  /** Play with its sound swelling in, or ease the sound out and then pause, as `wanted` says. */
+  const follow = () => {
+    if (!player) return
+    // Paused, the billboard goes back to its still rather than show a frozen frame (or YouTube's pause mark over one).
+    if (wanted()) { try { player.playVideo?.() } catch { /* not ready */ } if (shown) { fade(true); sound?.up() } }
+    else if (shown && sound) { fade(false); sound.down(TRAILER_SOUND_OUT_MS, () => { if (!wanted()) try { player?.pauseVideo?.() } catch { /* gone */ } }) }
+    else try { player.pauseVideo?.() } catch { /* not ready */ }
+  }
+  const onPreview = (e) => { aside = !!e.detail?.on; follow() }
+  document.addEventListener(PREVIEW_EVENT, onPreview)
   /** The player's own answer to "what were you doing", with the last state it reported as the fallback: a player that never
       got as far as reporting one has no getPlayerState to ask. */
   const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
   const say = (code) => { if (said) return; said = true; trailerDiag('billboard', cur, code, pstate()) }
-  const fade = (on) => box?.classList.toggle('on', on)
+  const fade = (on) => { box?.classList.toggle('on', on); hero.classList.toggle('tr-on', !!(on && box)) }
   async function start() {
     if (dead || document.hidden) return
     let ids
@@ -963,7 +1035,10 @@ function heroTrailer(hero, seriesId) {
     if (dead) return
     box = document.createElement('div'); box.className = 'hero-tr'; box.setAttribute('aria-hidden', 'true')
     box.innerHTML = '<div id="htp"></div>'
-    $('.bd', hero)?.after(box)
+    // Under the backdrop, at full opacity: the backdrop is what fades away when the trailer is moving (style.css), because a
+    // WebView can give a video that starts inside an invisible frame no picture at all (see the row trailers' veil).
+    const bd = $('.bd', hero)
+    if (bd) bd.before(box); else hero.prepend(box)
     let n = 0
     cur = ids[0]
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; player.loadVideoById({ videoId: ids[n] }) } else gone() }
@@ -971,45 +1046,59 @@ function heroTrailer(hero, seriesId) {
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The iframe is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
-        onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (visible) e.target.playVideo() },
+        onReady: (e) => { e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (wanted()) e.target.playVideo() },
         // Only a picture that is really moving is shown; the still stays up through buffering and any error.
         // It is shown only once it has played for a moment, so YouTube's play/pause mark is never seen (see ytSettled).
-        onStateChange: (e) => { last = e.data; if (e.data === 1) { if (shown) fade(true); else settling ??= ytSettled(player, () => last, () => { settling = null; clearTimeout(watch); watch = null; if (dead) return; shown = true; trailerStarted(); fade(true) }) } else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) } },
+        onStateChange: (e) => {
+          last = e.data
+          if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
+          if (e.data === 1) { if (shown) fade(true); else settling ??= ytSettled(player, () => last, () => { settling = null; clearTimeout(watch); watch = null; if (dead) return; shown = true; trailerStarted(); fade(true); if (wanted()) sound?.up() }) }
+          else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) }
+        },
         onError: (e) => { say(e?.data); next() },
       } })
-    // Off screen, it stops: nothing plays under the rows, and it picks up again when the billboard is back.
+    // Off screen, its sound eases out and it stops: nothing plays under the rows, and it picks up (sound swelling back in)
+    // when the billboard is back.
     io = new IntersectionObserver(([en]) => {
-      visible = en.isIntersecting && en.intersectionRatio > 0.35
-      try { if (visible) player.playVideo?.(); else player.pauseVideo?.() } catch { /* not ready yet */ }
+      const now = en.isIntersecting && en.intersectionRatio > 0.35
+      if (now === visible) return
+      visible = now; follow()
     }, { threshold: [0, 0.35, 0.6] })
     io.observe(hero)
     document.addEventListener('visibilitychange', onVis)
     // A player that has shown no picture is not going to: put it away rather than leave an invisible one running under the billboard.
     watch = setTimeout(() => { if (!shown) { say(null); gone() } }, 15000)
   }
-  const onVis = () => { try { document.hidden ? player?.pauseVideo?.() : visible && player?.playVideo?.() } catch { /* not ready */ } }
-  function gone() { settling?.(); settling = null; clearTimeout(watch); watch = null; if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
-  return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); gone() }
+  const onVis = () => { if (document.hidden) { sound?.cancel(); try { player?.mute?.(); player?.pauseVideo?.() } catch { /* not ready */ } } else follow() }
+  function gone() { sound?.cancel(); sound = null; settling?.(); settling = null; clearTimeout(watch); watch = null; hero.classList.remove('tr-on'); if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
+  return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); document.removeEventListener(PREVIEW_EVENT, onPreview); gone() }
 }
 
 
 /* ---------- resting on a show ---------- */
 /**
- * Rest on a show for five seconds -- the mouse over its tile, or the remote's highlight on it -- and the tile itself grows
- * where it stands and plays the show's trailer, muted. It grows INSIDE its row: the tiles beside it move aside, nothing is
+ * Rest on a show for five seconds -- the mouse over its tile, or the remote's highlight on it -- and a light slowly gathers
+ * round its poster; then, once the trailer is really moving, the tile itself grows to 16:9 where it stands and the picture
+ * fades in with its sound swelling up under it, nothing of YouTube's drawn over it. It grows INSIDE its row: the tiles beside it move aside, nothing is
  * covered, and the row makes the room. When the trailer ends, or YouTube will not play it, or the highlight leaves, the card
  * shrinks back to its poster and the artwork is what you see again -- there is never a black box, because the still is behind
  * the player and only a picture that is really moving is shown.
  * One player at a time, made only after the rest and torn down on leaving, so nothing runs while you browse. Trailers come
  * from YouTube (the privacy-friendly nocookie host), so it is the Profile page's "Play trailer previews" switch that turns
- * it off. On a phone (no hover, and data) only when asked for, by pressing and holding a show; never with reduced motion,
- * never in a hidden tab.
+ * it off. On a phone (no hover, and data) only when asked for, by pressing and holding a show; never in a hidden tab.
  */
 const PREVIEW_REST_MS = 5000
-/** A player that has shown no moving picture by now is not going to: the card shrinks back to its poster. */
-const PREVIEW_GIVE_UP_MS = 8000
-/** How long a finger rests on a show on a phone before its trailer plays (see tilePreviews). */
+/** A player that has shown no moving picture by now is not going to: the card puts its light out and stays a poster. */
+const PREVIEW_GIVE_UP_MS = 10000
+/** How long a finger rests on a show on a phone before it counts as a hold (see tilePreviews). */
 const PREVIEW_HOLD_MS = 450
+/** Once a hold has been recognised, how long the light takes to gather before the trailer opens: the same slow build as
+    resting on a show on the TV, only shorter, because a finger held still is already a deliberate ask. */
+const PREVIEW_HOLD_CHARGE_MS = 1600
+/** How long the card takes to open out to 16:9 (the width transition in style.css, .9s): the picture is shown once it has. */
+const PREVIEW_GROW_MS = 900
+/** The trailer is put away this close to its end, before YouTube can draw its replay mark or end screen over the last frame. */
+const PREVIEW_END_TRIM_S = 1.2
 /**
  * The grown card is wider than the poster it was, so at the right-hand end of a row its far edge is past what the row shows.
  * Bring the row round to it once, after the width has finished growing -- never on a frame, and instantly on a television,
@@ -1023,77 +1112,54 @@ function revealGrown(t) {
     const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 12
     const dx = b.right > r.right - pad ? b.right - r.right + pad : b.left < r.left + pad ? b.left - r.left - pad : 0
     if (dx) row.scrollBy({ left: dx, behavior: isTv || rmq.matches ? 'instant' : 'smooth' })
-  }, 940)
+  }, PREVIEW_GROW_MS + 40)
 }
 const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
+/** Trailer ids per show, asked for once a page load: the lead-up asks ahead, so the player can be made the moment it ends. */
+const trailerIds = new Map()
+const trailerIdsOf = (id) => {
+  if (!trailerIds.has(id)) trailerIds.set(id, api(`/api/trailer/${id}`).then((r) => r?.ids ?? []).catch((e) => { trailerIds.delete(id); throw e }))
+  return trailerIds.get(id)
+}
 function tilePreviews() {
-  let timer = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null
+  let timer = null, pre = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null, showT = null, endWatch = null, sound = null
   const noTrailer = new Set()
+  /** How long the picture (and the sound with it) takes to go before the card starts to come back: leaving runs in order,
+      the trailer fading to the poster and then the card easing back to its size, so the video is never seen squeezed. */
+  const PREVIEW_OUT_MS = 340
   const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
-  /** Back to the poster: the player goes first (its iframe is the thing being seen), then the card's own size. */
+  /** Back to the poster: the sound eases out as the poster fades back over the picture, then the card eases back to its own
+      size; the player is torn down once it is unseen and silent. */
   const close = () => {
     clearTimeout(timer); timer = null
+    clearTimeout(pre); pre = null
     clearTimeout(giveUp); giveUp = null
+    clearTimeout(showT); showT = null
+    clearInterval(endWatch); endWatch = null
     seq++
     settling?.(); settling = null
     dimGlow()
-    // The picture fades out while the card starts to come back, rather than vanishing a frame before it: the old player and
-    // its stage are let go of here (and lose the id the next one is made with), and are torn down once they are invisible.
-    const oldPlayer = player, oldStage = stage
-    player = null; stage = null
+    // The old player and its stage are let go of here (and lose the id the next one is made with), and are torn down once
+    // they are invisible.
+    const oldPlayer = player, oldStage = stage, oldSound = sound, wasLive = playing
+    player = null; stage = null; sound = null
     if (oldStage) {
       oldStage.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
       oldStage.classList.add('pv-gone')
-      setTimeout(() => { try { oldPlayer?.destroy?.() } catch { /* already gone */ } oldStage.remove() }, 420)
+      if (wasLive) oldSound?.down(TRAILER_SOUND_OUT_MS); else oldSound?.cancel()
+      setTimeout(() => { oldSound?.cancel(); try { oldPlayer?.destroy?.() } catch { /* already gone */ } oldStage.remove() }, TRAILER_SOUND_OUT_MS + 80)
     } else try { oldPlayer?.destroy?.() } catch { /* already gone */ }
-    if (playing) { playing = false; trailerStopped() }
+    if (playing) { playing = false; trailerStopped(); document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: false } })) }
     const t = tile
-    if (t) {
-      t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row')
-      // The picture keeps the height it had until the width has finished coming back (.9s): given its 2:3 shape back at once,
-      // a card still 448 wide is 672 tall for a moment, and the row and everything under it bounced down and up again.
-      if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 960) }
-    }
+    if (!t) return
+    clearTimeout(t._pvShrink)
+    if (wasLive) t._pvShrink = setTimeout(() => shrink(t), PREVIEW_OUT_MS); else shrink(t)
   }
-  /**
-   * The lead-up: while you rest on a show, a light gathers round the edge of its poster -- slow, faint pulses that come
-   * quicker and brighter as the moment nears -- and once the trailer is really moving it bursts outward and is gone, as the
-   * picture takes its place. It is only lit where a trailer will be tried, and leaving puts it out gently.
-   */
-  const lightGlow = (t, quick) => {
+  /** The card opens out to 16:9 where it stands; the tiles beside it move aside and the row keeps its height. */
+  const grow = (t) => {
     const poster = $('.poster', t)
-    if (!poster) return
-    glow = document.createElement('span'); glow.className = 'pv-glow' + (quick ? ' quick' : ''); glow.setAttribute('aria-hidden', 'true')
-    glow.style.setProperty('--pv-rest', PREVIEW_REST_MS + 'ms')
-    glow.innerHTML = '<i></i>'
-    poster.append(glow)
-  }
-  const dimGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('out'); setTimeout(() => g.remove(), 500) }
-  const popGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('pop'); setTimeout(() => g.remove(), 900) }
-  const allowed = () => !rmq.matches && navigator.onLine && !document.hidden && store.get('previews', true) && !$('.player') && !document.querySelector('.pin-modal')
-  const arm = (t, now = false) => {
-    if (t === tile && !now) return
-    close(); tile = t
-    const id = idOf(t)
-    if (!id || noTrailer.has(id) || !allowed()) return
-    lightGlow(t, now)
-    if (now) open(t, id, ++seq)
-    else timer = setTimeout(() => open(t, id, ++seq), PREVIEW_REST_MS)
-  }
-  async function open(t, id, mine) {
-    const quit = () => { if (mine === seq) dimGlow() }
-    if (!t.isConnected || !allowed()) return quit()
-    let ids
-    try { ids = (await api(`/api/trailer/${id}`)).ids } catch { return quit() }
-    if (mine !== seq) return
-    if (!ids?.length) { noTrailer.add(id); return quit() }
-    try { await ytApi() } catch { return quit() }
-    if (mine !== seq || !t.isConnected) return
-    const poster = $('.poster', t)
-    if (!poster) return quit()
-    stage = document.createElement('span'); stage.className = 'pv-stage'; stage.setAttribute('aria-hidden', 'true')
-    stage.innerHTML = '<span id="pvt"></span>'
-    poster.append(stage)
+    clearTimeout(t._pvShrink) // opened again before it had begun to come back: it simply stays open
+    if (!poster || t.classList.contains('pv-grow')) return
     // A poster card holds the height it has now while it widens to 16:9 (see style.css), rather than dipping to a 16:9 box
     // of its old width first. A wide card is 16:9 already and keeps its shape.
     if (!t.classList.contains('wide')) { clearTimeout(t._pvHold); t.style.setProperty('--pv-h', poster.offsetHeight + 'px'); t.classList.add('pv-hold') }
@@ -1104,22 +1170,120 @@ function tilePreviews() {
     if (card?.classList.contains('qcard')) card.classList.add('pv-grow')
     t.closest('.row-scroll')?.classList.add('pv-row')
     revealGrown(t)
-    let n = 0, cur = ids[0], last = null, said = false
+  }
+  const shrink = (t) => {
+    t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row')
+    // The picture keeps the height it had until the width has finished coming back: given its 2:3 shape back at once, a
+    // card still 448 wide is 672 tall for a moment, and the row and everything under it bounced down and up again.
+    if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, PREVIEW_GROW_MS + 60) }
+  }
+  /**
+   * The lead-up: while you rest on a show (or hold it on a phone), a light gathers round the edge of its poster, slowly
+   * growing brighter over `ms`, then breathes at full until the trailer is really moving, when it bursts outward and is gone
+   * as the picture takes its place. It is only lit where a trailer will be tried, and leaving puts it out gently.
+   */
+  const lightGlow = (t, ms) => {
+    const poster = $('.poster', t)
+    if (!poster) return
+    glow = document.createElement('span'); glow.className = 'pv-glow'; glow.setAttribute('aria-hidden', 'true')
+    glow.style.setProperty('--pv-rest', ms + 'ms')
+    glow.innerHTML = '<i></i>'
+    poster.append(glow)
+  }
+  const dimGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('out'); setTimeout(() => g.remove(), 500) }
+  const popGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('pop'); setTimeout(() => g.remove(), 900) }
+  // Reduced motion is not a reason: the Profile switch is what turns trailers off, and with reduced motion the card simply
+  // opens without gliding and without the light (style.css). A television's own "remove animations" setting reports
+  // reduced motion, and was enough to stop every trailer on it without a word.
+  const blocked = () => !previewsOn() ? 'off' : !navigator.onLine ? 'offline' : document.hidden ? 'hidden' : $('.player') || document.querySelector('.pin-modal') ? 'busy' : null
+  const allowed = (id) => { const why = blocked(); if (why) previewNote(why, id); return !why }
+  /** Start the lead-up on a show: `ms` of gathering light, then the trailer. `again` restarts it on the show already armed. */
+  const arm = (t, ms = PREVIEW_REST_MS, again = false) => {
+    if (t === tile && !again) return
+    close(); tile = t
+    const id = idOf(t)
+    if (!id || noTrailer.has(id) || !allowed(id)) return
+    lightGlow(t, ms)
+    const mine = ++seq
+    // Ask for the trailer (and YouTube's script) a little before the light is full, so the player is made the moment it
+    // is: never on every show the highlight merely passes over. A show with no trailer puts its light out early.
+    pre = setTimeout(() => {
+      pre = null
+      trailerIdsOf(id).then((ids) => { if (!ids.length) { noTrailer.add(id); previewNote('none', id); if (mine === seq) close() } }).catch(() => {})
+      ytApi().catch(() => {})
+    }, Math.max(0, ms - 2500))
+    timer = setTimeout(() => { timer = null; open(t, id, mine) }, ms)
+  }
+  async function open(t, id, mine) {
+    const quit = () => { if (mine === seq) close() }
+    if (!t.isConnected || !allowed(id)) return quit()
+    let ids
+    try { ids = await trailerIdsOf(id) } catch { previewNote('ids', id); return quit() }
+    if (mine !== seq) return
+    if (!ids?.length) { noTrailer.add(id); previewNote('none', id); return quit() }
+    try { await ytApi() } catch { previewNote('script', id); return quit() }
+    if (mine !== seq || !t.isConnected) return
+    const poster = $('.poster', t)
+    if (!poster) return quit()
+    // The player is made inside the poster, invisible, and the card stays a poster until YouTube says the picture is
+    // moving: a trailer that never starts (refused, blocked, a codec the set cannot play) leaves nothing but the light
+    // going out -- never a card blown up to 16:9 around a still.
+    stage = document.createElement('span'); stage.className = 'pv-stage'; stage.setAttribute('aria-hidden', 'true')
+    // The player itself is never invisible: a WebView can leave a video that started playing inside an opacity-0 frame with no
+    // picture layer at all, so YouTube's clock runs and reports "playing" while its cover image is all that is ever drawn --
+    // which is what the television showed. Instead a veil with the poster's own picture lies over the player and is what
+    // fades away once the trailer is moving (and back, on the way out).
+    stage.innerHTML = '<span id="pvt"></span><span class="pv-veil"></span>'
+    const art = $('img', poster), veil = $('.pv-veil', stage)
+    if (art?.currentSrc || art?.src) veil.style.backgroundImage = `url("${String(art.currentSrc || art.src).replace(/"/g, '%22')}")`
+    else veil.style.background = getComputedStyle(poster).background
+    poster.append(stage)
+    let n = 0, cur = ids[0], last = null, said = false, grownAt = 0
     /** The player's own answer to "what were you doing", else the last state it reported. */
     const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else close() }
     /** One line per attempt, on the error YouTube reported or when the wait runs out with no picture (see trailerDiag). */
     const say = (code) => { if (said) return; said = true; trailerDiag('preview', cur, code, pstate()) }
-    /** Nothing is revealed until the player says it is playing: buffering, refused embeds and a silent codec all look the same from here. */
-    const live = () => { settling = null; if (mine !== seq) return; clearTimeout(giveUp); giveUp = null; if (!playing) { playing = true; t.classList.add('pv-live'); popGlow(); trailerStarted() } }
-    giveUp = setTimeout(() => { if (!t.classList.contains('pv-live')) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
+    /** Shown once it has played for a moment AND the card has finished opening out, so the picture fades into a still box. */
+    const live = () => {
+      settling = null
+      if (mine !== seq || playing) return
+      clearTimeout(giveUp); giveUp = null
+      showT = setTimeout(() => {
+        showT = null
+        if (mine !== seq) return
+        playing = true; t.classList.add('pv-live'); popGlow(); trailerStarted()
+        // The sound swells in under the picture as it fades up, and the billboard's trailer steps aside meanwhile.
+        sound?.up()
+        document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: true } }))
+        // What YouTube says it is doing a few seconds in, the first time on this page: a trailer that "plays" without a
+        // picture reads as the quality it chose, its clock and how much it has loaded, rather than as nothing at all.
+        setTimeout(() => {
+          if (mine !== seq || !player) return
+          const ask = (f) => { try { return player[f]?.() ?? null } catch { return null } }
+          previewNote('playing', id, { video: String(cur).slice(0, 24), state: pstate(), quality: ask('getPlaybackQuality'), time: ask('getCurrentTime'), duration: ask('getDuration'), loaded: ask('getVideoLoadedFraction'), ua: navigator.userAgent.slice(0, 200) })
+        }, 3000)
+        // Put away a moment before the end, so the last thing seen is the trailer and not YouTube's replay mark.
+        endWatch = setInterval(() => {
+          try { const d = player?.getDuration?.(), c = player?.getCurrentTime?.(); if (d > 0 && c > 0 && d - c < PREVIEW_END_TRIM_S) close() } catch { /* not ready */ }
+        }, 250)
+      }, Math.max(0, grownAt + PREVIEW_GROW_MS - Date.now()))
+    }
+    giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
     player = new YT.Player('pvt', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
         // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
-        onReady: (e) => { e.target.mute(); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
-        // Revealed only once it has played for a moment, so YouTube's play/pause mark never shows (see ytSettled).
-        onStateChange: (e) => { last = e.data; if (e.data === 1) { if (!playing) settling ??= ytSettled(player, () => last, live) } else if (e.data === 0) close() },
+        onReady: (e) => { e.target.mute(); if (mine === seq) sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
+        // Playing: the card opens out now, and the picture is revealed once it has played for a moment, so YouTube's
+        // play/pause mark never shows (see ytSettled). Paused or ended: it is put away, so no mark is ever seen.
+        onStateChange: (e) => {
+          last = e.data
+          if (mine !== seq) return
+          if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
+          if (e.data === 1) { if (!grownAt) { grownAt = Date.now(); grow(t) } if (!playing) settling ??= ytSettled(player, () => last, live) }
+          else if (e.data === 0 || (e.data === 2 && playing)) close()
+        },
         onError: (e) => { say(e?.data); next() },
       } })
   }
@@ -1131,16 +1295,21 @@ function tilePreviews() {
   if (isTv) {
     document.addEventListener('focusin', (e) => { const t = tileOf(e); if (t) arm(t); else { tile = null; close() } })
   }
-  for (const ev of ['keydown', 'wheel', 'touchstart', 'pointerdown']) document.addEventListener(ev, () => { if (stage || timer) { const t = tile; close(); tile = null; if (ev === 'keydown' && isTv && t) setTimeout(() => { if (document.activeElement === t) arm(t) }, 0) } }, { passive: true })
+  const busy = () => stage || timer || glow
+  for (const ev of ['keydown', 'wheel', 'touchstart', 'pointerdown']) document.addEventListener(ev, () => { if (busy()) { const t = tile; close(); tile = null; if (ev === 'keydown' && isTv && t) setTimeout(() => { if (document.activeElement === t) arm(t) }, 0) } }, { passive: true })
+  // Only once there is a player: moving the remote's highlight to another row scrolls the page, and that must not put out
+  // the light it has just lit.
   addEventListener('scroll', () => { if (stage) { tile = null; close() } }, { passive: true })
   addEventListener('hashchange', () => { tile = null; close() })
-  // A phone has no hover and no focus to rest on: pressing and holding a show plays its trailer in the row, as resting on it
-  // does on the TV. Moving the finger first is a scroll, not a hold. The tap that ends a hold does not open the show, and
-  // the next touch anywhere (or a scroll) puts the trailer away, through the listeners above.
+  document.addEventListener('visibilitychange', () => { if (document.hidden && busy()) { tile = null; close() } })
+  // A phone has no hover and no focus to rest on: pressing and holding a show lights it up, the light gathers, and its
+  // trailer plays in the row, as resting on it does on the TV. Moving the finger first is a scroll, not a hold. The tap that
+  // ends a hold does not open the show, and the next touch anywhere (or a scroll) puts the trailer away, through the
+  // listeners above.
   if (!isTv) {
     let press = null, held = null
     const cancel = () => { if (press) { clearTimeout(press.timer); press = null } }
-    const fire = (t) => { cancel(); held = t; try { navigator.vibrate?.(12) } catch { /* not offered */ } arm(t, true) }
+    const fire = (t) => { cancel(); held = t; try { navigator.vibrate?.(12) } catch { /* not offered */ } arm(t, PREVIEW_HOLD_CHARGE_MS, true) }
     document.addEventListener('touchstart', (e) => {
       cancel(); held = null
       const t = e.touches.length === 1 ? tileOf(e) : null
@@ -1151,7 +1320,7 @@ function tilePreviews() {
     document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (press && p && Math.hypot(p.clientX - press.x, p.clientY - press.y) > 10) cancel() }, { passive: true })
     document.addEventListener('touchend', cancel, { passive: true })
     // A real phone takes a held finger over for its own long-press (Android's is 400 ms, before this hold's 450) and cancels
-    // the touch: a finger that has not moved and has been down that long is a hold, so the trailer starts now rather than
+    // the touch: a finger that has not moved and has been down that long is a hold, so the lead-up starts now rather than
     // never. A cancel that early in a touch is something else (a second finger, the system) and is not a hold.
     document.addEventListener('touchcancel', () => { const p = press; if (p && Date.now() - p.at >= 250 && p.t.isConnected) fire(p.t); else { cancel(); held = null } }, { passive: true })
     // Nor is a held show something to drag: that drag is one of the things that cancels the touch.
@@ -1300,6 +1469,46 @@ const ytApi = () => ytLoading ??= new Promise((ok, no) => {
   window.onYouTubeIframeAPIReady = ok
   document.head.append(sc)
 })
+/* ---------- saving where you are ----------
+ * The player writes its position every ten seconds and once more on the way out. On 2026-11-30 one of those writes took
+ * 14 s to be answered while the box was busy, and nothing stopped the next one going out behind it: two in flight can
+ * land in either order, so an older position could overwrite a newer one, and the show page opened before either had
+ * landed and offered to resume the episode before. So: one write in flight at a time; while it is out, only the newest
+ * position for each file waits behind it (older ones are dropped, never sent late); each write is sent with keepalive, so
+ * leaving the page does not cancel it; and the show page waits a moment for the last one, and otherwise trusts what this
+ * device just played (freshCurrent). */
+/* progress-begin */
+const progressWaiting = new Map()
+let progressBusy = null, lastPlayed = null
+function saveProgress(body, where) {
+  if (where && !body.ended) lastPlayed = { ...where, at: Date.now() }
+  else if (where && lastPlayed?.seriesId === where.seriesId) lastPlayed = null // finished: the server moves on to the next one
+  progressWaiting.delete(`${body.torrentId}:${body.fileIndex}`) // re-inserted last, so files go out in the order they were left
+  progressWaiting.set(`${body.torrentId}:${body.fileIndex}`, body)
+  return (progressBusy ??= (async () => {
+    while (progressWaiting.size) {
+      const [key, next] = progressWaiting.entries().next().value
+      progressWaiting.delete(key)
+      const t0 = Date.now()
+      try { await fetch('/api/progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(next), keepalive: true, cache: 'no-store' }) } catch { /* the next write carries the position anyway */ }
+      const took = Date.now() - t0
+      if (took > 5000) clog('slowapi', {}, { path: '/api/progress', ms: took, waiting: progressWaiting.size })
+    }
+    progressBusy = null
+  })())
+}
+/** Resolves once the writes in flight have landed, or after `ms`, whichever is first. */
+const progressSettled = (ms) => (progressBusy ? Promise.race([progressBusy, new Promise((r) => setTimeout(r, ms))]) : Promise.resolve())
+/** The server's `current` for a show, unless this device has played an episode of it since that the server has not heard
+    about yet (a write still on its way): then that episode. Only for a few minutes, and never past a finished one. */
+function freshCurrent(seriesId, current) {
+  const l = lastPlayed
+  if (!l || String(l.seriesId) !== String(seriesId) || Date.now() - l.at > 5 * 60_000 || !progressBusy) return current
+  return { ...(current ?? {}), season: l.season, label: l.label }
+}
+
+/* progress-end */
+
 /**
  * The episode a show opens on: the one this person is in (the server's `current`), else the first available episode not yet
  * watched. Shared by the show page's Resume and the billboard's Play, so both start the same episode.
@@ -1315,7 +1524,10 @@ const playHref = (id, e) => `#/play/${id}/${e.season ?? 'x'}/${encodeURIComponen
 const minsLeft = (e) => (e.position > 30 && !e.watched && e.duration ? Math.max(1, Math.ceil((e.duration - e.position) / 60)) : 0)
 
 async function seriesView(id) {
-  const { series, episodes, leavesAt, current } = await api('/api/series/' + id)
+  // Straight from the player, its last position may still be on its way: give it a moment to land (see saveProgress).
+  await progressSettled(3000)
+  const { series, episodes, leavesAt, current: told } = await api('/api/series/' + id)
+  const current = freshCurrent(id, told)
   const seasons = new Map()
   for (const e of episodes) { const k = e.season ?? 'x'; if (!seasons.has(k)) seasons.set(k, []); seasons.get(k).push(e) }
   // The episode this person is on, as the server worked it out: the one played last, or the one after it once that is
@@ -1513,6 +1725,15 @@ async function seriesView(id) {
   }
 }
 
+/* ---------- still watching? ----------
+   Up next moves on by itself, and a viewer who has fallen asleep would have it open episode after episode all night --
+   each one not on the box yet fetched from BTN and held to its seeding rules. So episodes that started themselves are
+   counted, and any key, click or touch at all sets the count back to nothing; after ten in a row with nobody touching
+   anything, the eleventh asks first. */
+const STILL_WATCHING_AFTER = 10
+let autoRun = 0
+for (const ev of ['keydown', 'pointerdown', 'touchstart', 'wheel']) addEventListener(ev, () => { autoRun = 0 }, { capture: true, passive: true })
+
 /* ---------- player ---------- */
 /** One language however the file spells it: "en", "eng" and "English" are the same track language. */
 const AUDIO_LANG = { en: 'eng', english: 'eng', ja: 'jpn', japanese: 'jpn', jp: 'jpn', es: 'spa', spanish: 'spa', fr: 'fre', fra: 'fre', french: 'fre', de: 'ger', deu: 'ger', german: 'ger', it: 'ita', ko: 'kor', kr: 'kor', zh: 'chi', zho: 'chi', pt: 'por', ru: 'rus' }
@@ -1575,7 +1796,6 @@ const qAsk = () => { const s = qSetting(); return s === 'auto' ? autoQuality : s
 
 /** "S01E03" reads as "E03" in a short note, the way it is said out loud; anything else is left alone. */
 const ICON = {
-  prevEp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14"/><path d="M18 6 9 12l9 6z" fill="currentColor"/></svg>',
   nextEp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 5v14"/><path d="M6 6l9 6-9 6z" fill="currentColor"/></svg>',
   back10: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">10</text></svg>',
   fwd10: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">10</text></svg>',
@@ -1665,12 +1885,16 @@ function playView(seriesId, season, label) {
         <button class="icon-btn p-report" id="rep" aria-label="Something’s wrong with this" title="Something’s wrong? Try another source" hidden>${ICON.flag}</button>
         <span class="chip" id="q" style="color:#fff;border-color:rgba(255,255,255,.3)" hidden></span></div>
       <div id="vw"></div>
+        <button class="p-skip" id="pskip" hidden>Skip intro ${I.next}</button>
+        <div class="p-resume p-still" id="pstill" hidden><span id="pstt"></span><div class="actions"><button class="btn primary" id="pstg">${I.play} Continue</button><button class="btn" id="pstn">Stop</button></div></div>
+        <div class="p-resume p-ask" id="pask" hidden><span id="pakt"></span><div class="actions"><button class="btn primary" id="paky">Always skip</button><button class="btn" id="pakn">Not now</button></div></div>
+        <div class="p-resume" id="presume" hidden><span id="prt"></span><div class="actions"><button class="btn primary" id="prgo">${I.play} Resume</button><button class="btn" id="prso">Start over</button></div></div>
         <div class="p-info" id="pinfo" hidden><span class="p-info-show" id="pis"></span><div class="p-info-h"><b id="pit"></b><span class="p-info-rate" id="pir" hidden></span></div><p class="p-info-m" id="pim" hidden></p><p class="p-info-o" id="pio" hidden></p><div class="p-info-c" id="pic" hidden></div></div>
         <div class="p-spin" id="pspin" hidden aria-hidden="true"><i class="ring"></i></div>
         <div class="p-ctl" id="pctl">
           ${isCar ? `<div class="p-title"><b id="pt">${esc(label)}</b><span id="pe"></span></div>` : ''}
           ${isCar ? '<div class="p-sync" id="psync"><span>Sound delay</span><button class="p-btn" id="psyncm" aria-label="Show the picture sooner">−</button><b id="psyncv"></b><button class="p-btn" id="psyncp" aria-label="Hold the picture back longer">+</button></div>' : ''}
-          ${isCar ? '' : `<div class="p-eps" id="peps" hidden><button class="p-btn p-ep prev" id="pprev" aria-label="Previous episode">${ICON.prevEp}<span></span></button><button class="p-btn p-ep next" id="pnext" aria-label="Next episode"><span class="p-ep-t"><small>Next episode</small><b></b></span>${ICON.nextEp}</button></div>`}
+          ${isCar ? '' : `<div class="p-eps" id="peps" hidden><button class="p-btn p-ep next" id="pnext" aria-label="Next episode"><span class="p-ep-t"><small>Next episode</small><b></b></span>${ICON.nextEp}</button></div>`}
           <div class="p-seek" id="pseek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="p-tip" id="ptip" hidden><i class="p-tipshot" id="ptipimg" aria-hidden="true"></i><b id="ptipt">0:00</b></div><div class="p-rail"><i class="p-have" id="phave"></i><i class="p-buf" id="pbuf"></i><i class="p-fill" id="pprog"></i><i class="p-dot" id="pdot"></i></div></div>
           <div class="p-row"><div class="p-l"><span class="p-time" id="ptime">0:00</span><span class="p-ends" id="pends"></span></div>
             <div class="p-c"><button class="p-btn" id="pbw" aria-label="Back 10 seconds">${ICON.back10}</button><button class="p-btn big" id="ppp" aria-label="Play">${ICON.play}</button><button class="p-btn" id="pfw" aria-label="Forward 10 seconds">${ICON.fwd10}</button></div>
@@ -1926,9 +2150,9 @@ function playView(seriesId, season, label) {
       }
       // While the up-next box is up its two buttons are what a remote is pointed at, so left and right walk between them
       // instead of seeking the picture. Enter and OK already work, because the button has the focus.
-      if ((k === 'ArrowLeft' || k === 'ArrowRight') && e.target.closest?.('.p-next')) {
+      if ((k === 'ArrowLeft' || k === 'ArrowRight') && e.target.closest?.('.p-next, .p-resume')) {
         e.preventDefault()
-        const b = [...e.target.closest('.p-next').querySelectorAll('button')]
+        const b = [...e.target.closest('.p-next, .p-resume').querySelectorAll('button')]
         const i = b.indexOf(e.target)
         if (b.length) b[(Math.max(0, i) + (k === 'ArrowRight' ? 1 : -1) + b.length) % b.length].focus()
         return
@@ -2174,9 +2398,12 @@ function playView(seriesId, season, label) {
       const bits = [Number(s?.score) ? `★ ${Number(s.score).toFixed(1)}` : '', s?.year || '', (s?.genres ?? []).slice(0, 3).join(' · '),
         left > 30 ? `${Math.round(left / 60)} min left · ends ${new Date(Date.now() + left * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''].filter(Boolean)
       $('#pim').textContent = bits.join('  ·  '); $('#pim').hidden = !bits.length
-      const cast = (s?.cast ?? []).filter((c) => c.photo).slice(0, 8)
+      // The top five, which fit on one line at every size: the card is never a second row of faces taller, and so it never
+      // has to find its centre again as pictures arrive or fail.
+      const cast = (s?.cast ?? []).filter((c) => c.photo).slice(0, 5)
       // Only rebuilt when the people change: every pause repaints the card, and a fresh row would jump back to its start.
-      const pic = $('#pic'), faces = cast.map((c) => `<span class="p-cast"><img src="${c.photo}" alt="" loading="lazy" onerror="this.closest('.p-cast').style.display='none';this.closest('.p-info-c').onscroll()"><b>${esc(c.name)}</b>${c.role ? `<em>${esc(c.role)}</em>` : ''}</span>`).join('')
+      // Each face has its place before its picture arrives and fades in when it does, rather than popping in.
+      const pic = $('#pic'), faces = cast.map((c) => `<span class="p-cast"><img src="${esc(c.photo)}" alt="" decoding="async" onload="this.classList.add('in')" onerror="this.closest('.p-cast').style.display='none';this.closest('.p-info-c').onscroll?.()"><b>${esc(c.name)}</b>${c.role ? `<em>${esc(c.role)}</em>` : ''}</span>`).join('')
       if (pic.dataset.faces !== faces) { pic.innerHTML = faces; pic.dataset.faces = faces; pic.scrollLeft = 0 }
       pic.hidden = !cast.length
       // The right edge fades while there are more faces past it.
@@ -2184,6 +2411,20 @@ function playView(seriesId, season, label) {
       pic.onscroll()
     }
     function wirePlayer() {
+      $('#prgo').onclick = closeResume
+      $('#prso').onclick = startOver
+      // Skip intro: straight to where the title sequence ends, as a seek of the viewer's own (it is theirs from here).
+      $('#pskip').onclick = () => {
+        // "Watch intro" after an automatic skip: back to where it began, and left alone for the rest of this episode.
+        if (autoSkipped) { const s = autoSkipped.span; autoSkipped = null; introWanted = true; $('#pskip').classList.remove('back'); clog('skip', {}, { what: 'watch-intro' }); setT(s.start); skipUp = null; syncSkip(); return }
+        const i = skipUp
+        if (!i || !v) return
+        clog('skip', {}, { what: i.kind, from: Math.round(v.currentTime), to: Math.round(i.end), how: i.kind === 'recap' || info?.chapters?.some((c) => INTRO_RE.test(String(c.title).trim())) ? 'chapter' : 'print' })
+        noteSkip(i.kind)
+        setT(i.end)
+        skipUp = { ...i, pressed: true } // passed by a press, not sat through (see introSat)
+        syncSkip()
+      }
       const bar = $('#pseek')
       // The picture above the bar is one tile of a sheet the server cut in the background once the download finished
       // (/api/stream/<t>/<f>/sprite); the geometry in its metadata is the same arithmetic as src/sprites.ts. Nothing is
@@ -2327,33 +2568,29 @@ function playView(seriesId, season, label) {
       fillEpisodeButtons()
     }
     /**
-     * Previous and next episode, above the bar on the right: a quiet pill naming the one before, a white one naming the one
-     * after. Next is the server's own choice (play.next, the same one Up next offers) when it has one, else the following
-     * playable episode in the show's order. Either end of the show greys its button out rather than hiding it, so nothing
-     * moves between episodes. Moving on keeps the place in this episode (it is not marked watched) and replaces it in the
-     * history, so Back still goes to the show.
+     * Next episode, above the bar on the right: a white pill naming the one after. (There was a previous-episode pill beside
+     * it; going back an episode is the show page's job, and the pill was one more thing in the remote's way.) Next is the
+     * server's own choice (play.next, the same one Up next offers) when it has one, else the following playable episode in
+     * the show's order. At the end of the show it greys out rather than going, so nothing moves between episodes. Moving on
+     * keeps the place in this episode (it is not marked watched) and replaces it in the history, so Back still goes to the show.
      */
     function fillEpisodeButtons() {
       const box = $('#peps'); if (!box || !meta?.episodes?.length || !play) return
       const list = meta.episodes.filter((e) => e.available)
       const here = meta.episodes.findIndex((e) => e.label === play.title && (e.season ?? null) === (season === 'x' ? null : +season))
-      const prev = here > 0 ? [...meta.episodes.slice(0, here)].reverse().find((e) => e.available) : null
       const after = here >= 0 ? meta.episodes.slice(here + 1).find((e) => e.available) : null
       const next = play.next ? meta.episodes.find((e) => e.label === play.next.label && (e.season ?? null) === (play.next.season ?? null)) ?? { ...play.next, available: true } : after
       box.hidden = list.length < 2
       const name = (e) => `${epShort(e)}${e.title ? ' · ' + e.title : ''}`
-      const pb = $('#pprev'), nb = $('#pnext')
-      pb.disabled = !prev; $('span', pb).textContent = prev ? epShort(prev) : 'First episode'
-      pb.setAttribute('aria-label', prev ? `Previous episode: ${name(prev)}` : 'No previous episode')
+      const nb = $('#pnext')
       nb.disabled = !next; $('b', nb).textContent = next ? name(next) : 'Last episode'
       nb.setAttribute('aria-label', next ? `Next episode: ${name(next)}` : 'No next episode')
-      const to = (e) => async () => {
-        if (!e) return
-        closeWhy = `${e === prev ? 'previous' : 'next'} episode button`; clog('nav', {}, { via: e === prev ? 'prev' : 'next', to: e.label })
+      nb.onclick = async () => {
+        if (!next) return
+        closeWhy = 'next episode button'; clog('nav', {}, { via: 'next', to: next.label })
         await Promise.race([report(), new Promise((res) => setTimeout(res, 1200))])
-        location.replace(`#/play/${seriesId}/${e.season ?? 'x'}/${encodeURIComponent(e.label)}`)
+        location.replace(`#/play/${seriesId}/${next.season ?? 'x'}/${encodeURIComponent(next.label)}`)
       }
-      pb.onclick = to(prev); nb.onclick = to(next)
     }
     addEventListener('keydown', key)
     // The app was in the background and has been brought back to the front. Android keeps the page exactly as it was, and
@@ -2434,7 +2671,7 @@ function playView(seriesId, season, label) {
       // Nothing about the old file carries over to the new one. Its "on the box" share kept the bar (and the drag-to-seek
       // that a whole file allows) at the old file's level, the old poll kept running beside the new one's, and its credits
       // moment could bring up "Up next" in the middle of the new copy, which is cut differently.
-      haveFrac = 0; stuckRetried = false; creditAt = null; creditDur = -1; creditFrom = null; creditChecked = 0; prefetched = false
+      haveFrac = 0; stuckRetried = false; creditAt = null; creditDur = -1; creditFrom = null; creditChecked = 0; prefetched = false; skipNow = []; introWanted = false; autoSkipped = null; if (skipUp) { skipUp = null; const sb = $('#pskip'); if (sb) sb.hidden = true }
       // A new source is a new file, so the box goes and its countdown with it: leaving the interval running would send the
       // viewer to the next episode while the episode they are watching is still being fetched.
       clearInterval(cdT); upNextBox = null
@@ -2561,6 +2798,8 @@ function playView(seriesId, season, label) {
         // What the server holds for this file, read fresh as the episode is opened: the resume condition that outranks
         // whatever startAt the caller passed (see resumeTarget in attach).
         savedPos = Number(play.position) > 5 ? Number(play.position) : 0
+        startOverAsked = false
+        if (savedPos > 30) offerResume(savedPos)
         $('#pt').textContent = play.seriesName || label; $('#pe').textContent = label + (play.episodeTitle ? ' · ' + play.episodeTitle : '')
         $('#rep').hidden = false
         fillEpisodeButtons()
@@ -2592,6 +2831,7 @@ function playView(seriesId, season, label) {
       const got = await api(`${base}/info${q ? '?' + q : ''}`)
       if (seq !== infoSeq || !alive) return
       info = got
+      skipNow = skipSpans(info) // where the skip button belongs in this file (a new source can differ)
       clog('info', {}, { ms: Date.now() - infoAskedAt, asked: q.replace(/cv=[^&]*/, '').slice(0, 60), seekable: !!got.seekable, converting: !!got.converting, qualities: got.qualities ?? [], subs: (got.subs ?? []).length, audioTracks: (got.audio ?? []).length })
       // The audio language chosen on this device wins over the file's default track, and with no choice made yet that is
       // English: an anime release's first track is usually Japanese, with the English dub second. Subtitles stay on either way.
@@ -2702,7 +2942,7 @@ function playView(seriesId, season, label) {
        * frame, a recovery whose swap zeroed the clock). Behind the live clock it is ignored, not applied.
        */
       const resumeTarget = () => {
-        const at = resumePoint({ clock: v && v.currentTime, held, saved: savedPos, asked: startAt })
+        const at = resumePoint({ clock: v && v.currentTime, held, saved: savedPos, asked: startOverAsked ? 0 : startAt })
         return at > 1 ? at : 0
       }
       if (!v) {
@@ -2798,6 +3038,8 @@ function playView(seriesId, season, label) {
           // Is this the credits? Reading a chapter list once a second is enough -- timeupdate fires four times a second on a
           // desktop and the moment is a whole minute wide, so this is answered on a throttle rather than on every tick.
           const now = Date.now()
+          syncSkip()
+          syncResume()
           if (now - creditChecked > 1000) {
             creditChecked = now
             const m = creditMoment(info, v)
@@ -2828,6 +3070,9 @@ function playView(seriesId, season, label) {
         // With { once: true } a second failure called nothing at all and left a black screen with the loading mark turning
         // over for ever. A play that gets going clears the latch again, so a later failure retries too. The error the
         // unload below causes on purpose is skipped; attach() clears that again as soon as a source is set.
+        // The TV's own player reopened the file where it was, after the television took its decoder back (nativevideo.js):
+        // not an error, but a recovery the log should show.
+        v.addEventListener('nativerestart', (e) => { if (alive) noteRecover('native ' + (e.detail?.why || 'restart'), e.detail?.at || 0, e.detail?.at || 0) })
         v.addEventListener('error', () => {
           if (!alive) return
           if (ignoreError) { ignoreError = false; return }
@@ -3106,7 +3351,8 @@ function playView(seriesId, season, label) {
       // The server is being told where this file is: that is now the freshest point it holds, and a later attach must
       // resume from here rather than from a startAt captured before this write.
       if (position > 5) savedPos = position
-      return api('/api/progress', { torrentId: play.torrentId, fileIndex: play.fileIndex, position, duration: info?.duration || v.duration, ended: ended === true }).catch(() => {})
+      return saveProgress({ torrentId: play.torrentId, fileIndex: play.fileIndex, position, duration: info?.duration || v.duration, ended: ended === true },
+        { seriesId: String(seriesId), season: season === 'x' ? null : +season, label: play.title })
     }
 
     /* ---------- up next ----------
@@ -3138,8 +3384,10 @@ function playView(seriesId, season, label) {
       if (!dur && !chapters?.length) return { at: null, dur: 0, from: null }
       const ch = chapters?.find((c) => CREDITS_RE.test(c.title) && c.start > 0 && (!dur || c.start < dur - 5))
       if (ch) return { at: ch.start, dur, from: 'chapter' }
+      // Measured on the box: 'print' when it is where this episode's closing theme begins (the sound it shares with the
+      // others of its season), else 'marker' -- a black card with silence in the closing minutes.
       const m = info?.creditsAt
-      if (m > 0 && (!dur || m < dur - 3)) return { at: m, dur, from: 'marker' }
+      if (m > 0 && (!dur || m < dur - 3)) return { at: m, dur, from: info?.creditsFrom === 'print' ? 'print' : 'marker' }
       // With nothing measured yet, the closing 3.5% of the runtime, held between 25 seconds and a minute: a half-hour
       // sitcom gets its last 46 seconds, an hour-long drama its last minute. The old 8% (45 s to 2.5 min) put the box up
       // over the last scene of most episodes; arriving a little after the credits begin is the lesser mistake.
@@ -3147,10 +3395,146 @@ function playView(seriesId, season, label) {
     }
     /* credits-end */
 
+    /* intro-begin */
+    // A chapter named for the title sequence. "OP" is how anime releases name their opening.
+    const INTRO_RE = /^(intro|opening|opening credits|opening titles|title sequence|titles|op)$/i
+    /** Where this episode's intro is, or null: a chapter named for it, else what the box found the episode shares with
+        others of its season at its start (info.intro). Too short to be worth a button, or reaching past half the
+        episode, it is not one. */
+    function introSpan(info) {
+      const ch = info?.chapters?.find((c) => INTRO_RE.test(String(c.title).trim()) && c.end > c.start)
+      const s = ch ? { start: ch.start, end: ch.end } : info?.intro
+      const dur = Number(info?.duration) || 0
+      if (!s || !(s.end - s.start >= 8) || (dur && s.end > dur / 2)) return null
+      return { start: Math.max(0, s.start), end: s.end }
+    }
+    // "Previously on" is different in every episode, so nothing the episodes share can find it: only a chapter named for it.
+    const RECAP_RE = /^(recap|previously|previously on\b.*|last time\b.*)$/i
+    /** Where this episode's recap is, from a chapter named for it, or null. */
+    function recapSpan(info) {
+      const ch = info?.chapters?.find((c) => RECAP_RE.test(String(c.title).trim()) && c.end > c.start)
+      const dur = Number(info?.duration) || 0
+      if (!ch || !(ch.end - ch.start >= 8) || (dur && ch.end > dur / 2)) return null
+      return { start: Math.max(0, ch.start), end: ch.end }
+    }
+    /** What the skip button can skip in this file, in order: the recap, then the intro. */
+    const skipSpans = (info) => [['recap', recapSpan(info)], ['intro', introSpan(info)]].filter(([, s]) => s).map(([kind, s]) => ({ kind, ...s }))
+    /** Whether the button is up at `t`: from a span's first second until three seconds before it ends, where skipping it
+        would save nothing. */
+    const skipShows = (span, t) => !!span && t >= span.start && t < span.end - 3
+    /* intro-end */
+    /* ---------- resume, or start over ----------
+       An episode opened partway through says so, with a way back to its start: "Resuming from 23:14", Resume and Start
+       over, over the loading screen and for eight seconds of the picture, then gone by itself. It never waits on an
+       answer -- the episode resumes either way. On a television Resume has the remote, so an OK pressed out of habit
+       changes nothing. */
+    let startOverAsked = false, resumeSince = 0
+    function offerResume(at) {
+      const box = $('#presume')
+      if (!box) return
+      $('#prt').textContent = `Resuming from ${fmtT(at)}`
+      box.hidden = false; box.classList.remove('out'); resumeSince = 0
+      if (isTv) $('#prgo').focus({ preventScroll: true })
+    }
+    function closeResume() {
+      const box = $('#presume')
+      if (!box || box.hidden || box.classList.contains('out')) return
+      const had = box.contains(document.activeElement)
+      box.classList.add('out')
+      setTimeout(() => { box.hidden = true }, 320)
+      if (had) (pl.tabIndex >= 0 ? pl : document.body).focus?.({ preventScroll: true })
+    }
+    /** Eight seconds after the picture is up, the offer goes by itself. */
+    function syncResume() {
+      if ($('#presume')?.hidden || !started || holding) return
+      if (!resumeSince) resumeSince = Date.now()
+      else if (Date.now() - resumeSince > 8000) closeResume()
+    }
+    function startOver() {
+      clog('startover', {}, { from: Math.round(savedPos || held || v?.currentTime || 0) })
+      startOverAsked = true; savedPos = 0; held = 0; resumeOwed = 0
+      if (v && (v.currentSrc || v.getAttribute('src'))) setT(0)
+      closeResume()
+    }
+    /* ---------- always skip the intro (per show, on this device) ----------
+       Pressing Skip intro in two different episodes of a show in a row offers to do it from now on. Said yes to, the intro
+       is skipped as it starts, and the button stays a few seconds as "Watch intro" for the time it is wanted after all.
+       "Not now" is remembered too, so the question is asked once per show. The list lives on the Profile page. */
+    const autoSkip = () => store.get('autoskip', {}) // { [seriesId]: 1 always skip, 0 declined }
+    let askedHere = false, introWanted = false, autoSkipped = null
+    function noteSkip(kind) {
+      if (kind !== 'intro') return
+      const runs = store.get('skipruns', {}), r = runs[seriesId] ?? { n: 0, last: null }
+      if (r.last === label) return // the same episode twice is one press
+      r.n += 1; r.last = label; runs[seriesId] = r; store.set('skipruns', runs)
+      if (r.n >= 2 && autoSkip()[seriesId] == null && !askedHere) askAutoSkip()
+    }
+    /** An intro played through without a press: the run of skips is broken. */
+    function introSat() { const runs = store.get('skipruns', {}); if (runs[seriesId]) { delete runs[seriesId]; store.set('skipruns', runs) } }
+    function askAutoSkip() {
+      const box = $('#pask'); if (!box) return
+      askedHere = true
+      $('#pakt').textContent = `Always skip the intro of ${play?.seriesName || 'this show'}?`
+      box.hidden = false; box.classList.remove('out')
+      if (isTv) $('#paky').focus({ preventScroll: true })
+      const done = (answer) => {
+        clearTimeout(box._t)
+        if (answer != null) { const a = autoSkip(); a[seriesId] = answer; store.set('autoskip', a); clog('autoskip', {}, { on: !!answer }) }
+        const had = box.contains(document.activeElement)
+        box.classList.add('out'); setTimeout(() => { box.hidden = true }, 320)
+        if (had) (pl.tabIndex >= 0 ? pl : document.body).focus?.({ preventScroll: true })
+      }
+      $('#paky').onclick = () => done(1)
+      $('#pakn').onclick = () => done(0)
+      box._t = setTimeout(() => done(null), 12_000) // unanswered: asked again another day, never assumed
+    }
+    let skipNow = [], skipUp = null
+    /** Put the Skip intro button up or away for where the picture is now. On a television it takes the remote's focus as
+        it appears (one press of OK skips, as on a streaming service) unless the viewer is already on the control bar, and
+        hands it back to the picture as it goes. */
+    function syncSkip() {
+      const b = $('#pskip')
+      if (!b) return
+      const t = v?.currentTime ?? 0
+      const span = v && started && !holding ? skipNow.find((s) => skipShows(s, t)) ?? null : null
+      // Skipped by itself (see autoSkip): the button stays six seconds as "Watch intro", then goes like any other.
+      if (autoSkipped) {
+        if (Date.now() - autoSkipped.at < 6000 && !span) { if (b.hidden) { b.firstChild.textContent = 'Watch intro '; b.classList.add('back'); b.hidden = false; b.classList.remove('out') } return }
+        autoSkipped = null; b.classList.remove('back')
+        if (!span) { b.classList.add('out'); setTimeout(() => { if (!skipUp && !autoSkipped) b.hidden = true }, 300); skipUp = null; return }
+      }
+      if (span?.kind === 'intro' && !introWanted && autoSkip()[seriesId] === 1 && span !== skipUp) {
+        clog('skip', {}, { what: 'intro', from: Math.round(t), to: Math.round(span.end), how: 'always' })
+        autoSkipped = { at: Date.now(), span }
+        setT(span.end)
+        return
+      }
+      // The intro ran past its end with nobody pressing Skip: the run of skips for "always skip" starts again.
+      if (!span && skipUp?.kind === 'intro' && !skipUp.pressed && t >= skipUp.end - 3.5 && t < skipUp.end + 10) introSat()
+      if (span === skipUp) return
+      const was = skipUp
+      skipUp = span
+      if (span) {
+        b.firstChild.textContent = span.kind === 'recap' ? 'Skip recap ' : 'Skip intro '
+        if (was) return // straight from the recap into the intro: same button, new words, focus kept
+        b.hidden = false; b.classList.remove('out')
+        const a = document.activeElement
+        if (isTv && (!a || a === document.body || a === pl || !a.closest?.('#pctl, .p-menu, .p-next, #peps, #top'))) b.focus({ preventScroll: true })
+      } else {
+        const had = document.activeElement === b
+        b.classList.add('out')
+        setTimeout(() => { if (!skipUp) b.hidden = true }, 300)
+        if (had) (pl.tabIndex >= 0 ? pl : document.body).focus?.({ preventScroll: true })
+      }
+    }
+
     // Where that moment is for this file, which answer it came from, and the runtime it was worked out against. Worked out
     // again whenever the answer could have changed -- a runtime that has only just become known, one that moved, or a
     // measured marker arriving where the estimate stood in for it -- and never on every tick: once a second at most.
-    const CREDIT_RANK = { estimate: 0, marker: 1, chapter: 2 }
+    const CREDIT_RANK = { estimate: 0, marker: 1, print: 2, chapter: 3 }
+    /** Answers sure enough that the countdown runs with the credits, as a streaming service's does: a chapter named for them,
+        or the closing theme itself. The others only offer the next episode until the file is about to end. */
+    const CREDITS_SURE = new Set(['chapter', 'print'])
     let creditAt = null, creditDur = -1, creditFrom = null, creditChecked = 0
     // One showing per play. Not now sets `upNextMuted` for the rest of the episode: neither the credits check nor the end
     // of the file brings the box back, and navigating away does not need to because the whole view goes with it.
@@ -3165,8 +3549,12 @@ function playView(seriesId, season, label) {
       // twelve seconds a cold one spends waiting for its first bytes. Fire and forget: this box must never wait on it.
       api('/api/warm', { seriesId: +seriesId, season: season === 'x' ? null : +season, label }).catch(() => {})
       const nx = play.next, target = `#/play/${seriesId}/${nx.season ?? 'x'}/${encodeURIComponent(nx.label)}`
-      const box = document.createElement('div'); box.className = 'p-next'
-      box.innerHTML = `<small>Up next</small><b>${esc(nx.label)}${nx.title ? ' · ' + esc(nx.title) : ''}</b><div class="actions"><button class="btn primary" id="nn">${I.play} Play now</button><button class="btn" id="nc">Not now</button></div><div class="cd"><i id="cdb"></i></div>`
+      // The episode as the show page knows it (meta, loaded with the player): its still and the first lines of what it is
+      // about, so the card says what comes next rather than only its number. Without them it is the plain card as before.
+      const known = meta?.episodes?.find((e) => e.label === nx.label && (e.season ?? null) === (nx.season ?? null))
+      const still = known?.still, about = known?.overview
+      const box = document.createElement('div'); box.className = 'p-next' + (still ? ' has-still' : '')
+      box.innerHTML = `${still ? `<div class="p-next-still"><img alt="" src="${esc(still)}" onload="this.classList.add('in')" onerror="this.closest('.p-next').classList.remove('has-still');this.parentElement.remove()"></div>` : ''}<small>Up next</small><b>${esc(nx.label)}${nx.title ? ' · ' + esc(nx.title) : ''}</b>${about ? `<p class="p-next-o">${esc(about)}</p>` : ''}<div class="actions"><button class="btn primary" id="nn">${I.play} Play now</button><button class="btn" id="nc">Not now</button></div><div class="cd"><i id="cdb"></i></div>`
       pl.appendChild(box)
       upNextBox = box
       // The box comes up when the credits are thought to begin, but the countdown does not start until the file itself is
@@ -3176,6 +3564,9 @@ function playView(seriesId, season, label) {
       // on at once, Not now puts it away, and otherwise the episode plays out. The fifteen seconds start when there are
       // fifteen seconds of file left (fewer if the file has already ended), so the move lands as the file ends.
       // The bar starts empty and fills over the countdown, so it reads as time running out rather than time left.
+      // Where the credits are known for certain, the countdown starts with the box: sitting through two minutes of names
+      // before the next episode came up read as "late". Otherwise it waits for the end of the file, as below.
+      const sure = CREDITS_SURE.has(creditFrom)
       const bar = $('#cdb'), LEFT = 15
       clearInterval(cdT)
       let left = LEFT, counting = false
@@ -3186,6 +3577,11 @@ function playView(seriesId, season, label) {
       let moving = false
       const onward = async () => {
         if (moving) return
+        // The countdown ran out on its own: one more episode nobody asked for. Past ten in a row, ask first.
+        if (left <= 0) {
+          if (autoRun >= Number(store.get('stillAfter', STILL_WATCHING_AFTER))) { stillWatching(); return } // stillAfter: a test's way in
+          autoRun++
+        }
         moving = true
         closeWhy = left <= 0 ? 'up next countdown' : 'up next play now'; clog('nav', {}, { via: left <= 0 ? 'countdown' : 'upnext', to: nx.label })
         clearInterval(cdT)
@@ -3210,7 +3606,7 @@ function playView(seriesId, season, label) {
       let frozen = false
       const tick = () => {
         if (!counting) {
-          if (fileLeft() <= LEFT) startCount()
+          if (sure || fileLeft() <= LEFT) startCount()
           return
         }
         if (v && v.paused && !v.ended) {
@@ -3221,12 +3617,26 @@ function playView(seriesId, season, label) {
         if (--left <= 0) onward()
       }
       cdT = setInterval(tick, 1000)
-      if (fileLeft() <= LEFT) startCount()
+      if (sure || fileLeft() <= LEFT) startCount()
       const cancel = () => { clearInterval(cdT); if (upNextBox === box) { upNextBox = null; upNextCancel = null } box.classList.add('out'); setTimeout(() => box.remove(), 350) }
       upNextCancel = cancel
       const dismiss = () => { upNextMuted = true; cancel() }
       $('#nn').onclick = onward
       $('#nc').onclick = dismiss
+      /** Ten episodes have started themselves: the box makes way for the question, and nothing more opens until it is
+          answered. Continue carries on (and pressing it starts the count again); Stop goes back to the show. */
+      function stillWatching() {
+        clearInterval(cdT)
+        clog('stillwatching', {}, { after: autoRun })
+        upNextMuted = true // the credits check must not bring the box (and its countdown) straight back
+        cancel()
+        const q = $('#pstill'); if (!q) return
+        $('#pstt').textContent = `Still watching ${play?.seriesName || ''}?`.replace(' ?', '?')
+        q.hidden = false; q.classList.remove('out')
+        if (isTv || !document.activeElement || document.activeElement === document.body || document.activeElement === pl) $('#pstg').focus({ preventScroll: true })
+        $('#pstg').onclick = () => { autoRun = 0; q.classList.add('out'); setTimeout(() => { q.hidden = true }, 320); clog('nav', {}, { via: 'stillwatching', to: nx.label }); moving = true; report(true); location.replace(target) }
+        $('#pstn').onclick = () => { q.hidden = true; closeWhy = 'still watching: stop'; leavePlayer() }
+      }
       // A remote needs something to land on, so on a television Play now takes the focus. A computer keeps what it was
       // doing: taking the focus off the seek bar, a field being typed into or a button already pressed would drop it.
       const a = document.activeElement
@@ -4115,7 +4525,7 @@ function familyPanel(data, root) {
       <p class="dim" style="max-width:66ch">Only you can add people. Choose which ratings each person can watch; anything above their level is hidden completely. Shows with no known rating count as <b style="color:var(--fg)">Unrated</b>, so turn that off for kids.</p>
       ${data.ratingLookup ? '' : '<p class="notice">Ratings are not looked up yet. Add an OMDb key under Settings → OMDb (IMDb ratings are looked up automatically) or a TMDB key.</p>'}
       <div class="people">${users.map((u) => `<div class="person rise" data-id="${u.id}">
-        <div class="who"><span class="avatar${AV_ART[u.avatar] ? ' has-art' : ''}" style="width:44px;height:44px;cursor:default">${avSvg(u.avatar) || esc(u.name[0].toUpperCase())}</span><div><b>${esc(u.name)}</b>${u.id === me.id ? ' <span class="chip">You</span>' : ''}${u.is_admin ? ' <span class="chip">Admin</span>' : ''}
+        <div class="who"><span class="avatar has-art" style="width:44px;height:44px;cursor:default">${avMark(u.avatar, u.name)}</span><div><b>${esc(u.name)}</b>${u.id === me.id ? ' <span class="chip">You</span>' : ''}${u.is_admin ? ' <span class="chip">Admin</span>' : ''}
         <div class="dim" style="font-size:13px">${u.is_admin ? 'Admins can watch everything' : u.allowed ? 'Limited' : 'Everything'}${u.hasPassword ? '' : ' · No password'}</div></div></div>
         <div class="rcell">${u.is_admin ? '<span class="dim">All ratings</span>' : ratingPills(all, onList(u))}</div>
         <div class="pact"><button class="btn pmore" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Manage ${esc(u.name)}"><span class="pm-l">Manage</span> <span aria-hidden="true">⋯</span></button>
@@ -4473,17 +4883,18 @@ function settingsPanel(data, root) {  let btn = data.btn, qbs = data.qb, tm = da
 /* ---------- downloads (watch without a connection) ---------- */
 const mb = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB')
 
-/** Your own account: the little creature, the name, the password. Each part saves on its own. */
+/** Your own account: your colour, the name, the password. Each part saves on its own. */
 function profileView() {
   return () => {
     app.innerHTML = `<div class="pad page-top prof"><h1 class="stitle">Profile</h1>
       <p class="dim" style="margin:4px 0 20px">Everything here is yours alone on this Flix.</p>
-      <h2 class="sec" style="margin-top:0">Your creature</h2>
-      <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${id}">${avSvg(id)}</button>`).join('')}</div>
-      <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Tap one to use it beside your name.</p>
+      <h2 class="sec" style="margin-top:0">Your colour</h2>
+      <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${AV_TONES[id][0]}" title="${AV_TONES[id][0]}">${avMark(id, me.name)}</button>`).join('')}</div>
+      <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Your initial, in the colour you pick, is how you appear beside your name and on “Who’s watching?”.</p>
       <h2 class="sec">On this device</h2>
-      <label class="prefrow"><input type="checkbox" id="pprev"${store.get('previews', !isTv) ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds (on a phone, press and hold it). They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds (on a phone, press and hold it). They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
+      ${(() => { const n = Object.values(store.get('autoskip', {})).filter((x) => x === 1).length; return n ? `<div class="prefrow" id="pautoskip"><span><b>Skipping intros</b><span class="dim"> automatically for ${n} show${n === 1 ? '' : 's'} on this device.</span></span><button class="btn" id="pautostop" type="button">Stop</button></div>` : '' })()}
       <h2 class="sec">Name</h2>
       <form id="nform" class="pform"><input class="field" name="name" value="${esc(me.name)}" autocomplete="username" maxlength="32" required><button class="btn">Save name</button><div class="err" id="nerr" role="alert"></div></form>
       <h2 class="sec">Password</h2>
@@ -4491,6 +4902,8 @@ function profileView() {
 
     $('#pprev').onchange = (e) => store.set('previews', e.target.checked)
     $('#psting').onchange = (e) => store.set('sting', e.target.checked)
+    // Stop always skipping: every show goes back to the button (and may be offered "always skip" again later).
+    if ($('#pautostop')) $('#pautostop').onclick = () => { const a = store.get('autoskip', {}); for (const k of Object.keys(a)) if (a[k] === 1) delete a[k]; store.set('autoskip', a); store.set('skipruns', {}); $('#pautoskip')?.remove() }
     // Save name is only offered once the name is actually different.
     const nIn = $('#nform input[name=name]'), nBtn = $('#nform button')
     const nSync = () => { nBtn.disabled = !nIn.value.trim() || nIn.value.trim() === me.name }

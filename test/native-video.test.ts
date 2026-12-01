@@ -42,10 +42,12 @@ const MEDIA = `(() => {
 const BRIDGE = `(() => {
   window.__calls = []
   let st = null
-  const push = () => { if (!st) return; window.__flixNative && window.__flixNative({ pos: st.pos, dur: 1400, buf: st.pos + 30, st: st.st, playing: st.pwr && st.st === 3, pwr: st.pwr, w: 1920, h: 1080, seekDone: st.seekDone, ...(window.__failNative ? { err: 'ERROR_CODE_DECODING_FAILED: boom' } : {}) }) }
+  const push = () => { if (!st) return; window.__flixNative && window.__flixNative({ pos: st.pos, dur: 1400, buf: st.pos + 30, st: st.st, playing: st.pwr && st.st === 3, pwr: st.pwr, w: 1920, h: 1080, seekDone: st.seekDone, ...(window.__failNative ? { err: 'ERROR_CODE_DECODING_FAILED: boom' } : window.__reclaim ? { err: 'ERROR_CODE_DECODING_RESOURCES_RECLAIMED: MediaCodecVideoRenderer error' } : {}) }) }
+  // The television taking the decoder back from a paused player: one error, which a reopening clears (as release() does).
+  window.__reclaimNow = () => { window.__reclaim = true; push() }
   window.FlixNative = {
     caps: () => JSON.stringify({ audio: ['ac3', 'eac3'] }),
-    load(url, start, play) { __calls.push(['load', url, start, play]); st = { pos: start, pwr: play, st: 2, seekDone: 0 }; setTimeout(() => { if (st) { st.st = 3; push() } }, 100) },
+    load(url, start, play) { window.__reclaim = false; __calls.push(['load', url, start, play]); st = { pos: start, pwr: play, st: 2, seekDone: 0 }; setTimeout(() => { if (st) { st.st = 3; push() } }, 100) },
     play() { __calls.push(['play']); if (st) { st.pwr = true; push() } },
     pause() { __calls.push(['pause']); if (st) { st.pwr = false; push() } },
     seek(t, id) { __calls.push(['seek', t, id]); if (st) { st.pos = t; st.seekDone = id; push() } },
@@ -159,5 +161,28 @@ test('a native player that fails falls back to the web path, and is not asked ag
     assert.ok(!asked[asked.length - 1].split(',').includes('eac3'), `the second ask no longer claims the sound (cv=${asked[asked.length - 1]})`)
     assert.equal(await page.evaluate(() => !!(document.querySelector('#pl video') as any).__native), false, 'the element is the page\'s own again')
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('native-video')), false)
+  } finally { await page.close() }
+})
+
+test('a decoder the TV takes back during a long pause reopens the same file where it was, not the converted playlist', { skip }, async () => {
+  asked.length = 0
+  const page = await open()
+  try {
+    await page.waitForFunction(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; return !v.paused && v.currentTime > 0.4 }, null, { timeout: 15_000 })
+    await page.evaluate(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; v.currentTime = 700; v.pause() })
+    await page.waitForFunction(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; return !v.seeking && v.paused && v.currentTime >= 700 }, null, { timeout: 5000 })
+    const loadsBefore = (await calls(page)).filter((c) => c[0] === 'load').length
+    await page.evaluate(() => (window as any).__reclaimNow())
+    await page.waitForFunction((n) => (window as any).__calls.filter((c: any[]) => c[0] === 'load').length > n, loadsBefore, { timeout: 5000 })
+    const load = (await calls(page)).filter((c) => c[0] === 'load').at(-1)!
+    assert.equal(load[1], `${base}/api/tv/tok/9001/1/raw`, 'the same file, through the native player')
+    assert.ok(Math.abs(load[2] - 700) < 1, `where it was (${load[2]})`)
+    assert.equal(load[3], false, 'still paused, as the viewer left it')
+    await page.waitForTimeout(1500)
+    assert.equal(asked.length, 1, `the box was not asked for the converted playlist: ${JSON.stringify(asked)}`)
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('native-video')), true, 'still the native player')
+    // Pressing play carries on from there.
+    await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).play())
+    await page.waitForFunction(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; return !v.paused && v.currentTime > 700.4 }, null, { timeout: 5000 })
   } finally { await page.close() }
 })
