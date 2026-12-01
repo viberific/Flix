@@ -47,19 +47,21 @@ header#top > .search { flex: 1; }
 .search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--fg); font: inherit; outline: none; padding-right: 14px; }
 .avatar { position: relative; width: 40px; height: 40px; border-radius: 50%; border: 0; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 700; display: grid; place-items: center; transition: transform .25s var(--ease); }
 .avatar:hover { transform: scale(1.07); } .avatar:active { transform: scale(.94); transition-duration: .1s; }
-/* A chosen creature replaces the initial in the header, filling the whole circle: every creature is drawn on a disc
-   that reaches the edge of its own viewBox, so at full size the colour runs to the button's rounded edge and no dark
-   ring of button background shows around it (a wide black border on a television, where the avatar is drawn large). */
+/* A profile's mark (avMark in app.js): the initial on its own two-tone gradient, filling whatever holds it to the edge, so
+   no ring of the holder's background shows round it. A soft light from the top-left and a hairline inner edge give it the
+   logo's glass; the letter is sized from the mark itself (42% of its side), so one rule serves the 36 px header button and
+   the 150 px tile on a television alike. */
 .avatar.has-art { background: var(--surface-2); }
-.avsvg { width: 100%; height: 100%; display: block; }
-.avatar .avsvg { width: 100%; height: 100%; }
+.avm { position: absolute; inset: 0; border-radius: inherit; display: grid; place-items: center; overflow: hidden; container-type: size;
+  background: radial-gradient(circle at 24% 10%, rgba(255,255,255,.16), rgba(255,255,255,0) 60%), linear-gradient(150deg, color-mix(in srgb, var(--a, #8c93a1) 72%, #0b0d14), color-mix(in srgb, var(--b, #16191f) 88%, #0b0d14));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.13); }
+.avm > span { font-size: 42cqmin; font-weight: 500; letter-spacing: .02em; line-height: 1; color: rgba(255,255,255,.92); text-shadow: 0 1px 6px rgba(0,0,0,.22); }
 /* Profile page */
 .prof { max-width: 620px; }
-.avgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 10px; }
-.avpick { aspect-ratio: 1; border-radius: 16px; border: 1px solid var(--line); background: var(--surface-2); padding: 8px; cursor: pointer; transition: transform .2s var(--ease), border-color .2s, box-shadow .2s; }
-.avpick svg { width: 100%; height: 100%; }
+.avgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 16px; padding: 5px; }
+.avpick { position: relative; aspect-ratio: 1; border-radius: 50%; border: 0; background: none; padding: 0; cursor: pointer; transition: transform .2s var(--ease), box-shadow .25s var(--ease); }
 .avpick:hover { transform: translateY(-2px); }
-.avpick[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
+.avpick[aria-pressed=true] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px rgba(255,255,255,.85); }
 .avpick:disabled { opacity: .6; }
 .pform { display: flex; flex-direction: column; gap: 10px; max-width: 360px; margin-bottom: 8px; }
 .pform .btn { align-self: flex-start; }
@@ -1563,7 +1565,7 @@ html.tv .p-wait.gone .mark { animation-name: markOutTv; }
 
 /* Checkboxes and radios in the app's colour, not the browser's blue. */
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
-.who-av.has-art { background: var(--surface-2); } .who-av .avsvg { width: 84%; height: 84%; }
+.who-av.has-art { position: relative; background: var(--surface-2); }
 
 /* Captions never sit under the controls: while the bar is showing they move up above it, and drop back when it hides.
    (Chromium and WebKit, which is every browser and TV shell Flix plays in; elsewhere they simply stay put.) */

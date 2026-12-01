@@ -50,6 +50,17 @@ export function parseVtt(text) {
   return out
 }
 
+/**
+ * Errors that say the TELEVISION took something back, not that this file cannot be played: Android reclaims the video
+ * decoder from a player that has sat paused (2026-11-30: paused 18:52, ERROR_CODE_DECODING_RESOURCES_RECLAIMED at 18:58),
+ * and a decoder or the audio output can fail to come up for a moment while something else lets go of it. The same file
+ * plays again once it is simply reopened, so these reopen it where it was instead of giving up on the native player for the
+ * rest of the page -- which dropped the episode to the converted playlist, slower to start and with its 5.1 folded to stereo.
+ */
+const TRANSIENT_NATIVE = /RESOURCES_RECLAIMED|DECODER_INIT_FAILED|DECODER_QUERY_FAILED|AUDIO_TRACK_INIT_FAILED|AUDIO_TRACK_WRITE_FAILED/
+/** At most this many reopenings in RESTART_WINDOW_MS; past that the error is real and the player falls back as before. */
+const MAX_RESTARTS = 2, RESTART_WINDOW_MS = 120_000
+
 /** Make `el` play through the device's own player. Returns false when there is none. */
 export function makeNative(el) {
   const b = bridge()
@@ -58,6 +69,8 @@ export function makeNative(el) {
   const s = { src: '', pos: 0, at: performance.now(), dur: NaN, buf: 0, playing: false, pwr: !!el.autoplay, st: 1, w: 0, h: 0, err: null,
     seeking: false, seekTo: 0, seekId: 0, ended: false, metaSaid: false, dataSaid: false, ready: false, vol: 1, muted: false, lastPwr: undefined }
   const fire = (type) => el.dispatchEvent(new Event(type))
+  /** When this source was last reopened after a transient error (see TRANSIENT_NATIVE). A new source starts afresh. */
+  let restarts = []
   const clock = () => {
     if (s.seeking) return s.seekTo
     const t = s.pos + (s.playing ? (performance.now() - s.at) / 1000 : 0)
@@ -70,6 +83,7 @@ export function makeNative(el) {
   def('src', () => s.src, (u) => {
     const url = u ? new URL(String(u), location.href).href : ''
     reset()
+    restarts = []
     s.src = url
     if (!url) { b.stop(); document.documentElement.classList.remove('native-video'); return }
     s.pwr = !!el.autoplay
@@ -146,6 +160,19 @@ export function makeNative(el) {
     s.playing = !!n.playing
     if (n.w && n.h) { s.w = n.w; s.h = n.h }
     if (n.err) {
+      const now = Date.now()
+      // A snapshot already on its way when the player was reopened still carries the old error: not a second failure.
+      if (restarts.length && now - restarts[restarts.length - 1] < 1500) return
+      restarts = restarts.filter((t) => now - t < RESTART_WINDOW_MS)
+      if (TRANSIENT_NATIVE.test(String(n.err)) && restarts.length < MAX_RESTARTS) {
+        restarts.push(now)
+        const at = was.seeking ? was.seekTo : was.pos + (was.playing ? (performance.now() - was.at) / 1000 : 0)
+        Object.assign(s, { pos: at, at: performance.now(), playing: false, seeking: false, st: 2, ended: false })
+        el.dispatchEvent(new CustomEvent('nativerestart', { detail: { why: String(n.err).split(':')[0].slice(0, 60), at } }))
+        b.load(s.src, at, s.pwr)
+        if (s.pwr) fire('waiting')
+        return
+      }
       broken = true
       // Not "cannot decode" (3): that asks the box to convert the PICTURE, which this file does not need. A network-kind
       // error takes the player's ordinary retry, which asks /info again, and /info now answers with the playlist.

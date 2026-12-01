@@ -113,26 +113,26 @@ const pct = (p, d) => Math.min(100, Math.round((p / (d || 1)) * 100))
 const DISCOVER_SORTS = [['trending', 'Trending'], ['new', 'Newest'], ['rating', 'Best rated']]
 const discPill = (label, value) => `<button class="pill" role="tab" data-v="${esc(value)}" aria-selected="false">${esc(label)}</button>`
 
-/* ---------- little creatures ---------- */
-// The pictures a person can choose for their own profile. Drawn here as flat shapes so there is nothing to download,
-// they stay sharp at any size, and the whole set costs a few hundred bytes. Each one is a round badge that fills the slot.
+/* ---------- profile marks ---------- */
+// What a person chooses for their profile is a colour: their initial, set in the app's own type, on a deep two-tone
+// gradient with the same glass edge as the logo -- quiet enough to sit in the top bar, distinct enough to tell people apart
+// on "Who's watching?". The ids are the ones the server has always stored (src/auth.ts AVATAR_IDS: they were little
+// creatures once), so everyone's saved choice simply becomes its colour. Someone who never chose gets one from their name.
 const AVATARS = ['fox', 'owl', 'cat', 'bunny', 'frog', 'whale', 'octopus', 'bee', 'panda', 'axolotl', 'raccoon', 'hedgehog']
-const AV_ART = {
-  fox: '<circle cx="24" cy="24" r="24" fill="#ffbb85"/><path d="M12 17 9 6l11 5Z" fill="#e2703a"/><path d="M36 17l3-11-11 5Z" fill="#e2703a"/><path d="M24 13c8 0 13 6 13 13s-6 13-13 13-13-5-13-13 5-13 13-13Z" fill="#f2843b"/><path d="M24 39c-5 0-9-4-9-9 0-3 2-5 5-5h8c3 0 5 2 5 5 0 5-4 9-9 9Z" fill="#fff3e6"/><circle cx="18.5" cy="23" r="2" fill="#3a2418"/><circle cx="29.5" cy="23" r="2" fill="#3a2418"/><path d="m24 29 2.2 2.4h-4.4Z" fill="#3a2418"/>',
-  owl: '<circle cx="24" cy="24" r="24" fill="#9b8ce0"/><path d="M13 15l-1-6 7 3ZM35 15l1-6-7 3Z" fill="#c3b6f5"/><path d="M24 11c9 0 15 7 15 16s-6 14-15 14-15-5-15-14 6-16 15-16Z" fill="#bfb1f7"/><circle cx="17.5" cy="25" r="5" fill="#fff"/><circle cx="30.5" cy="25" r="5" fill="#fff"/><circle cx="17.5" cy="25" r="2.4" fill="#3b2f5c"/><circle cx="30.5" cy="25" r="2.4" fill="#3b2f5c"/><path d="m24 27 3 4h-6Z" fill="#ffb020"/><path d="M19 38h10" stroke="#8a76d8" stroke-width="2" stroke-linecap="round"/>',
-  cat: '<circle cx="24" cy="24" r="24" fill="#b6c6d6"/><path d="M12 18 11 8l9 5ZM36 18l1-10-9 5Z" fill="#dbe6f0"/><path d="M24 12c8 0 14 6 14 14s-6 14-14 14-14-6-14-14 6-14 14-14Z" fill="#e7eff7"/><path d="M17 23c1.4-2 4-2 5.4 0M25.6 23c1.4-2 4-2 5.4 0" stroke="#41525f" stroke-width="1.9" stroke-linecap="round" fill="none"/><path d="m24 27 1.8 2h-3.6Z" fill="#e0778f"/><path d="M8 27h5M8 31h5M40 27h-5M40 31h-5" stroke="#8496a6" stroke-width="1.4" stroke-linecap="round"/>',
-  bunny: '<circle cx="24" cy="24" r="24" fill="#ffd3e3"/><path d="M17 20c-2-6-1-13 2-13s4 8 3 13ZM31 20c2-6 1-13-2-13s-4 8-3 13Z" fill="#fff5f9"/><path d="M17 19c-1-5 0-10 2-10s3 6 2 10ZM31 19c1-5 0-10-2-10s-3 6-2 10Z" fill="#ffb8d0"/><circle cx="24" cy="28" r="12" fill="#fff5f9"/><circle cx="19.5" cy="26" r="1.8" fill="#4a3a42"/><circle cx="28.5" cy="26" r="1.8" fill="#4a3a42"/><path d="m24 30 1.8 1.8h-3.6Z" fill="#f08ba8"/>',
-  frog: '<circle cx="24" cy="24" r="24" fill="#8ddf7a"/><circle cx="16" cy="17" r="6" fill="#7ed957"/><circle cx="32" cy="17" r="6" fill="#7ed957"/><circle cx="16" cy="17" r="3" fill="#2f4a2a"/><circle cx="32" cy="17" r="3" fill="#2f4a2a"/><path d="M12 25c0-5 5-8 12-8s12 3 12 8c0 7-5 12-12 12s-12-5-12-12Z" fill="#9ee98a"/><path d="M16 29c3 4 13 4 16 0" stroke="#3f7a35" stroke-width="2.4" stroke-linecap="round" fill="none"/>',
-  whale: '<circle cx="24" cy="24" r="24" fill="#6cc4f7"/><path d="M14 18c0-2 1-4 3-4s2 3 0 4Z" fill="#bfe9ff"/><path d="M12 26c0-7 6-11 14-11s13 5 13 12-6 10-14 10-13-4-13-11Z" fill="#8fd8ff"/><path d="M39 27c3-2 5 1 3 4-1 2-4 2-5 0Z" fill="#5fb0e0"/><circle cx="19" cy="25" r="2.2" fill="#123a52"/><path d="M17 32c5 3 11 2 14-1" stroke="#3f9ecc" stroke-width="2.2" stroke-linecap="round" fill="none"/>',
-  octopus: '<circle cx="24" cy="24" r="24" fill="#c084f5"/><path d="M24 11c7 0 12 6 12 13v9H12v-9c0-7 5-13 12-13Z" fill="#d6a4ff"/><path d="M13 33c-2 2-2 5 0 6M19 33c-2 3-1 6 1 7M29 33c2 3 1 6-1 7M35 33c2 2 2 5 0 6" stroke="#a967e0" stroke-width="3" stroke-linecap="round" fill="none"/><circle cx="19" cy="24" r="2.2" fill="#3d1f5c"/><circle cx="29" cy="24" r="2.2" fill="#3d1f5c"/><path d="M21 29c2 1.6 4 1.6 6 0" stroke="#3d1f5c" stroke-width="1.8" stroke-linecap="round" fill="none"/>',
-  bee: '<circle cx="24" cy="24" r="24" fill="#ffd66b"/><ellipse cx="16" cy="17" rx="7" ry="5" fill="#fff" opacity=".8" transform="rotate(-20 16 17)"/><ellipse cx="32" cy="17" rx="7" ry="5" fill="#fff" opacity=".8" transform="rotate(20 32 17)"/><ellipse cx="24" cy="28" rx="13" ry="12" fill="#ffc63d"/><path d="M12 24h24M13 31h22" stroke="#3a2f14" stroke-width="3.4" stroke-linecap="round"/><circle cx="19" cy="20" r="2" fill="#3a2f14"/><circle cx="29" cy="20" r="2" fill="#3a2f14"/>',
-  panda: '<circle cx="24" cy="24" r="24" fill="#eef3f8"/><circle cx="13" cy="14" r="6" fill="#2f3439"/><circle cx="35" cy="14" r="6" fill="#2f3439"/><circle cx="24" cy="26" r="15" fill="#fff"/><ellipse cx="17" cy="24" rx="5" ry="6" fill="#2f3439" transform="rotate(-15 17 24)"/><ellipse cx="31" cy="24" rx="5" ry="6" fill="#2f3439" transform="rotate(15 31 24)"/><circle cx="17.5" cy="24" r="1.8" fill="#fff"/><circle cx="30.5" cy="24" r="1.8" fill="#fff"/><path d="m24 29 2 2h-4Z" fill="#2f3439"/>',
-  axolotl: '<circle cx="24" cy="24" r="24" fill="#ffb3c9"/><path d="M9 16h6M8 22h7M10 28h6" stroke="#ff7ba6" stroke-width="2.6" stroke-linecap="round"/><path d="M39 16h-6M40 22h-7M38 28h-6" stroke="#ff7ba6" stroke-width="2.6" stroke-linecap="round"/><circle cx="24" cy="26" r="13" fill="#ffc9d9"/><circle cx="24" cy="10" r="4" fill="#ffd7e3"/><circle cx="19" cy="25" r="2" fill="#5c2739"/><circle cx="29" cy="25" r="2" fill="#5c2739"/><path d="M20 31c2.5 2 5.5 2 8 0" stroke="#b5517a" stroke-width="2" stroke-linecap="round" fill="none"/>',
-  raccoon: '<circle cx="24" cy="24" r="24" fill="#a9b7c4"/><path d="M11 16 10 7l8 4ZM37 16l1-9-8 4Z" fill="#cfdae4"/><path d="M24 12c9 0 15 6 15 14s-6 14-15 14S9 34 9 26s6-14 15-14Z" fill="#dde6ee"/><path d="M11 22c4-3 9-4 13-4s9 1 13 4c-1 4-6 6-13 6s-12-2-13-6Z" fill="#454f59"/><circle cx="18" cy="22" r="2.2" fill="#fff"/><circle cx="30" cy="22" r="2.2" fill="#fff"/><path d="m24 29 2 2.2h-4Z" fill="#2f3740"/>',
-  hedgehog: '<circle cx="24" cy="24" r="24" fill="#e0b378"/><path d="M10 27c2-10 7-16 14-16s12 6 14 16Z" fill="#8a5a33"/><path d="M13 26l3-5 3 5 3-6 3 6 3-6 3 6 3-5 3 5" stroke="#6d4526" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 28c0-4 4-6 10-6s10 2 10 6-4 8-10 8-10-4-10-8Z" fill="#f3d3a8"/><circle cx="20" cy="28" r="1.9" fill="#3f2a1a"/><circle cx="28" cy="28" r="1.9" fill="#3f2a1a"/><circle cx="24" cy="32" r="2" fill="#3f2a1a"/>',
+/** [name, light corner, deep corner] for each id. */
+const AV_TONES = {
+  fox: ['Ember', '#ff9a6b', '#8f2a1c'], owl: ['Dusk', '#b4a2ff', '#3b2178'], cat: ['Slate', '#a9b8cc', '#2c3a4e'],
+  bunny: ['Blush', '#ffb0cf', '#86234f'], frog: ['Moss', '#9be2a6', '#1d5a38'], whale: ['Tide', '#8fd6ff', '#0e4a73'],
+  octopus: ['Orchid', '#efa0ff', '#5e1d70'], bee: ['Amber', '#ffd77a', '#8a5310'], panda: ['Pearl', '#eef0f4', '#545b69'],
+  axolotl: ['Coral', '#ffab9c', '#9c2f3c'], raccoon: ['Graphite', '#8c93a1', '#16191f'], hedgehog: ['Sand', '#ecd2a8', '#6e4f2f'],
 }
-/** One creature as inline SVG. Nothing is returned for an id this build does not know, so callers fall back to the initial. */
-function avSvg(id, cls = '') { const a = AV_ART[id]; return a ? `<svg class="avsvg ${cls}" viewBox="0 0 48 48" aria-hidden="true">${a}</svg>` : '' }
+/** A profile's mark: its chosen colour (or one from its name) with its initial on it. It fills whatever holds it. */
+function avMark(id, name) {
+  const key = AV_TONES[id] ? id : AVATARS[hue(name || '?') % AVATARS.length]
+  const [, a, b] = AV_TONES[key]
+  const ch = [...String(name || '?').trim()][0]?.toUpperCase() || '?'
+  return `<span class="avm" style="--a:${a};--b:${b}" aria-hidden="true"><span>${esc(ch)}</span></span>`
+}
 
 const I = {
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
@@ -230,7 +230,7 @@ function renderTop() {
   top.innerHTML = `<a class="brand" href="#/" aria-label="Flix home">${I.logo}<span>Flix</span></a>
     ${isTv ? `<a class="search tvsearch" id="tvs" href="#/search" aria-label="Search shows">${I.search}<span>Search shows</span></a>` : ''}
     <form class="search" id="sf" role="search"${isTv ? ' hidden' : ''}>${I.search}<input id="q" type="search" placeholder="Search shows" aria-label="Search shows" autocomplete="off" enterkeyhint="search"></form>
-    <div class="hact"><button class="avatar${me.avatar ? ' has-art' : ''}" id="av" aria-label="Account menu" aria-haspopup="true">${avSvg(me.avatar) || esc(me.name[0].toUpperCase())}</button></div>`
+    <div class="hact"><button class="avatar has-art" id="av" aria-label="Account menu" aria-haspopup="true">${avMark(me.avatar, me.name)}</button></div>`
   // The logo always means home. When the address is already `#/` (or a live search has rewritten it), a plain link would not
   // fire hashchange, so the tap did nothing: go there explicitly, clear the search and return to the top.
   $('.brand').onclick = (e) => {
@@ -410,7 +410,7 @@ addEventListener('keydown', (e) => {
 /* ---------- profiles ("Who's watching?") ---------- */
 // Each profile used on this device keeps its own long-lived sign-in in local storage, so switching never asks for a password.
 const profiles = () => store.get('profiles', [])
-/** The creature chosen in Profile, kept on this device's saved profile so "Who's watching?" shows it too. */
+/** The colour chosen in Profile, kept on this device's saved profile so "Who's watching?" shows it too. */
 function syncProfileAvatar() {
   const ps = profiles(), i = ps.findIndex((p) => p.name === me?.name)
   if (i >= 0 && (ps[i].avatar || null) !== (me.avatar || null)) { ps[i] = { ...ps[i], avatar: me.avatar || null }; store.set('profiles', ps) }
@@ -436,7 +436,7 @@ function profilesView() {
   return () => {
     top.hidden = true
     const ps = profiles()
-    app.innerHTML = `<div class="who-wrap"><h1>Who’s watching?</h1><div class="who-grid">${ps.map((p, i) => `<button class="who-tile rise" style="--i:${i}" data-n="${esc(p.name)}"><span class="who-av${AV_ART[p.avatar] ? ' has-art' : ''}" style="--h:${hue(p.name)}">${avSvg(p.avatar) || esc(p.name[0].toUpperCase())}</span><span>${esc(p.name)}</span></button>`).join('')}
+    app.innerHTML = `<div class="who-wrap"><h1>Who’s watching?</h1><div class="who-grid">${ps.map((p, i) => `<button class="who-tile rise" style="--i:${i}" data-n="${esc(p.name)}"><span class="who-av has-art">${avMark(p.avatar, p.name)}</span><span>${esc(p.name)}</span></button>`).join('')}
       <a class="who-tile rise" style="--i:${ps.length}" href="#/signin"><span class="who-av add">+</span><span>Add profile</span></a></div>
       <button class="btn who-manage" id="wm" aria-pressed="false">Manage profiles</button><p class="dim who-hint" id="wh" hidden>Tap a profile to take it off this device. It stays on Flix, and can be added back with its password or a sign-in link.</p></div>`
     // Manage: tapping a profile takes it off this device's list instead of opening it. Nothing on the server changes.
@@ -894,7 +894,8 @@ async function homeView(q, local = false) {
     }
     // The billboard's details and its episode come from the show itself, after the page has drawn: the row data has no
     // summary, and Play should start the same episode the show page's Resume would.
-    if (hs) api('/api/series/' + hs.id).then(({ series: sd, episodes, current }) => {
+    if (hs) api('/api/series/' + hs.id).then(({ series: sd, episodes, current: told }) => {
+      const current = freshCurrent(hs.id, told)
       if (!$('#hwatch')) return
       const bits = [sd.rating && sd.rating !== 'Unrated' ? `<span class="chip">${esc(sd.rating)}</span>` : '', sd.score ? `<span class="star">★ ${esc(sd.score.toFixed(1))}</span>` : '', sd.year ? `<span>${sd.year}</span>` : '', sd.genres?.length ? `<span>${esc(sd.genres.slice(0, 3).join(' · '))}</span>` : '']
       $('#hmeta').innerHTML = bits.filter(Boolean).join('')
@@ -1393,6 +1394,46 @@ const ytApi = () => ytLoading ??= new Promise((ok, no) => {
   window.onYouTubeIframeAPIReady = ok
   document.head.append(sc)
 })
+/* ---------- saving where you are ----------
+ * The player writes its position every ten seconds and once more on the way out. On 2026-11-30 one of those writes took
+ * 14 s to be answered while the box was busy, and nothing stopped the next one going out behind it: two in flight can
+ * land in either order, so an older position could overwrite a newer one, and the show page opened before either had
+ * landed and offered to resume the episode before. So: one write in flight at a time; while it is out, only the newest
+ * position for each file waits behind it (older ones are dropped, never sent late); each write is sent with keepalive, so
+ * leaving the page does not cancel it; and the show page waits a moment for the last one, and otherwise trusts what this
+ * device just played (freshCurrent). */
+/* progress-begin */
+const progressWaiting = new Map()
+let progressBusy = null, lastPlayed = null
+function saveProgress(body, where) {
+  if (where && !body.ended) lastPlayed = { ...where, at: Date.now() }
+  else if (where && lastPlayed?.seriesId === where.seriesId) lastPlayed = null // finished: the server moves on to the next one
+  progressWaiting.delete(`${body.torrentId}:${body.fileIndex}`) // re-inserted last, so files go out in the order they were left
+  progressWaiting.set(`${body.torrentId}:${body.fileIndex}`, body)
+  return (progressBusy ??= (async () => {
+    while (progressWaiting.size) {
+      const [key, next] = progressWaiting.entries().next().value
+      progressWaiting.delete(key)
+      const t0 = Date.now()
+      try { await fetch('/api/progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(next), keepalive: true, cache: 'no-store' }) } catch { /* the next write carries the position anyway */ }
+      const took = Date.now() - t0
+      if (took > 5000) clog('slowapi', {}, { path: '/api/progress', ms: took, waiting: progressWaiting.size })
+    }
+    progressBusy = null
+  })())
+}
+/** Resolves once the writes in flight have landed, or after `ms`, whichever is first. */
+const progressSettled = (ms) => (progressBusy ? Promise.race([progressBusy, new Promise((r) => setTimeout(r, ms))]) : Promise.resolve())
+/** The server's `current` for a show, unless this device has played an episode of it since that the server has not heard
+    about yet (a write still on its way): then that episode. Only for a few minutes, and never past a finished one. */
+function freshCurrent(seriesId, current) {
+  const l = lastPlayed
+  if (!l || String(l.seriesId) !== String(seriesId) || Date.now() - l.at > 5 * 60_000 || !progressBusy) return current
+  return { ...(current ?? {}), season: l.season, label: l.label }
+}
+
+/* progress-end */
+
 /**
  * The episode a show opens on: the one this person is in (the server's `current`), else the first available episode not yet
  * watched. Shared by the show page's Resume and the billboard's Play, so both start the same episode.
@@ -1408,7 +1449,10 @@ const playHref = (id, e) => `#/play/${id}/${e.season ?? 'x'}/${encodeURIComponen
 const minsLeft = (e) => (e.position > 30 && !e.watched && e.duration ? Math.max(1, Math.ceil((e.duration - e.position) / 60)) : 0)
 
 async function seriesView(id) {
-  const { series, episodes, leavesAt, current } = await api('/api/series/' + id)
+  // Straight from the player, its last position may still be on its way: give it a moment to land (see saveProgress).
+  await progressSettled(3000)
+  const { series, episodes, leavesAt, current: told } = await api('/api/series/' + id)
+  const current = freshCurrent(id, told)
   const seasons = new Map()
   for (const e of episodes) { const k = e.season ?? 'x'; if (!seasons.has(k)) seasons.set(k, []); seasons.get(k).push(e) }
   // The episode this person is on, as the server worked it out: the one played last, or the one after it once that is
@@ -2924,6 +2968,9 @@ function playView(seriesId, season, label) {
         // With { once: true } a second failure called nothing at all and left a black screen with the loading mark turning
         // over for ever. A play that gets going clears the latch again, so a later failure retries too. The error the
         // unload below causes on purpose is skipped; attach() clears that again as soon as a source is set.
+        // The TV's own player reopened the file where it was, after the television took its decoder back (nativevideo.js):
+        // not an error, but a recovery the log should show.
+        v.addEventListener('nativerestart', (e) => { if (alive) noteRecover('native ' + (e.detail?.why || 'restart'), e.detail?.at || 0, e.detail?.at || 0) })
         v.addEventListener('error', () => {
           if (!alive) return
           if (ignoreError) { ignoreError = false; return }
@@ -3202,7 +3249,8 @@ function playView(seriesId, season, label) {
       // The server is being told where this file is: that is now the freshest point it holds, and a later attach must
       // resume from here rather than from a startAt captured before this write.
       if (position > 5) savedPos = position
-      return api('/api/progress', { torrentId: play.torrentId, fileIndex: play.fileIndex, position, duration: info?.duration || v.duration, ended: ended === true }).catch(() => {})
+      return saveProgress({ torrentId: play.torrentId, fileIndex: play.fileIndex, position, duration: info?.duration || v.duration, ended: ended === true },
+        { seriesId: String(seriesId), season: season === 'x' ? null : +season, label: play.title })
     }
 
     /* ---------- up next ----------
@@ -4211,7 +4259,7 @@ function familyPanel(data, root) {
       <p class="dim" style="max-width:66ch">Only you can add people. Choose which ratings each person can watch; anything above their level is hidden completely. Shows with no known rating count as <b style="color:var(--fg)">Unrated</b>, so turn that off for kids.</p>
       ${data.ratingLookup ? '' : '<p class="notice">Ratings are not looked up yet. Add an OMDb key under Settings → OMDb (IMDb ratings are looked up automatically) or a TMDB key.</p>'}
       <div class="people">${users.map((u) => `<div class="person rise" data-id="${u.id}">
-        <div class="who"><span class="avatar${AV_ART[u.avatar] ? ' has-art' : ''}" style="width:44px;height:44px;cursor:default">${avSvg(u.avatar) || esc(u.name[0].toUpperCase())}</span><div><b>${esc(u.name)}</b>${u.id === me.id ? ' <span class="chip">You</span>' : ''}${u.is_admin ? ' <span class="chip">Admin</span>' : ''}
+        <div class="who"><span class="avatar has-art" style="width:44px;height:44px;cursor:default">${avMark(u.avatar, u.name)}</span><div><b>${esc(u.name)}</b>${u.id === me.id ? ' <span class="chip">You</span>' : ''}${u.is_admin ? ' <span class="chip">Admin</span>' : ''}
         <div class="dim" style="font-size:13px">${u.is_admin ? 'Admins can watch everything' : u.allowed ? 'Limited' : 'Everything'}${u.hasPassword ? '' : ' · No password'}</div></div></div>
         <div class="rcell">${u.is_admin ? '<span class="dim">All ratings</span>' : ratingPills(all, onList(u))}</div>
         <div class="pact"><button class="btn pmore" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Manage ${esc(u.name)}"><span class="pm-l">Manage</span> <span aria-hidden="true">⋯</span></button>
@@ -4569,14 +4617,14 @@ function settingsPanel(data, root) {  let btn = data.btn, qbs = data.qb, tm = da
 /* ---------- downloads (watch without a connection) ---------- */
 const mb = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB')
 
-/** Your own account: the little creature, the name, the password. Each part saves on its own. */
+/** Your own account: your colour, the name, the password. Each part saves on its own. */
 function profileView() {
   return () => {
     app.innerHTML = `<div class="pad page-top prof"><h1 class="stitle">Profile</h1>
       <p class="dim" style="margin:4px 0 20px">Everything here is yours alone on this Flix.</p>
-      <h2 class="sec" style="margin-top:0">Your creature</h2>
-      <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${id}">${avSvg(id)}</button>`).join('')}</div>
-      <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Tap one to use it beside your name.</p>
+      <h2 class="sec" style="margin-top:0">Your colour</h2>
+      <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${AV_TONES[id][0]}" title="${AV_TONES[id][0]}">${avMark(id, me.name)}</button>`).join('')}</div>
+      <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Your initial, in the colour you pick, is how you appear beside your name and on “Who’s watching?”.</p>
       <h2 class="sec">On this device</h2>
       <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds (on a phone, press and hold it). They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
