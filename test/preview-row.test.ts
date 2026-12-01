@@ -90,10 +90,10 @@ before(async () => {
 after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
 
 /** The home page on a television, with YouTube stubbed; `state` is what its player reports (-1: nothing ever plays). */
-async function page(state = 1): Promise<Page> {
-  const p = await browser!.newPage({ viewport: { width: 1280, height: 800 }, userAgent: UA })
+async function page(state = 1, opts: { reducedMotion?: 'reduce'; init?: string } = {}): Promise<Page> {
+  const p = await browser!.newPage({ viewport: { width: 1280, height: 800 }, userAgent: UA, reducedMotion: opts.reducedMotion })
   await p.route('https://www.youtube.com/iframe_api', (r) => r.fulfill({ contentType: 'text/javascript', body: YT_STUB }))
-  await p.addInitScript({ content: `window.__ytState = ${state}; window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); addEventListener('unhandledrejection', (e) => window.__errs.push('rej:' + String((e.reason && e.reason.message) || e.reason)))` })
+  await p.addInitScript({ content: `${opts.init ?? ''}; window.__ytState = ${state}; window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); addEventListener('unhandledrejection', (e) => window.__errs.push('rej:' + String((e.reason && e.reason.message) || e.reason)))` })
   await p.goto(base + '/')
   await p.waitForFunction(() => (document.querySelector('#app') as HTMLElement | null)?.innerHTML.trim().length! > 0, null, { timeout: 20_000 })
   await p.waitForTimeout(300)
@@ -295,14 +295,23 @@ test('a Queue card never changes the row\'s height while it grows or comes back 
   } finally { await p.close() }
 })
 
-test('a player that never plays is put away after a while, leaving the artwork, and says so once in the log', { skip }, async () => {
+test('a player that never plays is put away after a while, never grows the card, and says so once in the log', { skip }, async () => {
   const p = await page(-1)
   try {
     diags.length = 0
     await firstTile(p)
-    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
-    await p.waitForFunction(() => !document.activeElement?.classList.contains('pv-grow'), null, { timeout: 12_000 })
-    await p.waitForTimeout(500) // the stage fades out (.38s) before it is torn down
+    // The player is made (invisible, inside the poster), but the card waits for a moving picture before it opens out: a
+    // trailer that never starts must never leave a 16:9 box blown up round the still, which is what the TV showed.
+    await p.waitForFunction(() => !!document.activeElement?.querySelector('.pv-stage'), null, { timeout: 8000 })
+    let grew = false
+    for (let i = 0; i < 24 && !grew; i++) {
+      const s = await snap(p)
+      grew = s.grown
+      if (!s.stage) break
+      await p.waitForTimeout(500)
+    }
+    assert.equal(grew, false, 'the card stays a poster while nothing plays')
+    await p.waitForFunction(() => !document.activeElement?.querySelector('.pv-stage'), null, { timeout: 12_000 })
     const s = await snap(p)
     assert.equal(s.stage, false, 'no player left behind')
     assert.ok(s.posterVisible, 'the poster is showing, never a black box')
@@ -345,5 +354,36 @@ test('the trailer player tells YouTube which site it is on, and the page sends i
     assert.equal(got.vars?.origin, got.origin, 'the player is given the site it is on: ' + JSON.stringify(got.vars))
     assert.equal(got.vars?.widget_referrer, got.origin + '/')
     assert.equal(got.meta, 'strict-origin-when-cross-origin', 'the page itself says to send its origin')
+  } finally { await p.close() }
+})
+
+test('a television set to remove animations still plays the trailer, and the first one to play says so', { skip }, async () => {
+  // Android TV's own "remove animations" reports prefers-reduced-motion, and that alone used to stop every trailer silently.
+  const p = await page(1, { reducedMotion: 'reduce' })
+  try {
+    diags.length = 0
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    const s = await snap(p)
+    assert.ok(s.grown && s.live, 'grown and playing')
+    await p.waitForTimeout(200)
+    assert.equal(diags.filter((d) => d?.ctx?.why === 'playing').length, 1, 'one line when a trailer really plays: ' + JSON.stringify(diags))
+  } finally { await p.close() }
+})
+
+test('with the Profile switch off nothing is lit or grown, and the log says why once', { skip }, async () => {
+  const p = await page(1, { init: `try { localStorage.setItem('flix.previews', 'false') } catch {}` })
+  try {
+    diags.length = 0
+    await firstTile(p)
+    await p.waitForTimeout(400)
+    await lastTile(p)
+    await p.waitForTimeout(6000)
+    const s = await snap(p)
+    assert.equal(s.grown, false)
+    assert.equal(s.stage, false)
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-glow')), false, 'no light either')
+    const off = diags.filter((d) => d?.area === 'trailer' && d?.ctx?.why === 'off')
+    assert.equal(off.length, 1, 'one line for the page, not one per show: ' + JSON.stringify(diags))
   } finally { await p.close() }
 })

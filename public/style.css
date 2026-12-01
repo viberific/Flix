@@ -294,7 +294,18 @@ html.tv .disc-lb { font-size: 13px; }
 /* Paused: what you are watching, centre-left over the dimmed frame -- the episode's title with its age rating beside
    it, the episode's own description under that, then the people in it. No artwork behind it: the frame itself, dimmed,
    is always right (see the paused block above). */
-.p-info { position: absolute; z-index: 6; left: var(--gutter); top: 50%; transform: translateY(-50%); max-width: min(560px, 62vw); color: #fff; animation: rise .5s var(--ease); pointer-events: none; }
+/* Pausing brings the card in quickly and softly: the card itself only fades (an animated transform here would replace the
+   translateY(-50%) that centres it, which is what made it sit low for half a second and then jump up to the middle), and
+   its lines -- then each face -- rise a few pixels into place one after another. Opacity and transform only, so a
+   television's compositor runs it by itself. */
+.p-info { position: absolute; z-index: 6; left: var(--gutter); top: 50%; transform: translateY(-50%); max-width: min(560px, 62vw); color: #fff; animation: pinfoIn .3s ease-out both; pointer-events: none; }
+.p-info > *, .p-cast { animation: pinfoRise .55s cubic-bezier(.16,1,.3,1) both; }
+.p-info > :nth-child(2) { animation-delay: 30ms; } .p-info > :nth-child(3) { animation-delay: 60ms; } .p-info > :nth-child(4) { animation-delay: 90ms; } .p-info > :nth-child(5) { animation-delay: 120ms; }
+.p-info-c { animation: none !important; }
+.p-cast:nth-child(1) { animation-delay: 130ms; } .p-cast:nth-child(2) { animation-delay: 165ms; } .p-cast:nth-child(3) { animation-delay: 200ms; } .p-cast:nth-child(4) { animation-delay: 235ms; } .p-cast:nth-child(5) { animation-delay: 270ms; }
+@keyframes pinfoIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pinfoRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .p-info > *, .p-cast { animation: none; } }
 .p-info-h { display: block; }
 .p-info-h b { font-size: clamp(20px, 2.6vw, 34px); font-weight: 700; letter-spacing: .01em; text-shadow: 0 2px 24px rgba(0,0,0,.7); }
 /* The certificate belongs to the words, not to the box. As a flex item beside a full-width title it was pushed to the
@@ -304,9 +315,10 @@ html.tv .disc-lb { font-size: 13px; }
 .p-info-m { margin: 8px 0 0; font-size: 14px; font-weight: 600; color: rgba(255,255,255,.7); text-shadow: 0 1px 14px rgba(0,0,0,.8); }
 .p-cast em { font-style: normal; font-size: 10px; color: rgba(255,255,255,.5); line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .p-info-o { margin: 10px 0 0; font-size: 15px; line-height: 1.5; color: rgba(255,255,255,.85); max-width: 54ch; text-shadow: 0 1px 14px rgba(0,0,0,.8); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.p-info-c { display: flex; gap: 14px; margin-top: 18px; flex-wrap: wrap; }
+.p-info-c { display: flex; gap: 14px; margin-top: 18px; flex-wrap: nowrap; }
 .p-cast { display: grid; justify-items: center; gap: 6px; width: 84px; font-size: 12px; color: rgba(255,255,255,.75); text-align: center; }
-.p-cast img { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; box-shadow: 0 4px 18px rgba(0,0,0,.5); }
+.p-cast img { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; box-shadow: 0 4px 18px rgba(0,0,0,.5); opacity: 0; transition: opacity .35s ease-out; }
+.p-cast img.in { opacity: 1; }
 .p-cast b { font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (max-width: 640px) { .p-info { top: auto; bottom: 128px; transform: none; max-width: calc(100vw - 32px); } .p-info-o { font-size: 13px; -webkit-line-clamp: 3; } .p-cast { width: 52px; } .p-cast img { width: 44px; height: 44px; } }
 /* Phones and tablets (anything that isn't a TV and is short, narrow or touch-driven -- the APK's phone WebView is not
@@ -1353,50 +1365,40 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 /* The picture is a bare 16:9 frame with nothing of YouTube's on it. controls=0 still leaves a title bar along the top and a logo
    and progress strip along the bottom (and a big play/pause mark while it buffers), so the player is drawn three times as
    tall as the card, centred on it: the video, letterboxed to the card's width, lands exactly on the card, and everything
-   YouTube draws at the iframe's own edges is cropped away by the stage. */
-.pv-stage > * { position: absolute; left: 0; top: -100%; width: 100%; height: 300%; border: 0; pointer-events: none; opacity: 0; transition: opacity .25s ease; }
+   YouTube draws at the iframe's own edges is cropped away by the stage.
+   The player is given the grown card's width from the start (--pv-w), centred on the poster, so YouTube lays itself out
+   once at the size it will be seen at instead of re-fitting while the card opens out round it. */
+.pv-stage > * { position: absolute; left: 50%; top: -100%; width: var(--pv-w, 100%); margin-left: calc(var(--pv-w, 100%) / -2); height: 300%; border: 0; pointer-events: none; opacity: 0; transition: opacity .25s ease; }
 /* It appears once it has played for a moment (see ytSettled in app.js), easing in as the glow bursts; leaving, it eases out
    while the card starts to come back, and the player is torn down only once it is invisible. */
 .tile.pv-live .pv-stage > * { opacity: 1; transition: opacity .7s cubic-bezier(.45,0,.25,1) .1s; }
 .pv-stage.pv-gone > * { opacity: 0 !important; transition: opacity .38s cubic-bezier(.45,0,.55,1) !important; }
 /* ---------- the lead-up to a trailer ----------
-   No numbers: a light gathers round the poster's edge, a ring of colour turning slowly with a soft halo behind it. Its
-   pulses start faint and far apart and come quicker and brighter over the rest (--pv-rest, set from app.js), hold at full
-   while the trailer loads, then burst outward and vanish as the picture fades in. */
+   No numbers: a light gathers round the poster's edge, a ring of colour turning slowly with a soft halo behind it. It
+   starts barely there and grows steadily brighter over the rest (--pv-rest, set from app.js: five seconds resting on a show,
+   a moment and a half holding one on a phone), breathes at full while the trailer loads, then bursts outward and vanishes
+   as the picture fades in. Opacity and transform only, so a television's compositor runs it by itself. */
 @property --pv-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 .pv-glow { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 3; transition: opacity .45s cubic-bezier(.45,0,.55,1); }
 .pv-glow > i { position: absolute; inset: -3px; border-radius: calc(var(--radius) + 3px); opacity: 0;
-  animation: pvCharge var(--pv-rest, 5s) linear forwards, pvBreathe 1.5s ease-in-out var(--pv-rest, 5s) infinite; will-change: opacity, transform; }
+  animation: pvCharge var(--pv-rest, 5s) cubic-bezier(.55,.05,.75,.6) forwards, pvBreathe 1.6s ease-in-out var(--pv-rest, 5s) infinite; will-change: opacity, transform; }
 /* the ring: a turning band of the accent colours, masked down to the edge */
 .pv-glow > i::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2.5px;
   background: conic-gradient(from var(--pv-a), rgba(255,255,255,.0) 0deg, var(--accent) 50deg, #fff 95deg, var(--accent-2) 140deg, rgba(255,61,113,.15) 190deg, var(--accent-2) 235deg, #ffd2c4 275deg, var(--accent) 315deg, rgba(255,255,255,0) 360deg);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   animation: pvTurn 2.6s linear infinite; }
-/* the halo: soft light thrown outward from the edge, growing stronger over the rest */
-.pv-glow > i::after { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: .25;
+/* the halo: soft light thrown outward from the edge, coming up a little behind the ring so the glow deepens as it builds */
+.pv-glow > i::after { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: 0;
   box-shadow: 0 0 10px 1px color-mix(in srgb, var(--accent) 75%, transparent), 0 0 24px 3px color-mix(in srgb, var(--accent-2) 40%, transparent), inset 0 0 16px color-mix(in srgb, var(--accent) 30%, transparent);
-  animation: pvRamp var(--pv-rest, 5s) cubic-bezier(.5,0,.75,0) forwards; }
+  animation: pvRamp var(--pv-rest, 5s) cubic-bezier(.7,0,.8,.5) forwards; }
 @keyframes pvTurn { to { --pv-a: 360deg; } }
 @keyframes pvRamp { to { opacity: 1; } }
-/* Pulses that come closer together and climb in brightness: a heartbeat quickening toward the moment it opens. */
+/* One slow, unbroken swell: faint at first, gathering pace and brightness towards the moment the trailer opens. */
 @keyframes pvCharge {
-  0% { opacity: 0; animation-timing-function: ease-in-out; }
-  16% { opacity: .38; animation-timing-function: ease-in-out; }
-  28% { opacity: .1; animation-timing-function: ease-in-out; }
-  43% { opacity: .55; animation-timing-function: ease-in-out; }
-  53% { opacity: .22; animation-timing-function: ease-in-out; }
-  65% { opacity: .74; animation-timing-function: ease-in-out; }
-  72% { opacity: .4; animation-timing-function: ease-in-out; }
-  81% { opacity: .9; animation-timing-function: ease-in-out; }
-  86% { opacity: .62; animation-timing-function: ease-in-out; }
-  93% { opacity: 1; transform: scale(1); }
+  0% { opacity: 0; transform: scale(1); }
   100% { opacity: 1; transform: scale(1.006); }
 }
-@keyframes pvBreathe { 0%, 100% { opacity: 1; transform: scale(1.006); } 50% { opacity: .72; transform: scale(1); } }
-/* A press and hold on a phone has no rest to count down: the light comes up at once and breathes until the picture is ready. */
-.pv-glow.quick > i { animation: pvQuick .35s ease-out forwards, pvBreathe 1.5s ease-in-out .35s infinite; }
-.pv-glow.quick > i::after { animation: none; opacity: 1; }
-@keyframes pvQuick { from { opacity: 0; } to { opacity: 1; transform: scale(1.006); } }
+@keyframes pvBreathe { 0%, 100% { opacity: 1; transform: scale(1.006); } 50% { opacity: .78; transform: scale(1); } }
 /* The pop: one bright flash that swells past the card's edge and dissolves as the trailer fades in. */
 .pv-glow.pop > i { animation: pvPop .85s cubic-bezier(.2,.7,.3,1) forwards; }
 .pv-glow.pop > i::after { animation: none; opacity: 1; }
