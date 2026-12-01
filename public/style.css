@@ -1,5 +1,6 @@
 /* Flix: dark-first, cinematic. System fonts only (no third-party requests from family devices). */
-:root { --pv-ease: cubic-bezier(.65,.05,.36,1); /* ease in AND out: the card gathers itself, glides, and settles */
+:root { --pv-ease: cubic-bezier(.34,1.42,.52,1); /* a spring: the card pops open, overshoots a touch, and settles */
+  --pv-snap: cubic-bezier(.7,0,.84,0); /* the way back: gathers for an instant, then snaps shut */
   --bg: #090b0f; --bg-2: #0f1218; --surface: #151922; --surface-2: #1c212c; --line: rgba(255,255,255,.08);
   --fg: #f3f5f9; --dim: #98a2b5; --accent: #ff6b4a; --accent-2: #ff3d71; --accent-fg: #fff;
   --ok: #3ddc97; --warn: #ffb84a; --bad: #ff5c70; --shadow: 0 18px 50px rgba(0,0,0,.55);
@@ -1393,20 +1394,20 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 
 /* the trailer card that lifts out of a show you have rested on */
 /* ---------- the card that grows in its row ----------
-   Resting on a show grows the tile itself, where it stands inside its row: the tiles beside it move aside and the row
+   Holding a show grows the tile itself, where it stands inside its row: the tiles beside it move aside and the row
    makes the room, so nothing is covered and the remote's highlight never leaves the card it is on. The poster stays behind
    the player and is revealed until a picture is really moving, so a refused embed, a blocked host or a codec the
    television cannot decode leaves the artwork showing and never a black box.
    These selectors are CLASSES ONLY, deliberately: YouTube gives its iframe the id it was handed (#pvt), and one id
    selector outranks any chain of classes -- `.pv-stage #pvp { opacity: 0 }` used to outrank `.pv.live .pv-stage iframe
    { opacity: 1 }`, which is how a trailer that was really playing stayed invisible behind a black stage. */
-/* Opening out glides (.9s, easing in and out: the card gathers itself, glides and settles); coming back is a little quicker
-   and softer (.75s, a gentle ease) and starts only once the trailer has faded back to the poster (app.js). Each direction
+/* Opening pops (.7s on a spring that overshoots a little and settles); coming back snaps shut (.32s, slow for an instant
+   and then all at once) and starts only once the poster is back over the trailer (app.js). Each direction
    takes the timing of the state it is going TO, so the two are set on the grown card and on everything else. Set on the
    root, so the Queue's own card (which holds the tile, and carries the width) has them too: on the tile alone, the card's
    var(--pv-t) was undefined and a Queue card jumped to its new width instead of growing. */
-:root { --pv-t: width .75s cubic-bezier(.4,0,.2,1); }
-.tile.pv-grow, .qcard.pv-grow { --pv-t: width .9s var(--pv-ease); }
+:root { --pv-t: width .32s var(--pv-snap); }
+.tile.pv-grow, .qcard.pv-grow { --pv-t: width .7s var(--pv-ease); }
 .tile { --pv-w: 448px; transition: var(--pv-t); }
 /* Grown, a card is a 16:9 box exactly as tall as a poster was: 448 x 252 is 16/9, and 252 is what the poster was, so the
    row's height never changes and the tiles beside it only shift sideways. A wide card is 16:9 to begin with, so it gets its
@@ -1448,21 +1449,34 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    card starts to come back, and the player is torn down only once it is covered. */
 .pv-veil { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 1; transition: opacity .25s ease; }
 .tile.pv-live .pv-veil, .pv-stage.pv-live .pv-veil { opacity: 0; transition: opacity .7s cubic-bezier(.45,0,.25,1) .1s; }
-.pv-stage.pv-gone .pv-veil { opacity: 1 !important; transition: opacity .38s cubic-bezier(.45,0,.55,1) !important; }
+.pv-stage.pv-gone .pv-veil { opacity: 1 !important; transition: opacity .14s ease-out !important; }
 /* On a phone the trailer lifts out of its row into a 16:9 card centred on the screen, both ways, over a dimmed page (app.js:
    pvFloatMq). Grown in place it was wider than a grid's line and wrapped onto a line of its own, or ran off the side. The
    veil holds the trailer's still until the picture moves; the box only ever scales, the player inside is never made invisible. */
-.pv-float { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,0); transition: background .35s ease; }
-.pv-float.pv-live { background: rgba(0,0,0,.72); }
-.pv-float.pv-gone { background: rgba(0,0,0,0); }
-.pv-float > .pv-stage { position: relative; inset: auto; --pv-w: 100%; width: min(100%, 640px); aspect-ratio: 16 / 9; border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.6); animation: pvLift .45s var(--pv-ease, ease) both; transition: transform .38s ease; }
-.pv-float.pv-gone > .pv-stage { transform: scale(.92); }
-@keyframes pvLift { from { transform: scale(.88); } to { transform: none; } }
-@media (prefers-reduced-motion: reduce) { .pv-float > .pv-stage { animation: none; } }
+.pv-float { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,0); -webkit-tap-highlight-color: transparent; transition: background .35s ease; }
+.pv-float.pv-in { background: rgba(0,0,0,.6); }
+.pv-float.pv-live { background: rgba(0,0,0,.78); }
+.pv-float.pv-gone { background: rgba(0,0,0,0); transition: background .26s ease-in; pointer-events: none; }
+/* It leaps out of the poster: --fx/--fy/--fs (app.js) put it exactly over the poster, small, and it springs to the middle,
+   overshooting a touch. Going, it snaps straight back into the poster it came from, gathering speed as it goes. */
+.pv-float > .pv-stage { position: relative; inset: auto; --pv-w: 100%; width: min(100%, 640px); aspect-ratio: 16 / 9; border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+.pv-float.pv-in > .pv-stage { animation: pvLeap .62s cubic-bezier(.3,1.32,.5,1) both; }
+.pv-float.pv-gone > .pv-stage { animation: pvSnapBack .26s var(--pv-snap) both; }
+@keyframes pvLeap {
+  from { transform: translate(var(--fx, 0), var(--fy, 0)) scale(var(--fs, .6)); opacity: .2; border-radius: 30px; }
+  25% { opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes pvSnapBack {
+  from { transform: none; opacity: 1; }
+  80% { opacity: 1; }
+  to { transform: translate(var(--fx, 0), var(--fy, 0)) scale(var(--fs, .6)); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .pv-float.pv-in > .pv-stage, .pv-float.pv-gone > .pv-stage { animation: none; } .pv-float.pv-gone > .pv-stage { opacity: 0; } }
 /* ---------- the lead-up to a trailer ----------
    No numbers: a light gathers round the poster's edge, a ring of colour turning slowly with a soft halo behind it. It
-   starts barely there and grows steadily brighter over the rest (--pv-rest, set from app.js: five seconds resting on a show,
-   a moment and a half holding one on a phone), breathes at full while the trailer loads, then bursts outward and vanishes
+   starts barely there and grows steadily brighter while the show is held (--pv-rest, set from app.js: the two-second hold),
+   breathes at full while the trailer loads, then bursts outward and vanishes
    as the picture fades in. Opacity and transform only, so a television's compositor runs it by itself. */
 @property --pv-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 .pv-glow { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 3; transition: opacity .45s cubic-bezier(.45,0,.55,1); }

@@ -473,6 +473,7 @@ function profilesView() {
     open on top of the page closes first -- the PIN box, the account menu -- instead of the page going back underneath it
     and leaving the box floating over the page before. False lets the WebView go back as usual. */
 function pageBack() {
+  if (previewBack()) return true
   const pin = document.querySelector('.pin-modal')
   if (pin) { pin.querySelector('#pc')?.click(); return true }
   const menu = document.querySelector('#top > .menu:not(.out)')
@@ -1075,30 +1076,30 @@ function heroTrailer(hero, seriesId) {
 }
 
 
-/* ---------- resting on a show ---------- */
+/* ---------- press and hold a show ---------- */
 /**
- * Rest on a show for five seconds -- the mouse over its tile, or the remote's highlight on it -- and a light slowly gathers
- * round its poster; then, once the trailer is really moving, the tile itself grows to 16:9 where it stands and the picture
- * fades in with its sound swelling up under it, nothing of YouTube's drawn over it. It grows INSIDE its row: the tiles beside it move aside, nothing is
- * covered, and the row makes the room. When the trailer ends, or YouTube will not play it, or the highlight leaves, the card
- * shrinks back to its poster and the artwork is what you see again -- there is never a black box, because the still is behind
- * the player and only a picture that is really moving is shown.
- * One player at a time, made only after the rest and torn down on leaving, so nothing runs while you browse. Trailers come
- * from YouTube (the privacy-friendly nocookie host), so it is the Profile page's "Play trailer previews" switch that turns
- * it off. On a phone (no hover, and data) only when asked for, by pressing and holding a show; never in a hidden tab.
+ * On the home page, press and hold a show for two seconds -- a finger on a phone, the remote's OK button on the TV, the mouse
+ * button on a computer -- and its trailer plays. While it is held the poster sinks in a little and a light gathers round its
+ * edge; at two seconds it pops: on the TV and a computer the card springs open to 16:9 where it stands in its row (the tiles
+ * beside it move aside), and on a phone the trailer leaps out of the poster into a card centred on the screen. Let go sooner
+ * and it is an ordinary press: the show opens.
+ * Once open, the trailer just plays -- no controls, nothing of YouTube's, looping rather than ending -- until it is pressed
+ * again (which opens the show's page) or you go somewhere else (another show, a scroll, Back), when it snaps shut to its poster.
+ * One player at a time, made only once a hold has completed. Trailers come from YouTube (the privacy-friendly nocookie host),
+ * so it is the Profile page's "Play trailer previews" switch that turns them off; never in a hidden tab.
  */
-const PREVIEW_REST_MS = 5000
+/** How long a show is held before its trailer opens. */
+const PREVIEW_HOLD_MS = 2000
 /** A player that has shown no moving picture by now is not going to: the card puts its light out and stays a poster. */
 const PREVIEW_GIVE_UP_MS = 10000
-/** How long a finger rests on a show on a phone before it counts as a hold (see tilePreviews). */
-const PREVIEW_HOLD_MS = 450
-/** Once a hold has been recognised, how long the light takes to gather before the trailer opens: the same slow build as
-    resting on a show on the TV, only shorter, because a finger held still is already a deliberate ask. */
-const PREVIEW_HOLD_CHARGE_MS = 1600
-/** How long the card takes to open out to 16:9 (the width transition in style.css, .9s): the picture is shown once it has. */
-const PREVIEW_GROW_MS = 900
-/** The trailer is put away this close to its end, before YouTube can draw its replay mark or end screen over the last frame. */
+/** How long the card takes to spring open to 16:9 (the width transition in style.css, .7s): the picture is shown once it has. */
+const PREVIEW_GROW_MS = 700
+/** The trailer goes back to its start this close to its end, before YouTube can draw its replay mark or end screen over it. */
 const PREVIEW_END_TRIM_S = 1.2
+/** Puts away a trailer a hold opened, if there is one (Android's Back, see pageBack); true when it did. Set by tilePreviews. */
+let previewBack = () => false
+/** Where a hold plays a trailer: the home page (and its search results), nowhere else. */
+const onHome = () => !location.hash || /^#\/?(\?|$)/.test(location.hash)
 /**
  * The grown card is wider than the poster it was, so at the right-hand end of a row its far edge is past what the row shows.
  * Bring the row round to it once, after the width has finished growing -- never on a frame, and instantly on a television,
@@ -1114,7 +1115,6 @@ function revealGrown(t) {
     if (dx) row.scrollBy({ left: dx, behavior: isTv || rmq.matches ? 'instant' : 'smooth' })
   }, PREVIEW_GROW_MS + 40)
 }
-const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
 /** On a phone the trailer does not grow inside its row: a 357 px card in a grid of 134 px posters wrapped onto a line of its
     own (or past the screen's edge), so it lifts out instead and plays in a card centred on the screen. */
 const pvFloatMq = matchMedia('(max-width: 640px)')
@@ -1126,13 +1126,26 @@ const trailerIdsOf = (id) => {
 }
 function tilePreviews() {
   let timer = null, pre = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null, showT = null, endWatch = null, sound = null
+  /** The show whose hold has completed: its trailer is opening or playing, and pressing it again opens its page. */
+  let opened = null
   const noTrailer = new Set()
-  /** How long the picture (and the sound with it) takes to go before the card starts to come back: leaving runs in order,
-      the trailer fading to the poster and then the card easing back to its size, so the video is never seen squeezed. */
-  const PREVIEW_OUT_MS = 340
+  /** How long the picture takes to go before the card snaps back: a beat, so the video is never seen squeezed. */
+  const PREVIEW_OUT_MS = 140
   const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
-  /** Back to the poster: the sound eases out as the poster fades back over the picture, then the card eases back to its own
-      size; the player is torn down once it is unseen and silent. */
+  /* The poster's own movement, on its `scale` (which adds to the transform a hover or the TV's highlight already gives it):
+     it sinks in while held, pops when the hold completes, and lands with a little click when the trailer snaps shut. */
+  const anim = (el, frames, opts) => { if (!el?.animate || rmq.matches) return null; try { return el.animate(frames, opts) } catch { return null } }
+  const sink = (t) => { const p = $('.poster', t); t._pvSink?.cancel(); t._pvSink = anim(p, [{ scale: 1 }, { scale: 0.93 }], { duration: PREVIEW_HOLD_MS, easing: 'cubic-bezier(.25,.1,.25,1)', fill: 'forwards' }) }
+  const unsink = (t) => {
+    const a = t._pvSink, p = $('.poster', t); if (!a || !p) return
+    t._pvSink = null
+    const at = parseFloat(getComputedStyle(p).scale) || 1
+    a.cancel(); anim(p, [{ scale: at }, { scale: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.9,.3,1.25)' })
+  }
+  const pop = (t) => { t._pvSink?.cancel(); t._pvSink = null; anim($('.poster', t), [{ scale: 0.93 }, { scale: 1.08, offset: 0.38 }, { scale: 0.985, offset: 0.72 }, { scale: 1 }], { duration: 620, easing: 'cubic-bezier(.2,.7,.3,1)' }) }
+  const land = (t) => anim($('.poster', t), [{ scale: 1 }, { scale: 0.95, offset: 0.4 }, { scale: 1.015, offset: 0.75 }, { scale: 1 }], { duration: 420, easing: 'ease-out' })
+  /** Back to the poster: the poster comes back over the picture, the sound eases out, and the card snaps shut; the player is
+      torn down once it is unseen and silent. */
   const close = () => {
     clearTimeout(timer); timer = null
     clearTimeout(pre); pre = null
@@ -1142,6 +1155,7 @@ function tilePreviews() {
     seq++
     settling?.(); settling = null
     dimGlow()
+    opened = null
     // The old player and its stage are let go of here (and lose the id the next one is made with), and are torn down once
     // they are invisible.
     const oldPlayer = player, oldStage = stage, oldSound = sound, wasLive = playing
@@ -1155,11 +1169,14 @@ function tilePreviews() {
     } else try { oldPlayer?.destroy?.() } catch { /* already gone */ }
     if (playing) { playing = false; trailerStopped(); document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: false } })) }
     const t = tile
+    tile = null
     if (!t) return
+    unsink(t)
     clearTimeout(t._pvShrink)
-    if (wasLive) t._pvShrink = setTimeout(() => shrink(t), PREVIEW_OUT_MS); else shrink(t)
+    if (t.classList.contains('pv-grow')) t._pvShrink = setTimeout(() => shrink(t), wasLive ? PREVIEW_OUT_MS : 0)
+    else if (oldStage?._wrap) setTimeout(() => land(t), 200) // the lifted card snaps back into its poster, and it lands
   }
-  /** The card opens out to 16:9 where it stands; the tiles beside it move aside and the row keeps its height. */
+  /** The card springs open to 16:9 where it stands; the tiles beside it move aside and the row keeps its height. */
   const grow = (t) => {
     const poster = $('.poster', t)
     clearTimeout(t._pvShrink) // opened again before it had begun to come back: it simply stays open
@@ -1175,16 +1192,17 @@ function tilePreviews() {
     t.closest('.row-scroll')?.classList.add('pv-row')
     revealGrown(t)
   }
+  /** Snap shut: the width comes back quickly (style.css), and the poster gives a little click as it lands. */
   const shrink = (t) => {
     t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row')
+    setTimeout(() => land(t), 240)
     // The picture keeps the height it had until the width has finished coming back: given its 2:3 shape back at once, a
     // card still 448 wide is 672 tall for a moment, and the row and everything under it bounced down and up again.
-    if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, PREVIEW_GROW_MS + 60) }
+    if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 400) }
   }
   /**
-   * The lead-up: while you rest on a show (or hold it on a phone), a light gathers round the edge of its poster, slowly
-   * growing brighter over `ms`, then breathes at full until the trailer is really moving, when it bursts outward and is gone
-   * as the picture takes its place. It is only lit where a trailer will be tried, and leaving puts it out gently.
+   * The lead-up: while a show is held, a light gathers round the edge of its poster over the two seconds, then breathes at
+   * full until the trailer is really moving, when it bursts outward and is gone as the picture takes its place.
    */
   const lightGlow = (t, ms) => {
     const poster = $('.poster', t)
@@ -1197,27 +1215,40 @@ function tilePreviews() {
   const dimGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('out'); setTimeout(() => g.remove(), 500) }
   const popGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('pop'); setTimeout(() => g.remove(), 900) }
   // Reduced motion is not a reason: the Profile switch is what turns trailers off, and with reduced motion the card simply
-  // opens without gliding and without the light (style.css). A television's own "remove animations" setting reports
+  // opens without the spring and without the light (style.css). A television's own "remove animations" setting reports
   // reduced motion, and was enough to stop every trailer on it without a word.
   const blocked = () => !previewsOn() ? 'off' : !navigator.onLine ? 'offline' : document.hidden ? 'hidden' : $('.player') || document.querySelector('.pin-modal') ? 'busy' : null
   const allowed = (id) => { const why = blocked(); if (why) previewNote(why, id); return !why }
-  /** Start the lead-up on a show: `ms` of gathering light, then the trailer. `again` restarts it on the show already armed. */
-  const arm = (t, ms = PREVIEW_REST_MS, again = false) => {
-    if (t === tile && !again) return
-    close(); tile = t
-    const id = idOf(t)
-    if (!id || noTrailer.has(id) || !allowed(id)) return
-    lightGlow(t, ms)
-    const mine = ++seq
-    // Ask for the trailer (and YouTube's script) a little before the light is full, so the player is made the moment it
-    // is: never on every show the highlight merely passes over. A show with no trailer puts its light out early.
+  /** Whether holding this show would play a trailer: it is on the home page and nothing stands in the way. */
+  const holdable = (t) => { const id = idOf(t); return !!id && onHome() && !noTrailer.has(id) && allowed(id) }
+  /** A hold begins: the poster sinks in and the light gathers; at two seconds, `commit` is called and the trailer opens. */
+  const charge = (t, commit) => {
+    close()
+    if (!holdable(t)) return false
+    tile = t
+    const id = idOf(t), mine = ++seq
+    sink(t)
+    lightGlow(t, PREVIEW_HOLD_MS)
+    // Ask for the trailer (and YouTube's script) once it is clearly a hold and not a tap, so the player is made the moment
+    // the two seconds are up. A show with no trailer puts its light out early, and letting go then is an ordinary press.
     pre = setTimeout(() => {
       pre = null
       trailerIdsOf(id).then((ids) => { if (!ids.length) { noTrailer.add(id); previewNote('none', id); if (mine === seq) close() } }).catch(() => {})
       ytApi().catch(() => {})
-    }, Math.max(0, ms - 2500))
-    timer = setTimeout(() => { timer = null; open(t, id, mine) }, ms)
+    }, 350)
+    timer = setTimeout(() => {
+      timer = null
+      if (mine !== seq) return
+      opened = t
+      pop(t)
+      try { navigator.vibrate?.(15) } catch { /* not offered */ }
+      commit?.()
+      open(t, id, mine)
+    }, PREVIEW_HOLD_MS)
+    return true
   }
+  /** Pressed again while its trailer is open (or opening): the show's own page. */
+  const toShow = (t) => { const id = idOf(t); close(); if (id) go(`#/series/${id}`) }
   async function open(t, id, mine) {
     const quit = () => { if (mine === seq) close() }
     if (!t.isConnected || !allowed(id)) return quit()
@@ -1249,6 +1280,17 @@ function tilePreviews() {
       // Its own layer on the page, not inside the poster: a transformed ancestor would pin a fixed box to the tile, not the screen.
       const wrap = document.createElement('div'); wrap.className = 'pv-float'; wrap.setAttribute('aria-hidden', 'true')
       wrap.append(stage); stage._wrap = wrap; document.body.append(wrap)
+      // It leaps out of the poster: the card starts exactly over the poster, small, and springs to the middle of the screen
+      // (and snaps back into it on the way out). Measured once it is laid out where it will end up.
+      const from = poster.getBoundingClientRect(), to = stage.getBoundingClientRect()
+      if (to.width && from.width) {
+        stage.style.setProperty('--fx', `${Math.round(from.left + from.width / 2 - (to.left + to.width / 2))}px`)
+        stage.style.setProperty('--fy', `${Math.round(from.top + from.height / 2 - (to.top + to.height / 2))}px`)
+        stage.style.setProperty('--fs', String(Math.max(0.15, Math.min(1, from.width / to.width)).toFixed(3)))
+      }
+      wrap.classList.add('pv-in')
+      // A tap on the trailer opens the show; a tap on the dimmed page around it puts it away.
+      wrap.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (stage === myStage && myStage.contains(e.target)) toShow(t); else if (stage === myStage) close() })
     } else poster.append(stage)
     const myStage = stage
     let n = 0, cur = ids[0], last = null, said = false, grownAt = 0
@@ -1257,6 +1299,8 @@ function tilePreviews() {
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else close() }
     /** One line per attempt, on the error YouTube reported or when the wait runs out with no picture (see trailerDiag). */
     const say = (code) => { if (said) return; said = true; trailerDiag('preview', cur, code, pstate()) }
+    /** It plays until it is pressed or left: near its end it goes back to the start rather than stopping. */
+    const again = () => { try { player?.seekTo?.(0, true); player?.playVideo?.() } catch { close() } }
     /** Shown once it has played for a moment AND the card has finished opening out, so the picture fades into a still box. */
     const live = () => {
       settling = null
@@ -1276,9 +1320,9 @@ function tilePreviews() {
           const ask = (f) => { try { return player[f]?.() ?? null } catch { return null } }
           previewNote('playing', id, { video: String(cur).slice(0, 24), state: pstate(), quality: ask('getPlaybackQuality'), time: ask('getCurrentTime'), duration: ask('getDuration'), loaded: ask('getVideoLoadedFraction'), ua: navigator.userAgent.slice(0, 200) })
         }, 3000)
-        // Put away a moment before the end, so the last thing seen is the trailer and not YouTube's replay mark.
+        // Back to the start a moment before the end, so the last thing seen is the trailer and not YouTube's replay mark.
         endWatch = setInterval(() => {
-          try { const d = player?.getDuration?.(), c = player?.getCurrentTime?.(); if (d > 0 && c > 0 && d - c < PREVIEW_END_TRIM_S) close() } catch { /* not ready */ }
+          try { const d = player?.getDuration?.(), c = player?.getCurrentTime?.(); if (d > 0 && c > 0 && d - c < PREVIEW_END_TRIM_S) again() } catch { /* not ready */ }
         }, 250)
       }, float ? 0 : Math.max(0, grownAt + PREVIEW_GROW_MS - Date.now()))
     }
@@ -1289,60 +1333,101 @@ function tilePreviews() {
         // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); if (mine === seq) sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
         // Playing: the card opens out now, and the picture is revealed once it has played for a moment, so YouTube's
-        // play/pause mark never shows (see ytSettled). Paused or ended: it is put away, so no mark is ever seen.
+        // play/pause mark never shows (see ytSettled). Ended: back to the start. Paused by something else: put away.
         onStateChange: (e) => {
           last = e.data
           if (mine !== seq) return
           if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
           if (e.data === 1) { if (!grownAt) { grownAt = Date.now(); if (!float) grow(t) } if (!playing) settling ??= ytSettled(player, () => last, live) }
-          else if (e.data === 0 || (e.data === 2 && playing)) close()
+          else if (e.data === 0) { if (playing) again(); else close() }
+          else if (e.data === 2 && playing) close()
         },
         onError: (e) => { say(e?.data); next() },
       } })
   }
   const tileOf = (e) => e.target?.closest?.('#app .tile')
-  if (hoverMouse.matches) {
-    document.addEventListener('mouseover', (e) => { const t = tileOf(e); if (t) arm(t); else if (tile && !e.target.closest?.('.pv-stage')) { tile = null; close() } })
-    document.addEventListener('mouseleave', () => { tile = null; close() })
+  /** Inside the open trailer: its tile, or the card it lifted out into. */
+  const onOpened = (target) => !!opened && (opened.contains(target) || !!stage?._wrap?.contains(target))
+
+  /* -- the hold itself: a finger, the mouse, or the remote's OK button -- */
+  /** The press in progress: its tile, where it started (a finger or the mouse), and how. */
+  let press = null
+  /** The tile whose hold has completed under a finger or the mouse: the click that letting go makes is not a press of it. */
+  let held = null
+  const endPress = () => { press = null }
+  /** Let go (or moved) before two seconds: no trailer. The click that follows, if any, opens the show as usual. */
+  const abandon = () => { if (press && !opened) close(); endPress() }
+  const startPress = (t, x, y, via) => {
+    held = null
+    if (onOpened(t)) { press = null; return } // pressing the open trailer: the click will open its page
+    press = { t, x, y, via, at: Date.now() }
+    if (!charge(t, () => { if (via !== 'key') held = t; endPress() })) press = null
   }
-  if (isTv) {
-    document.addEventListener('focusin', (e) => { const t = tileOf(e); if (t) arm(t); else { tile = null; close() } })
-  }
-  const busy = () => stage || timer || glow
-  for (const ev of ['keydown', 'wheel', 'touchstart', 'pointerdown']) document.addEventListener(ev, () => { if (busy()) { const t = tile; close(); tile = null; if (ev === 'keydown' && isTv && t) setTimeout(() => { if (document.activeElement === t) arm(t) }, 0) } }, { passive: true })
-  // Only once there is a player: moving the remote's highlight to another row scrolls the page, and that must not put out
-  // the light it has just lit.
-  addEventListener('scroll', () => { if (stage) { tile = null; close() } }, { passive: true })
-  addEventListener('hashchange', () => { tile = null; close() })
-  document.addEventListener('visibilitychange', () => { if (document.hidden && busy()) { tile = null; close() } })
-  // A phone has no hover and no focus to rest on: pressing and holding a show lights it up, the light gathers, and its
-  // trailer plays in the row, as resting on it does on the TV. Moving the finger first is a scroll, not a hold. The tap that
-  // ends a hold does not open the show, and the next touch anywhere (or a scroll) puts the trailer away, through the
-  // listeners above.
-  if (!isTv) {
-    let press = null, held = null
-    const cancel = () => { if (press) { clearTimeout(press.timer); press = null } }
-    const fire = (t) => { cancel(); held = t; try { navigator.vibrate?.(12) } catch { /* not offered */ } arm(t, PREVIEW_HOLD_CHARGE_MS, true) }
-    document.addEventListener('touchstart', (e) => {
-      cancel(); held = null
-      const t = e.touches.length === 1 ? tileOf(e) : null
-      if (!t) return
-      const { clientX: x, clientY: y } = e.touches[0]
-      press = { t, x, y, at: Date.now(), timer: setTimeout(() => fire(t), PREVIEW_HOLD_MS) }
-    }, { passive: true })
-    document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (press && p && Math.hypot(p.clientX - press.x, p.clientY - press.y) > 10) cancel() }, { passive: true })
-    document.addEventListener('touchend', cancel, { passive: true })
-    // A real phone takes a held finger over for its own long-press (Android's is 400 ms, before this hold's 450) and cancels
-    // the touch: a finger that has not moved and has been down that long is a hold, so the lead-up starts now rather than
-    // never. A cancel that early in a touch is something else (a second finger, the system) and is not a hold.
-    document.addEventListener('touchcancel', () => { const p = press; if (p && Date.now() - p.at >= 250 && p.t.isConnected) fire(p.t); else { cancel(); held = null } }, { passive: true })
-    // Nor is a held show something to drag: that drag is one of the things that cancels the touch.
-    document.addEventListener('dragstart', (e) => { if (tileOf(e)) e.preventDefault() })
-    // Captured on the document, so neither the link nor a tile's own onclick sees the click that ends the hold.
-    document.addEventListener('click', (e) => { if (held && held.contains(e.target)) { e.preventDefault(); e.stopPropagation() } held = null }, true)
-    // Android's long-press menu for a link ("Open in new tab") would cover the trailer.
-    document.addEventListener('contextmenu', (e) => { if (held || press || (e.pointerType !== 'mouse' && tileOf(e))) e.preventDefault() })
-  }
+  const moved = (x, y) => { if (press && press.via !== 'key' && Math.hypot(x - press.x, y - press.y) > 10) abandon() }
+
+  // A finger.
+  document.addEventListener('touchstart', (e) => {
+    const t = e.touches.length === 1 ? tileOf(e) : null
+    if (t) { const { clientX: x, clientY: y } = e.touches[0]; startPress(t, x, y, 'touch') }
+    else { abandon(); held = null; if (opened && !onOpened(e.target)) close() }
+  }, { passive: true })
+  document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (p) moved(p.clientX, p.clientY) }, { passive: true })
+  document.addEventListener('touchend', () => { if (press?.via === 'touch') abandon() }, { passive: true })
+  // A real phone takes a held finger over for its own long-press (Android's is 400 ms) and cancels the touch: a finger that
+  // has not moved and has been down that long is a hold, so it carries on to the trailer. A cancel that early in a touch is
+  // something else (a second finger, the system) and is not a hold.
+  document.addEventListener('touchcancel', () => { if (press?.via === 'touch' && Date.now() - press.at < 250) abandon() }, { passive: true })
+  // The mouse (a finger also makes pointer events, handled above as touches).
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') return
+    const t = e.button === 0 ? tileOf(e) : null
+    if (t) startPress(t, e.clientX, e.clientY, 'mouse')
+    else { abandon(); if (opened && !onOpened(e.target)) close() }
+  })
+  document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') moved(e.clientX, e.clientY) }, { passive: true })
+  document.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse' && press?.via === 'mouse') abandon() })
+  // Captured on the document, so neither the link nor a tile's own onclick sees the click that ends a hold -- and a press of
+  // the open trailer opens the show's page (a Continue Watching card would otherwise start the episode).
+  document.addEventListener('click', (e) => {
+    if (held) { held = null; e.preventDefault(); e.stopPropagation(); return }
+    if (opened && opened.contains(e.target)) { e.preventDefault(); e.stopPropagation(); toShow(opened) }
+  }, true)
+  // A held show is not something to drag, nor to open the long-press menu for ("Open in new tab" would cover the trailer).
+  document.addEventListener('dragstart', (e) => { if (tileOf(e)) e.preventDefault() })
+  document.addEventListener('contextmenu', (e) => { if (held || press || opened || (e.pointerType !== 'mouse' && tileOf(e))) e.preventDefault() })
+
+  // The remote: OK held on a show. Its press would open the show on the way down, so that is held back, and given back on
+  // the way up if it was let go before two seconds. OK on the open trailer opens the show's page.
+  const isOk = (e) => e.key === 'Enter' || e.key === 'Select' || e.keyCode === 23
+  document.addEventListener('keydown', (e) => {
+    const t = isOk(e) && !e.altKey && !e.ctrlKey && !e.metaKey ? e.target?.closest?.('#app .tile') : null
+    if (t && e.target === t) {
+      if (opened === t) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) toShow(t); return }
+      if (press?.via === 'key' && press.t === t) { e.preventDefault(); return } // the remote repeating a held button
+      if (!e.repeat && holdable(t)) { e.preventDefault(); startPress(t, 0, 0, 'key'); return }
+      return
+    }
+    // Back puts the open trailer away and stays on the page; any other key is going somewhere else.
+    if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && (opened || stage)) { e.preventDefault(); e.stopPropagation(); endPress(); close(); return }
+    if (press?.via === 'key') abandon()
+    if (opened || glow || stage) close()
+  }, true)
+  document.addEventListener('keyup', (e) => {
+    if (!isOk(e) || press?.via !== 'key') return
+    const t = press.t
+    e.preventDefault()
+    abandon()
+    if (t.isConnected) t.click()
+  }, true)
+  // The highlight moving to anything else is going somewhere else, too.
+  document.addEventListener('focusin', (e) => { if ((opened || press) && e.target !== (opened ?? press?.t)) { endPress(); close() } })
+
+  previewBack = () => { if (!opened && !stage) return false; endPress(); close(); return true }
+  addEventListener('wheel', () => { if (opened || stage) close() }, { passive: true })
+  // Only once there is a player: moving the remote's highlight to another row scrolls the page.
+  addEventListener('scroll', () => { if (stage && !stage._wrap) close() }, { passive: true })
+  addEventListener('hashchange', () => { endPress(); close() })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { endPress(); close() } })
 }
 tilePreviews()
 
@@ -5023,7 +5108,7 @@ function profileView() {
       <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${AV_TONES[id][0]}" title="${AV_TONES[id][0]}">${avMark(id, me.name)}</button>`).join('')}</div>
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Your initial, in the colour you pick, is how you appear beside your name and on “Who’s watching?”.</p>
       <h2 class="sec">On this device</h2>
-      <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you rest on a show for a few seconds (on a phone, press and hold it). They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you press and hold a show for two seconds. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       ${(() => { const n = Object.values(store.get('autoskip', {})).filter((x) => x === 1).length; return n ? `<div class="prefrow" id="pautoskip"><span><b>Skipping intros</b><span class="dim"> automatically for ${n} show${n === 1 ? '' : 's'} on this device.</span></span><button class="btn" id="pautostop" type="button">Stop</button></div>` : '' })()}
       <h2 class="sec">Name</h2>
