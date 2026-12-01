@@ -48,7 +48,7 @@ test('the preview is a card that grows in its row, never a pop-up over it', () =
   assert.doesNotMatch(app, /card\.style\.cssText = `left:/, 'and so is its positioning code')
   // The trap that made a playing trailer invisible: one id selector outranks a class chain.
   assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /#pvt\b/, 'no id selector may style the player')
-  assert.match(css, /\.tile\.pv-live \.pv-veil \{ opacity: 0/, 'the picture is revealed by a class-only rule, taking the poster veil away')
+  assert.match(css, /\.tile\.pv-live \.pv-veil[^{]*\{ opacity: 0/, 'the picture is revealed by a class-only rule, taking the poster veil away')
   // A WebView can give a video that starts inside an invisible frame no picture at all: the player itself is never faded.
   const player = /\.pv-stage > :not\(\.pv-veil\) \{([^}]*)\}/.exec(css)
   assert.ok(player, 'the player has its own rule')

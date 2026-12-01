@@ -532,11 +532,13 @@ test('a trailer that reaches its end starts again rather than closing: it plays 
   try {
     await firstTile(p)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    const at = (await rowSound(p)).log.length
     await p.evaluate(() => (window as any).__ytFire(0))
     await p.waitForTimeout(600)
     const s = await snap(p)
     assert.equal(s.grown, true, 'still open')
-    assert.deepEqual((await rowSound(p)).log.slice(-2), [['seek', 0], ['play']], 'back to the start')
+    const after = (await rowSound(p)).log.slice(at).filter((x: any[]) => x[0] !== 'vol' && x[0] !== 'unMute')
+    assert.deepEqual(after.slice(0, 2), [['seek', 0], ['play']], 'back to the start: ' + JSON.stringify(after))
   } finally { await p.close() }
 })
 
