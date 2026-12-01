@@ -1115,6 +1115,9 @@ function revealGrown(t) {
   }, PREVIEW_GROW_MS + 40)
 }
 const hoverMouse = matchMedia('(hover: hover) and (pointer: fine)')
+/** On a phone the trailer does not grow inside its row: a 357 px card in a grid of 134 px posters wrapped onto a line of its
+    own (or past the screen's edge), so it lifts out instead and plays in a card centred on the screen. */
+const pvFloatMq = matchMedia('(max-width: 640px)')
 /** Trailer ids per show, asked for once a page load: the lead-up asks ahead, so the player can be made the moment it ends. */
 const trailerIds = new Map()
 const trailerIdsOf = (id) => {
@@ -1147,7 +1150,8 @@ function tilePreviews() {
       oldStage.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
       oldStage.classList.add('pv-gone')
       if (wasLive) oldSound?.down(TRAILER_SOUND_OUT_MS); else oldSound?.cancel()
-      setTimeout(() => { oldSound?.cancel(); try { oldPlayer?.destroy?.() } catch { /* already gone */ } oldStage.remove() }, TRAILER_SOUND_OUT_MS + 80)
+      oldStage._wrap?.classList.add('pv-gone')
+      setTimeout(() => { oldSound?.cancel(); try { oldPlayer?.destroy?.() } catch { /* already gone */ } (oldStage._wrap ?? oldStage).remove() }, TRAILER_SOUND_OUT_MS + 80)
     } else try { oldPlayer?.destroy?.() } catch { /* already gone */ }
     if (playing) { playing = false; trailerStopped(); document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: false } })) }
     const t = tile
@@ -1235,9 +1239,18 @@ function tilePreviews() {
     // fades away once the trailer is moving (and back, on the way out).
     stage.innerHTML = '<span id="pvt"></span><span class="pv-veil"></span>'
     const art = $('img', poster), veil = $('.pv-veil', stage)
-    if (art?.currentSrc || art?.src) veil.style.backgroundImage = `url("${String(art.currentSrc || art.src).replace(/"/g, '%22')}")`
+    const float = !isTv && pvFloatMq.matches
+    const artUrl = art?.currentSrc || art?.src ? `url("${String(art.currentSrc || art.src).replace(/"/g, '%22')}")` : ''
+    // Lifted out on a phone, the box is 16:9 from the start, so the trailer's own still covers it (the poster under it if that fails).
+    if (float) veil.style.backgroundImage = [`url("/api/art/${id}/trailer")`, artUrl].filter(Boolean).join(', ')
+    else if (artUrl) veil.style.backgroundImage = artUrl
     else veil.style.background = getComputedStyle(poster).background
-    poster.append(stage)
+    if (float) {
+      // Its own layer on the page, not inside the poster: a transformed ancestor would pin a fixed box to the tile, not the screen.
+      const wrap = document.createElement('div'); wrap.className = 'pv-float'; wrap.setAttribute('aria-hidden', 'true')
+      wrap.append(stage); stage._wrap = wrap; document.body.append(wrap)
+    } else poster.append(stage)
+    const myStage = stage
     let n = 0, cur = ids[0], last = null, said = false, grownAt = 0
     /** The player's own answer to "what were you doing", else the last state it reported. */
     const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
@@ -1252,7 +1265,7 @@ function tilePreviews() {
       showT = setTimeout(() => {
         showT = null
         if (mine !== seq) return
-        playing = true; t.classList.add('pv-live'); popGlow(); trailerStarted()
+        playing = true; t.classList.add('pv-live'); myStage.classList.add('pv-live'); myStage._wrap?.classList.add('pv-live'); popGlow(); trailerStarted()
         // The sound swells in under the picture as it fades up, and the billboard's trailer steps aside meanwhile.
         sound?.up()
         document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: true } }))
@@ -1267,7 +1280,7 @@ function tilePreviews() {
         endWatch = setInterval(() => {
           try { const d = player?.getDuration?.(), c = player?.getCurrentTime?.(); if (d > 0 && c > 0 && d - c < PREVIEW_END_TRIM_S) close() } catch { /* not ready */ }
         }, 250)
-      }, Math.max(0, grownAt + PREVIEW_GROW_MS - Date.now()))
+      }, float ? 0 : Math.max(0, grownAt + PREVIEW_GROW_MS - Date.now()))
     }
     giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
     player = new YT.Player('pvt', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
@@ -1281,7 +1294,7 @@ function tilePreviews() {
           last = e.data
           if (mine !== seq) return
           if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
-          if (e.data === 1) { if (!grownAt) { grownAt = Date.now(); grow(t) } if (!playing) settling ??= ytSettled(player, () => last, live) }
+          if (e.data === 1) { if (!grownAt) { grownAt = Date.now(); if (!float) grow(t) } if (!playing) settling ??= ytSettled(player, () => last, live) }
           else if (e.data === 0 || (e.data === 2 && playing)) close()
         },
         onError: (e) => { say(e?.data); next() },

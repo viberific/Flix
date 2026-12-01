@@ -1614,3 +1614,33 @@ test('that order is remade only when the catalogue moves, not on every two-secon
   releasesChanged()
   assert.equal(latestBySeries().get(501), 500)
 })
+
+test('a trailer found by search or pasted on BTN is kept only when its title is this show\'s trailer', async () => {
+  const { trailerTitleFits: fits, bareName } = await import('../src/details.ts')
+  assert.equal(bareName('Doctor Who (2005)'), 'Doctor Who')
+  assert.equal(bareName('The Office (US)'), 'The Office')
+  assert.ok(fits('Severance — Official Trailer | Apple TV+', 'Severance', 2022))
+  assert.ok(fits('Succession Season 4 | Official Trailer | HBO', 'Succession', 2018))
+  assert.ok(fits('DARK | Official Trailer | Netflix', 'Dark', 2017))
+  assert.ok(fits('Shōgun | Official Trailer | FX', 'Shogun (2024)', 2024))
+  assert.ok(!fits('Dark Matter — Official Trailer | Apple TV+', 'Dark', 2017), 'another show whose name starts the same')
+  assert.ok(!fits('Office Space - Trailer', 'The Office (US)', 2005))
+  assert.ok(!fits('Doctor Who Season 1 Trailer (1963)', 'Doctor Who (2005)', 2005), 'an older show of the same name')
+  assert.ok(!fits('Industry Season 3 Trailer Reaction', 'Industry', 2020), 'a reaction, not the trailer')
+  assert.ok(!fits('Industry Season 3 | Episode 1 Clip', 'Industry', 2020), 'not a trailer at all')
+})
+
+test('when two shows share a name, a trailer has to say which one it is', async () => {
+  const { trailerTitleFits: fits } = await import('../src/details.ts')
+  const bbc = { year: 2019, ended: 2023, country: 'GB', network: 'BBC One', ambiguous: true }
+  const cbs = { year: 2021, ended: null, country: 'US', network: 'CBS', ambiguous: true }
+  assert.ok(fits('Ghosts | Trailer - BBC', 'Ghosts (UK)', bbc), 'names its network')
+  assert.ok(fits('Ghosts Series 2 Trailer 2020', 'Ghosts (UK)', bbc), 'names a year it ran')
+  assert.ok(!fits('Ghosts | Official Trailer | CBS', 'Ghosts (UK)', bbc), 'names the other show\'s network')
+  assert.ok(!fits('Ghosts (US) Official Trailer', 'Ghosts (UK)', bbc), 'names the other show\'s country')
+  assert.ok(!fits('Ghosts Official Trailer', 'Ghosts (UK)', bbc), 'says nothing of which Ghosts it is')
+  assert.ok(fits('Ghosts: Join Us Season 3 Trailer | CBS', 'Ghosts (US)', cbs), '"Us" in a subtitle is not a country')
+  assert.ok(!fits('Ghosts | Trailer - BBC', 'Ghosts (US)', cbs))
+  assert.ok(fits('Sky Rojo | Official Trailer | Netflix', 'Sky Rojo', { year: 2021, network: 'Netflix', ambiguous: true }), 'its own name does not name Sky')
+  assert.ok(fits('Severance — Official Trailer | Apple TV+', 'Severance', { year: 2022, country: 'US', network: 'Apple TV+' }), 'a name only one show has needs no more')
+})

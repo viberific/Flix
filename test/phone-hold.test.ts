@@ -123,24 +123,26 @@ async function finger(p: Page, at: { x: number; y: number }, holdMs: number, mov
 const state = (p: Page) => p.evaluate(() => ({
   hash: location.hash,
   grown: !!document.querySelector('#app .tile.pv-grow'),
+  lifted: !!document.querySelector('.pv-float:not(.pv-gone) > .pv-stage'),
   live: !!document.querySelector('#app .tile.pv-live'),
   players: ((window as any).__ytLog || []).filter((x: any) => x.id === 'pvt').length,
   errs: (window as any).__errs,
 }))
 
-test('pressing and holding a show plays its trailer in the row, and does not open the show', { skip }, async () => {
+test('pressing and holding a show lifts its trailer out to the middle of the screen, and does not open the show', { skip }, async () => {
   const p = await page()
   try {
     const before = (await state(p)).hash
     await finger(p, await spot(p), 700)
     await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 5000 })
     const s = await state(p)
-    assert.ok(s.grown && s.live, 'the tile grew and its trailer is playing: ' + JSON.stringify(s))
+    assert.ok(s.lifted && s.live, 'the trailer lifted out and is playing: ' + JSON.stringify(s))
+    assert.equal(s.grown, false, 'the tile does not grow in its row on a phone (it wrapped onto a line of its own in a grid)')
     assert.equal(s.hash, before, 'letting go after a hold is not a tap: the show did not open')
     assert.deepEqual(s.errs, [])
     // The next touch puts it away, as any touch does.
     await finger(p, { x: 20, y: 20 }, 50)
-    assert.equal((await state(p)).grown, false, 'a touch elsewhere puts the trailer away')
+    assert.equal((await state(p)).lifted, false, 'a touch elsewhere puts the trailer away')
   } finally { await p.context().close() }
 })
 
@@ -188,14 +190,15 @@ test('a hold the phone itself cancels (its own long-press, or a drag of the pict
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
     await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 5000 })
     const s = await state(p)
-    assert.ok(s.grown && s.live, 'the trailer plays: ' + JSON.stringify(s))
+    assert.ok(s.lifted && s.live, 'the trailer plays: ' + JSON.stringify(s))
     assert.equal(s.hash, before, 'and the show did not open')
-    // On a phone the 16:9 box is as tall as the 134 x 201 poster, so it fits on the screen.
-    await p.waitForTimeout(500)
-    const size = await p.evaluate(() => { const t = document.querySelector('#app .tile.pv-grow') as HTMLElement; return { w: t.offsetWidth, h: (t.querySelector('.poster') as HTMLElement).offsetHeight, vw: innerWidth } })
-    assert.equal(size.w, 357, 'grown on a phone: ' + JSON.stringify(size))
-    assert.ok(size.w < size.vw, 'narrower than the screen')
-    assert.ok(Math.abs(size.h - 201) <= 1, 'as tall as the poster was: ' + JSON.stringify(size))
+    // On a phone the trailer is a 16:9 card centred on the screen both ways, with a gutter either side, wherever the poster was.
+    await p.waitForTimeout(600)
+    const box = await p.evaluate(() => { const b = document.querySelector('.pv-float > .pv-stage')!.getBoundingClientRect(); return { l: b.left, t: b.top, w: b.width, h: b.height, vw: innerWidth, vh: innerHeight } })
+    assert.ok(Math.abs(box.l + box.w / 2 - box.vw / 2) <= 1, 'centred across: ' + JSON.stringify(box))
+    assert.ok(Math.abs(box.t + box.h / 2 - box.vh / 2) <= 1, 'centred up and down: ' + JSON.stringify(box))
+    assert.ok(Math.abs(box.w / box.h - 16 / 9) < 0.02, '16:9: ' + JSON.stringify(box))
+    assert.ok(box.w <= box.vw - 32 + 1, 'a 16 px gutter either side: ' + JSON.stringify(box))
   } finally { await p.context().close() }
 })
 

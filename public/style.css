@@ -1447,8 +1447,18 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    played for a moment (see ytSettled); the veil then eases away as the glow bursts, and on leaving eases back while the
    card starts to come back, and the player is torn down only once it is covered. */
 .pv-veil { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 1; transition: opacity .25s ease; }
-.tile.pv-live .pv-veil { opacity: 0; transition: opacity .7s cubic-bezier(.45,0,.25,1) .1s; }
+.tile.pv-live .pv-veil, .pv-stage.pv-live .pv-veil { opacity: 0; transition: opacity .7s cubic-bezier(.45,0,.25,1) .1s; }
 .pv-stage.pv-gone .pv-veil { opacity: 1 !important; transition: opacity .38s cubic-bezier(.45,0,.55,1) !important; }
+/* On a phone the trailer lifts out of its row into a 16:9 card centred on the screen, both ways, over a dimmed page (app.js:
+   pvFloatMq). Grown in place it was wider than a grid's line and wrapped onto a line of its own, or ran off the side. The
+   veil holds the trailer's still until the picture moves; the box only ever scales, the player inside is never made invisible. */
+.pv-float { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,0); transition: background .35s ease; }
+.pv-float.pv-live { background: rgba(0,0,0,.72); }
+.pv-float.pv-gone { background: rgba(0,0,0,0); }
+.pv-float > .pv-stage { position: relative; inset: auto; --pv-w: 100%; width: min(100%, 640px); aspect-ratio: 16 / 9; border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.6); animation: pvLift .45s var(--pv-ease, ease) both; transition: transform .38s ease; }
+.pv-float.pv-gone > .pv-stage { transform: scale(.92); }
+@keyframes pvLift { from { transform: scale(.88); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .pv-float > .pv-stage { animation: none; } }
 /* ---------- the lead-up to a trailer ----------
    No numbers: a light gathers round the poster's edge, a ring of colour turning slowly with a soft halo behind it. It
    starts barely there and grows steadily brighter over the rest (--pv-rest, set from app.js: five seconds resting on a show,
