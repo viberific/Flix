@@ -856,10 +856,13 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: 0 0 0 3px var(--fg
   .fg-season > .fg-head { padding-left: 8px; }
   .fg .fg-eps { padding-left: 32px; padding-right: 8px; }
   .rm-size { display: none; } .fg-still { font-size: 11px; padding: 2px 7px; }
-  /* A show's two buttons go on their own line under its title, side by side, so the title keeps the full width. */
-  .fg-show-head { flex-wrap: wrap; row-gap: 2px; }
-  .fg-show-head > .fg-toggle { flex-basis: 100%; }
-  .fg-show-head > .fg-act { padding-left: 58px; }
+  /* One row per show: its buttons are bins beside the title (Delete show's outlined red), and its size moves in under
+     the title next to the badges, instead of the size and buttons taking a second row of their own. A pressed Remove
+     watched still says what it will do. */
+  .fg-show-head > .fg-toggle { flex: 1 1 0; }
+  .fg-show-head > .fg-size { display: none; }
+  .fg-show-head .rm-btn:not(.danger) span { display: none; }
+  .fg-show-head .rm-btn:not(.danger) { width: 34px; height: 34px; padding: 0; justify-content: center; }
   /* A season's Remove watched is the bin alone until it is pressed, then it says what it will do. */
   .fg-season .fg-act .rm-btn:not(.danger) span { display: none; } .fg-season .fg-act .rm-btn:not(.danger) { width: 32px; padding: 0; justify-content: center; }
 }
@@ -1168,6 +1171,9 @@ video::-webkit-media-controls-start-playback-button, video::-webkit-media-contro
 .st-hint { margin: 0 0 10px; max-width: 66ch; }
 .st-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
 .st-badges .badge { font-size: 11.5px; padding: 1px 8px; }
+.st-badges { align-items: center; }
+.st-badges .fg-size-in { display: none; font-size: 12px; }
+@media (max-width: 560px) { .st-badges .fg-size-in { display: inline; } }
 .fg-size { flex: none; font-variant-numeric: tabular-nums; color: var(--dim); font-size: 13px; white-space: nowrap; }
 .fg-gap { flex: none; width: 36px; }
 .fg-ep .badge { flex: none; font-size: 11.5px; padding: 1px 8px; }

@@ -4235,7 +4235,7 @@ function downloadsPanel(data, root) {
       const k = gKey(g, null), open = openShows.has(k)
       return `<li class="fg-show${open ? ' open' : ''}"><div class="fg-head fg-show-head">
           <button class="fg-toggle" data-gexp="${esc(k)}" data-level="show" aria-expanded="${open}">${chev}${tposter(g.seriesId)}<span class="fg-txt"><b>${esc(g.series)}</b><span class="dim sm">${meta([gb(g.size), `${g.seasons.length} season${g.seasons.length === 1 ? '' : 's'}`, eps(g.episodes), `${g.watched} watched`])}</span>${g.still.length ? `<span class="dim sm">${g.still.length} more still seeding</span>` : ''}</span></button>
-          <span class="fg-act">${g.watched ? gdel(g, null, g.watched, g.watchedSize, 'Remove watched') : ''}<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.series)}" data-count="${g.episodes}" data-still="${g.still.length}" data-size="${gb(g.size)}" data-unwatched="${g.episodes - g.watched}">${trash}<span>Delete show</span></button></span></div>
+          <span class="fg-act">${g.watched ? gdel(g, null, g.watched, g.watchedSize, 'Remove watched') : ''}<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.series)}" data-count="${g.episodes}" data-still="${g.still.length}" data-size="${gb(g.size)}" data-unwatched="${g.episodes - g.watched}" title="Delete every episode of ${esc(g.series)}" aria-label="Delete show ${esc(g.series)}">${trash}<span>Delete show</span></button></span></div>
         ${open ? `<ul class="fg-seasons">${g.seasons.map((s) => seasonRow(g, s)).join('')}</ul>` : ''}</li>`
     }
     // ---- Shows on the server, by where each one stands: watched? seeded? -------------------------------------------------------
@@ -4281,7 +4281,7 @@ function downloadsPanel(data, root) {
     }
     const delShow = (g) => {
       const done = g.items.filter((i) => (i.x.left ?? 0) === 0 && i.x.seedMet), total = g.items.reduce((n, i) => n + i.held, 0)
-      return `<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${g.items.length - done.length}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete every episode of ${esc(g.name)}">${trash}<span>Delete show</span></button>`
+      return `<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${g.items.length - done.length}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete every episode of ${esc(g.name)}" aria-label="Delete show ${esc(g.name)}">${trash}<span>Delete show</span></button>`
     }
     const stRow = (g) => {
       const k = 'st|' + g.key, open = openStatus.has(k)
@@ -4289,7 +4289,7 @@ function downloadsPanel(data, root) {
       const sorted = [...g.items].sort((a, b) => ORDER.indexOf(a.c) - ORDER.indexOf(b.c) || b.held - a.held || epLabel(a.x).localeCompare(epLabel(b.x), undefined, { numeric: true }))
       const size = shownSize(g)
       return `<li class="fg-show${open ? ' open' : ''}"><div class="fg-head fg-show-head">
-          <button class="fg-toggle" data-gexp="${esc(k)}" data-level="status" aria-expanded="${open}">${chev}${tposter(g.seriesId)}<span class="fg-txt"><b>${esc(g.name)}</b><span class="st-badges">${badges}</span></span></button>
+          <button class="fg-toggle" data-gexp="${esc(k)}" data-level="status" aria-expanded="${open}">${chev}${tposter(g.seriesId)}<span class="fg-txt"><b>${esc(g.name)}</b><span class="st-badges">${badges}<span class="fg-size fg-size-in">${gb(size)}</span></span></span></button>
           <span class="fg-size">${gb(size)}</span>
           <span class="fg-act">${g.n.both && g.seriesId != null ? gdel({ seriesId: g.seriesId }, null, g.n.both, g.size.both, 'Remove watched') : ''}${g.seriesId != null ? delShow(g) : ''}</span></div>
         ${open ? `<ul class="fg-eps">${sorted.map(rowOf).join('')}</ul>` : ''}</li>`
