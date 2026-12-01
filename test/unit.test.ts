@@ -1629,3 +1629,18 @@ test('a trailer found by search or pasted on BTN is kept only when its title is 
   assert.ok(!fits('Industry Season 3 Trailer Reaction', 'Industry', 2020), 'a reaction, not the trailer')
   assert.ok(!fits('Industry Season 3 | Episode 1 Clip', 'Industry', 2020), 'not a trailer at all')
 })
+
+test('when two shows share a name, a trailer has to say which one it is', async () => {
+  const { trailerTitleFits: fits } = await import('../src/details.ts')
+  const bbc = { year: 2019, ended: 2023, country: 'GB', network: 'BBC One', ambiguous: true }
+  const cbs = { year: 2021, ended: null, country: 'US', network: 'CBS', ambiguous: true }
+  assert.ok(fits('Ghosts | Trailer - BBC', 'Ghosts (UK)', bbc), 'names its network')
+  assert.ok(fits('Ghosts Series 2 Trailer 2020', 'Ghosts (UK)', bbc), 'names a year it ran')
+  assert.ok(!fits('Ghosts | Official Trailer | CBS', 'Ghosts (UK)', bbc), 'names the other show\'s network')
+  assert.ok(!fits('Ghosts (US) Official Trailer', 'Ghosts (UK)', bbc), 'names the other show\'s country')
+  assert.ok(!fits('Ghosts Official Trailer', 'Ghosts (UK)', bbc), 'says nothing of which Ghosts it is')
+  assert.ok(fits('Ghosts: Join Us Season 3 Trailer | CBS', 'Ghosts (US)', cbs), '"Us" in a subtitle is not a country')
+  assert.ok(!fits('Ghosts | Trailer - BBC', 'Ghosts (US)', cbs))
+  assert.ok(fits('Sky Rojo | Official Trailer | Netflix', 'Sky Rojo', { year: 2021, network: 'Netflix', ambiguous: true }), 'its own name does not name Sky')
+  assert.ok(fits('Severance — Official Trailer | Apple TV+', 'Severance', { year: 2022, country: 'US', network: 'Apple TV+' }), 'a name only one show has needs no more')
+})
