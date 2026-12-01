@@ -947,10 +947,10 @@ function trailerDiag(where, videoId, code, state) {
  * player script did not load), and 'playing' the first time one really does play.
  */
 const previewNoted = new Set()
-function previewNote(why, show) {
+function previewNote(why, show, more = {}) {
   if (previewNoted.has(why)) return
   previewNoted.add(why)
-  try { api('/api/diag/client', { kind: 'trailer', area: 'trailer', ctx: { where: 'preview', why, show: Number(show) || null, tv: isTv } }).catch(() => {}) } catch { /* logging must never break the page */ }
+  try { api('/api/diag/client', { kind: 'trailer', area: 'trailer', ctx: { where: 'preview', why, show: Number(show) || null, tv: isTv, ...more } }).catch(() => {}) } catch { /* logging must never break the page */ }
 }
 /**
  * A few seconds after the billboard has been on screen, the show's trailer fades in behind the title -- muted, no controls,
@@ -968,7 +968,7 @@ function heroTrailer(hero, seriesId) {
       got as far as reporting one has no getPlayerState to ask. */
   const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
   const say = (code) => { if (said) return; said = true; trailerDiag('billboard', cur, code, pstate()) }
-  const fade = (on) => box?.classList.toggle('on', on)
+  const fade = (on) => { box?.classList.toggle('on', on); hero.classList.toggle('tr-on', !!(on && box)) }
   async function start() {
     if (dead || document.hidden) return
     let ids
@@ -978,7 +978,10 @@ function heroTrailer(hero, seriesId) {
     if (dead) return
     box = document.createElement('div'); box.className = 'hero-tr'; box.setAttribute('aria-hidden', 'true')
     box.innerHTML = '<div id="htp"></div>'
-    $('.bd', hero)?.after(box)
+    // Under the backdrop, at full opacity: the backdrop is what fades away when the trailer is moving (style.css), because a
+    // WebView can give a video that starts inside an invisible frame no picture at all (see the row trailers' veil).
+    const bd = $('.bd', hero)
+    if (bd) bd.before(box); else hero.prepend(box)
     let n = 0
     cur = ids[0]
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; player.loadVideoById({ videoId: ids[n] }) } else gone() }
@@ -1003,7 +1006,7 @@ function heroTrailer(hero, seriesId) {
     watch = setTimeout(() => { if (!shown) { say(null); gone() } }, 15000)
   }
   const onVis = () => { try { document.hidden ? player?.pauseVideo?.() : visible && player?.playVideo?.() } catch { /* not ready */ } }
-  function gone() { settling?.(); settling = null; clearTimeout(watch); watch = null; if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
+  function gone() { settling?.(); settling = null; clearTimeout(watch); watch = null; hero.classList.remove('tr-on'); if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
   return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); gone() }
 }
 
@@ -1154,7 +1157,14 @@ function tilePreviews() {
     // moving: a trailer that never starts (refused, blocked, a codec the set cannot play) leaves nothing but the light
     // going out -- never a card blown up to 16:9 around a still.
     stage = document.createElement('span'); stage.className = 'pv-stage'; stage.setAttribute('aria-hidden', 'true')
-    stage.innerHTML = '<span id="pvt"></span>'
+    // The player itself is never invisible: a WebView can leave a video that started playing inside an opacity-0 frame with no
+    // picture layer at all, so YouTube's clock runs and reports "playing" while its cover image is all that is ever drawn --
+    // which is what the television showed. Instead a veil with the poster's own picture lies over the player and is what
+    // fades away once the trailer is moving (and back, on the way out).
+    stage.innerHTML = '<span id="pvt"></span><span class="pv-veil"></span>'
+    const art = $('img', poster), veil = $('.pv-veil', stage)
+    if (art?.currentSrc || art?.src) veil.style.backgroundImage = `url("${String(art.currentSrc || art.src).replace(/"/g, '%22')}")`
+    else veil.style.background = getComputedStyle(poster).background
     poster.append(stage)
     let n = 0, cur = ids[0], last = null, said = false, grownAt = 0
     /** The player's own answer to "what were you doing", else the last state it reported. */
@@ -1170,7 +1180,14 @@ function tilePreviews() {
       showT = setTimeout(() => {
         showT = null
         if (mine !== seq) return
-        playing = true; t.classList.add('pv-live'); popGlow(); trailerStarted(); previewNote('playing', id)
+        playing = true; t.classList.add('pv-live'); popGlow(); trailerStarted()
+        // What YouTube says it is doing a few seconds in, the first time on this page: a trailer that "plays" without a
+        // picture reads as the quality it chose, its clock and how much it has loaded, rather than as nothing at all.
+        setTimeout(() => {
+          if (mine !== seq || !player) return
+          const ask = (f) => { try { return player[f]?.() ?? null } catch { return null } }
+          previewNote('playing', id, { video: String(cur).slice(0, 24), state: pstate(), quality: ask('getPlaybackQuality'), time: ask('getCurrentTime'), duration: ask('getDuration'), loaded: ask('getVideoLoadedFraction'), ua: navigator.userAgent.slice(0, 200) })
+        }, 3000)
         // Put away a moment before the end, so the last thing seen is the trailer and not YouTube's replay mark.
         endWatch = setInterval(() => {
           try { const d = player?.getDuration?.(), c = player?.getCurrentTime?.(); if (d > 0 && c > 0 && d - c < PREVIEW_END_TRIM_S) close() } catch { /* not ready */ }

@@ -90,9 +90,11 @@ before(async () => {
 after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
 
 /** The home page on a television, with YouTube stubbed; `state` is what its player reports (-1: nothing ever plays). */
-async function page(state = 1, opts: { reducedMotion?: 'reduce'; init?: string } = {}): Promise<Page> {
+async function page(state = 1, opts: { reducedMotion?: 'reduce'; init?: string; hero?: boolean } = {}): Promise<Page> {
   const p = await browser!.newPage({ viewport: { width: 1280, height: 800 }, userAgent: UA, reducedMotion: opts.reducedMotion })
   await p.route('https://www.youtube.com/iframe_api', (r) => r.fulfill({ contentType: 'text/javascript', body: YT_STUB }))
+  // The billboard is drawn from `hero`; only the test about its trailer has one, so it never adds a second player to the others.
+  if (opts.hero) await p.route('**/api/home', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ...HOME, hero: tile(ID) }) }))
   await p.addInitScript({ content: `${opts.init ?? ''}; window.__ytState = ${state}; window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); addEventListener('unhandledrejection', (e) => window.__errs.push('rej:' + String((e.reason && e.reason.message) || e.reason)))` })
   await p.goto(base + '/')
   await p.waitForFunction(() => (document.querySelector('#app') as HTMLElement | null)?.innerHTML.trim().length! > 0, null, { timeout: 20_000 })
@@ -129,6 +131,7 @@ const snap = (p: Page) => p.evaluate(() => {
     stage: !!stage,
     ifrId: ifr?.id ?? null,
     ifrOpacity: ifr ? getComputedStyle(ifr).opacity : null,
+    veilOpacity: stage?.querySelector('.pv-veil') ? getComputedStyle(stage.querySelector('.pv-veil') as Element).opacity : null,
     errs: ((window as any).__errs || []).slice(-3),
     width: t?.offsetWidth ?? 0,
     height: t?.offsetHeight ?? 0,
@@ -241,6 +244,7 @@ test('the picture is really shown once the player is playing, and the poster is 
     await p.waitForTimeout(1100) // the picture fades in over .5s after a .35s wait for the card to open: snapped at once, it is still opacity 0
     const s = await snap(p)
     assert.equal(s.ifrOpacity, '1', 'the iframe is visible, not an invisible player behind a black stage')
+    assert.equal(s.veilOpacity, '0', 'and the poster veil over it has faded away')
     assert.ok(s.posterVisible, 'the artwork is still behind it')
   } finally { await p.close() }
 })
@@ -366,8 +370,11 @@ test('a television set to remove animations still plays the trailer, and the fir
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
     const s = await snap(p)
     assert.ok(s.grown && s.live, 'grown and playing')
-    await p.waitForTimeout(200)
-    assert.equal(diags.filter((d) => d?.ctx?.why === 'playing').length, 1, 'one line when a trailer really plays: ' + JSON.stringify(diags))
+    await p.waitForTimeout(3500) // it reports what YouTube says a few seconds in, not the instant it starts
+    const lines = diags.filter((d) => d?.ctx?.why === 'playing')
+    assert.equal(lines.length, 1, 'one line when a trailer really plays: ' + JSON.stringify(diags))
+    assert.equal(lines[0].ctx.video, 'vid1', 'naming the video')
+    assert.ok('quality' in lines[0].ctx && 'time' in lines[0].ctx && 'loaded' in lines[0].ctx, 'with what YouTube says it is doing')
   } finally { await p.close() }
 })
 
@@ -385,5 +392,33 @@ test('with the Profile switch off nothing is lit or grown, and the log says why 
     assert.equal(await p.evaluate(() => !!document.querySelector('.pv-glow')), false, 'no light either')
     const off = diags.filter((d) => d?.area === 'trailer' && d?.ctx?.why === 'off')
     assert.equal(off.length, 1, 'one line for the page, not one per show: ' + JSON.stringify(diags))
+  } finally { await p.close() }
+})
+
+test('the player is never made invisible while it starts: a veil with the poster lies over it instead', { skip }, async () => {
+  // A WebView can give a video that starts inside an opacity-0 frame no picture at all, while YouTube reports it playing.
+  const p = await page(-1)
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.querySelector('.pv-stage iframe'), null, { timeout: 12_000 })
+    const s = await snap(p)
+    assert.equal(s.ifrOpacity, '1', 'the player itself is fully opaque from the start')
+    assert.equal(s.veilOpacity, '1', 'covered by the veil until it plays')
+    assert.equal(s.grown, false, 'and the card has not opened out')
+    const bg = await p.evaluate(() => getComputedStyle(document.activeElement!.querySelector('.pv-veil')!).backgroundImage)
+    assert.match(bg, /\/api\/art\/501\/poster/, 'the veil is the poster itself')
+  } finally { await p.close() }
+})
+
+test('the billboard trailer plays under its backdrop at full opacity, and the backdrop is what fades away', { skip }, async () => {
+  const p = await page(1, { hero: true })
+  try {
+    await p.waitForFunction(() => !!document.querySelector('.hero.tr-on'), null, { timeout: 15_000 })
+    await p.waitForTimeout(1600) // the backdrop fades off over 1.4s
+    const s = await p.evaluate(() => {
+      const box = document.querySelector('.hero .hero-tr') as HTMLElement, bd = document.querySelector('.hero .bd') as HTMLElement
+      return { box: getComputedStyle(box).opacity, ifr: getComputedStyle(box.querySelector('iframe')!).opacity, bd: getComputedStyle(bd).opacity, under: !!(box.compareDocumentPosition(bd) & Node.DOCUMENT_POSITION_FOLLOWING) }
+    })
+    assert.deepEqual(s, { box: '1', ifr: '1', bd: '0', under: true })
   } finally { await p.close() }
 })
