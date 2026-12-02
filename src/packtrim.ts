@@ -20,9 +20,9 @@ import { stopOfflineFor } from './offline.ts'
  *
  * "Watched" is defined narrowly, because a wrong delete is not undoable. An episode in a pack is trimmable only when ALL hold:
  *  - the whole pack is on disk (nothing left to download) and BTN's seeding goal is met on it (never broken: see seedStatus);
- *  - nobody is partway through any episode of the pack right now (stopping the torrent could stall their playback). An episode
- *    that is only lined up or queued (Flix lines up the next one by itself at 60%) does not hold the pack: playing it later
- *    starts the torrent again;
+ *  - nobody is playing an episode of the pack right now, i.e. touched it in the last PRUNE_BUSY_SEC (stopping the torrent could
+ *    stall them). An episode only lined up, queued, or left partway days ago does not hold the pack: playing it later starts
+ *    the torrent again;
  *  - nobody is holding THIS episode (started, lined up or kept, and not since watched or let go);
  *  - somebody really watched THIS episode (watched_at on it: finished or marked watched). Letting an episode go
  *    (released_at) does not count as watching it, so an episode nobody watched is never trimmed;
@@ -33,7 +33,18 @@ import { stopOfflineFor } from './offline.ts'
  */
 
 export interface TrimFile { index: number; label: string; bytes: number }
-export interface TrimPlan { ok: boolean; why: string; files: TrimFile[] }
+export interface TrimPlan {
+  ok: boolean
+  why: string
+  files: TrimFile[]
+  /** Watched episodes that cannot go yet, each with the reason, so Settings can say why instead of showing nothing. */
+  skipped: { label: string; why: string }[]
+  /** Episodes already taken out of this pack. */
+  trimmed: string[]
+  /** How many episodes the pack has, and how many somebody has watched. */
+  episodes: number
+  watched: number
+}
 
 const two = (n: number) => String(n).padStart(2, '0')
 
@@ -47,44 +58,56 @@ function fileLabel(torrentId: number, idx: number, season: number | null): strin
 
 /** What can be trimmed from this pack right now, given the engine's state of it. `t` is the engine's view of the torrent. */
 export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time' | 'downloaded' | 'progress'>): Promise<TrimPlan> {
-  const no = (why: string): TrimPlan => ({ ok: false, why, files: [] })
+  const episodes = (db.prepare('SELECT COUNT(*) AS n FROM pack_files WHERE torrent_id = ?').get(torrentId) as { n: number }).n
+  const watched = (db.prepare('SELECT COUNT(DISTINCT file_index) AS n FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').get(torrentId) as { n: number }).n
+  const trimmedIdx = (db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ? ORDER BY file_index').all(torrentId) as { file_index: number }[]).map((r) => r.file_index)
+  const rel0 = db.prepare('SELECT season FROM releases WHERE torrent_id = ?').get(torrentId) as { season: number | null } | undefined
+  const trimmed = trimmedIdx.map((i) => fileLabel(torrentId, i, rel0?.season ?? null))
+  const no = (why: string): TrimPlan => ({ ok: false, why, files: [], skipped: [], trimmed, episodes, watched })
   const rel = db.prepare('SELECT is_pack, season, series_id FROM releases WHERE torrent_id = ?').get(torrentId) as { is_pack: number; season: number | null; series_id: number | null } | undefined
   const d = db.prepare("SELECT leaving_at, origin FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId) as { leaving_at: number | null; origin: string } | undefined
   if (!rel || !rel.is_pack || !d) return no('not a season pack that Flix holds')
   if (t.amount_left > 0 || t.progress < 1) return no('the pack is not fully downloaded yet')
-  if (!(t.downloaded > 0) || !seedStatus(t).met) return no('the pack has not finished seeding to BTN’s goal')
-  // Partway through an episode of this pack: a real position, not watched or let go, and not abandoned (abandonDays).
+  if (!seedStatus(t).met) return no('the pack has not met BTN’s seeding goal yet')
+  if (!watched) return no('nobody has watched an episode of it yet')
+  const since = now() - PRUNE_BUSY_SEC
+  // Playing an episode of this pack right now: stopping the torrent under them could stall the picture.
+  const playing = (db.prepare(`SELECT DISTINCT u.name FROM interests i JOIN users u ON u.id = i.user_id WHERE i.torrent_id = ?
+    AND i.watched_at IS NULL AND i.released_at IS NULL AND i.updated_at > ?`).all(torrentId, since) as { name: string }[]).map((r) => r.name)
+  if (playing.length) return no(`${playing.join(', ')} is watching an episode of it right now`)
   const cutoff = config.abandonDays > 0 ? now() - config.abandonDays * 86400 : -1
-  const partway = (db.prepare(`SELECT DISTINCT u.name FROM interests i JOIN users u ON u.id = i.user_id WHERE i.torrent_id = ?
-    AND i.watched_at IS NULL AND i.released_at IS NULL AND i.position > 30 AND i.updated_at > ?`).all(torrentId, cutoff) as { name: string }[]).map((r) => r.name)
-  if (partway.length) return no(`${partway.join(', ')} is partway through an episode of it`)
   // Somebody holding one particular episode: started it, had it lined up, or kept it, and not since watched or let go of it.
   const autoCutoff = now() - config.auto.expireDays * 86400
   const held = db.prepare(`SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND watched_at IS NULL AND released_at IS NULL
     AND updated_at > CASE WHEN auto = 1 THEN ? ELSE ? END`)
 
   const rating = rel.series_id != null ? getRating(rel.series_id).rating : 'Unrated'
-  const users = (db.prepare('SELECT id, is_admin, allowed_ratings FROM users').all() as { id: number; is_admin: number; allowed_ratings: string | null }[])
+  const users = (db.prepare('SELECT id, name, is_admin, allowed_ratings FROM users').all() as { id: number; name: string; is_admin: number; allowed_ratings: string | null }[])
     .filter((u) => canView({ is_admin: u.is_admin, allowed: parseAllowed(u.allowed_ratings) }, rating))
   const windowPassed = d.leaving_at != null && d.leaving_at <= now()
-  const already = new Set((db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ?').all(torrentId) as { file_index: number }[]).map((r) => r.file_index))
+  const already = new Set(trimmedIdx)
   const engine = await engineFiles(t.hash)
-  const since = now() - PRUNE_BUSY_SEC
-  const files: TrimFile[] = []
+  const files: TrimFile[] = [], skipped: TrimPlan['skipped'] = []
   const idxs = (db.prepare('SELECT DISTINCT file_index AS i FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').all(torrentId) as { i: number }[]).map((r) => r.i)
   for (const i of idxs) {
     if (already.has(i)) continue
+    const label = fileLabel(torrentId, i, rel.season)
+    const skip = (why: string) => { skipped.push({ label, why }) }
     const ef = engine.find((f) => f.index === i)
-    if (!ef || ef.progress < 0.999 || ef.size <= 0) continue
-    if (db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND updated_at > ?').get(torrentId, i, since)) continue
-    if (held.get(torrentId, i, autoCutoff, cutoff)) continue
+    if (!ef || ef.size <= 0) { skip('the download engine does not list this file'); continue }
+    if (ef.progress < 0.999) { skip('the file is not all on disk'); continue }
+    if (db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND updated_at > ?').get(torrentId, i, since)) { skip('watched in the last half hour'); continue }
+    if (held.get(torrentId, i, autoCutoff, cutoff)) { skip('somebody has it lined up to watch'); continue }
     // Everyone allowed to see it has watched or let go of this episode, unless the Leaving soon window already ran out.
     const done = db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)')
-    if (!windowPassed && users.some((u) => !done.get(u.id, torrentId, i))) continue
+    const missing = windowPassed ? [] : users.filter((u) => !done.get(u.id, torrentId, i)).map((u) => u.name)
+    if (missing.length) { skip(`not watched yet by ${missing.join(', ')}`); continue }
     files.push({ index: i, label: fileLabel(torrentId, i, rel.season), bytes: ef.size })
   }
   files.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
-  return files.length ? { ok: true, why: '', files } : no('no episode in it has been watched by everyone yet')
+  skipped.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+  if (files.length) return { ok: true, why: '', files, skipped, trimmed, episodes, watched }
+  return { ...no(skipped.length ? 'no watched episode of it can go yet' : 'every watched episode is already removed'), skipped }
 }
 
 /**

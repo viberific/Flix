@@ -1349,7 +1349,13 @@ app.get('/api/admin/downloads', admin, async () => {
     const w = await wantedBytes(d.torrent_id).catch(() => null)
     return { ...d, progress: w ? w.progress : t.progress, size: w ? w.wanted : t.total_size, held: w ? w.held : t.size * t.progress, total: t.total_size, uploaded: t.uploaded, dlspeed: t.dlspeed, upspeed: t.upspeed, seeds: t.num_seeds, peers: t.num_leechs,
       engineState: t.state, eta: t.eta ?? null, left: w ? w.left : t.amount_left,
-      ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id), packWatched: d.is_pack && (w ? w.left : t.amount_left) === 0 && k.seed.met ? (await trimPlan(d.torrent_id, t).catch(() => null))?.files ?? [] : [] }
+      ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id), ...(await packState(d, t)) }
+  }
+  // A season pack: which of its watched episodes can go now, which cannot and why, and which already went (packtrim.ts).
+  const packState = async (d: any, t: any) => {
+    if (!d.is_pack) return { packWatched: [] }
+    const p = await trimPlan(d.torrent_id, t).catch((e: any) => ({ ok: false, why: e?.message ?? String(e), files: [], skipped: [], trimmed: [], episodes: 0, watched: 0 }))
+    return { packWatched: p.files, pack: { episodes: p.episodes, watched: p.watched, trimmed: p.trimmed, skipped: p.skipped, why: p.ok ? '' : p.why } }
   }
   const out: any[] = new Array(rows.length)
   let next = 0
