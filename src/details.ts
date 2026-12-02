@@ -7,7 +7,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS series_details (
 )`)
 // Every trailer worth trying, best first, each checked to be playable when found (a JSON array of YouTube ids). NULL = not looked up this way yet.
 try { db.exec('ALTER TABLE series_details ADD COLUMN trailers TEXT') } catch { /* already present */ }
-// Which version of the lookup wrote the row; older rows are read again (2 added the cast's photos, 3 checks that a trailer is the show's own, 4 tells it from another show of the same name).
+// Which version of the lookup wrote the row; older rows are read again (2 added the cast's photos, 3 checks that a trailer is the show's own, 4 tells it from another show of the same name, 5 from a film of the same name).
 try { db.exec('ALTER TABLE series_details ADD COLUMN v INTEGER NOT NULL DEFAULT 0') } catch { /* already present */ }
 
 export interface Details { overview: string | null; cast: { name: string; role: string; photo?: string | null }[]; trailer: string | null; trailers: string[]; year: number | null }
@@ -45,7 +45,7 @@ export function bareName(series: string): string {
 
 const words = (s: string) => ` ${s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `
 /** Videos about a show that are not its trailer. */
-const NOT_A_TRAILER = / (?:reaction|reacts?|review|explained|ending|recap|breakdown|fan ?made|concept|parody|analysis|theories|theory|easter eggs?|behind the scenes|interview|clip|scene|full episode|music video|lyrics?) /
+const NOT_A_TRAILER = / (?:reaction|reacts?|review|explained|ending|recap|breakdown|fan ?made|concept|parody|analysis|theories|theory|easter eggs?|behind the scenes|interview|clip|scene|full episode|music video|lyrics?|movie|film|full movie|in theaters|in theatres|theatrical|cinemas?|box office|imax|dvd|blu ray) /
 
 /** What tells one show from another of the same name: the years it ran, where it was made and who showed it. */
 export interface ShowFacts {
@@ -56,7 +56,12 @@ export interface ShowFacts {
   network?: string | null
   /** Another show has exactly this name, so a trailer's title must say which one it is. */
   ambiguous?: boolean
+  /** A film goes by exactly this name too ("Survivor"), so a trailer's title must say it is the series. */
+  movieNamed?: boolean
 }
+
+/** Words that say a video is about a television series rather than a film. */
+const SHOW_CUE = / (?:season|series|tv|television|s\d{1,2}|episodes?|premieres?|returns?|streaming|miniseries|limited series|original series) /
 
 /** Networks and services a trailer's title often names; naming one that isn't the show's marks another show's trailer. */
 const NETWORKS = ['hbo', 'netflix', 'bbc', 'itv', 'channel 4', 'channel 5', 'sky', 'cbs', 'nbc', 'abc', 'fox', 'fx', 'amc', 'showtime', 'starz', 'hulu', 'apple tv', 'prime video', 'amazon', 'disney', 'peacock', 'paramount', 'the cw', 'syfy', 'usa network', 'tbs', 'tnt', 'britbox', 'acorn', 'stan', 'cbc', 'crave', 'abc iview']
@@ -96,6 +101,10 @@ export function trailerTitleFits(title: string, series: string, facts: ShowFacts
   const rest = t.replace(name, ' '), raw = title.replace(new RegExp(bareName(series).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), ' ')
   const country = f.country ?? countryOf(series)
   if (country && Object.entries(COUNTRY_MARKS).some(([c, ms]) => c !== country && ms.some((m) => hasCode(raw, m)))) return false
+  // A film of the same name ("Survivor"): the title has to say it is the series -- a season, TV, or the show's own network --
+  // since a bare "Survivor (2015) Official Trailer" is the film.
+  const sharedWithFilm = f.movieNamed === true
+  if (sharedWithFilm && !SHOW_CUE.test(t) && !(f.network && networkMarks(f.network).some((o) => rest.includes(` ${o} `)))) return false
   if (!f.ambiguous) return true
   const ours = f.network ? networkMarks(f.network) : []
   if (ours.length && NETWORKS.some((k) => rest.includes(` ${k} `) && !ours.some((o) => o.includes(k) || k.includes(o)))) return false
@@ -122,7 +131,7 @@ async function showFacts(series: string, tvdbId: number | null, imdbId: string |
 async function searchYoutube(name: string, facts: ShowFacts): Promise<string[]> {
   if (!config.art.youtubeSearch) return []
   // The network only when the name is shared: it is what tells "Ghosts" on the BBC from "Ghosts" on CBS, and otherwise only narrows the search.
-  const q = [bareName(name), facts.ambiguous ? facts.network : null, facts.year, 'official trailer'].filter(Boolean).join(' ')
+  const q = [bareName(name), facts.ambiguous ? facts.network : null, facts.year, facts.movieNamed ? 'tv series' : null, 'official trailer'].filter(Boolean).join(' ')
   const res = await fetch(`${config.art.youtubeSearch}?search_query=${encodeURIComponent(q)}&sp=EgIQAQ%253D%253D`, {
     headers: { 'accept-language': 'en-US,en;q=0.9', cookie: 'CONSENT=YES+1', 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' },
     signal: AbortSignal.timeout(10_000),
@@ -157,7 +166,7 @@ const pending = new Set<number>()
 export function queueDetails(seriesId: number): Promise<void> {
   if (pending.has(seriesId)) return Promise.resolve()
   const have = db.prepare('SELECT fetched_at, trailers, v FROM series_details WHERE series_id = ?').get(seriesId) as any
-  if (have && have.fetched_at > now() - 14 * 86400 && have.trailers !== null && have.v >= 4) return Promise.resolve()
+  if (have && have.fetched_at > now() - 14 * 86400 && have.trailers !== null && have.v >= 5) return Promise.resolve()
   if ((failedAt.get(seriesId) ?? 0) > Date.now() - 6 * 3600_000) return Promise.resolve()
   pending.add(seriesId)
   return (async () => {
@@ -170,9 +179,13 @@ export function queueDetails(seriesId: number): Promise<void> {
       const cast = (d?.aggregate_credits?.cast ?? []).slice(0, 12).map((c: any) => ({ name: String(c.name), role: String(c.roles?.[0]?.character ?? ''), photo: c.profile_path ? `${config.art.tmdbImages}/w185${c.profile_path}` : null }))
       const vids = (d?.videos?.results ?? []).filter((v: any) => v.site === 'YouTube' && YT_ID.test(v.key))
       // Which show this is, to tell its trailer from another show's of the same name.
+      // Whether a film goes by the same name, so a film's trailer is not taken for the series'.
+      const sameName = words(bareName(t.series))
+      const films = config.tmdb.apiKey ? await tmdb(`/search/movie?query=${encodeURIComponent(bareName(t.series))}`).then((r: any) => (r?.results ?? []) as any[]).catch(() => null) : null
+      const movieNamed = films ? films.some((m) => words(String(m?.title ?? '')) === sameName || words(String(m?.original_title ?? '')) === sameName) : undefined
       const tv = await showFacts(t.series, t.tvdb_id, t.imdb_id).catch(() => null)
       const year = Number(String(d?.first_air_date ?? '').slice(0, 4)) || tv?.year || null
-      const facts: ShowFacts = { ...tv, year, ended: Number(String(d?.last_air_date ?? '').slice(0, 4)) && d?.in_production === false ? Number(String(d.last_air_date).slice(0, 4)) : tv?.ended ?? null, network: d?.networks?.[0]?.name ?? tv?.network ?? null, country: d?.origin_country?.[0] ?? tv?.country ?? null }
+      const facts: ShowFacts = { ...tv, year, ended: Number(String(d?.last_air_date ?? '').slice(0, 4)) && d?.in_production === false ? Number(String(d.last_air_date).slice(0, 4)) : tv?.ended ?? null, network: d?.networks?.[0]?.name ?? tv?.network ?? null, country: d?.origin_country?.[0] ?? tv?.country ?? null, movieNamed }
       // Every candidate, best first: TMDB's trailers then teasers (found by the show's own TVDB id, so they are its own), then
       // BTN's link and a YouTube search for its name. Those two were where the wrong trailers came from -- a link pasted onto
       // the wrong show, a search that turned up a film or another show of the same name -- so they are kept only when
@@ -191,7 +204,7 @@ export function queueDetails(seriesId: number): Promise<void> {
         if (!trusted.has(id) && t.series && c.title && !trailerTitleFits(c.title, t.series, facts)) continue
         trailers.push(id)
       }
-      db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, v) VALUES (?,?,?,?,?,?,?,4)').run(seriesId, d?.overview || null, JSON.stringify(cast), trailers[0] ?? null, year, now(), JSON.stringify(trailers))
+      db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, v) VALUES (?,?,?,?,?,?,?,5)').run(seriesId, d?.overview || null, JSON.stringify(cast), trailers[0] ?? null, year, now(), JSON.stringify(trailers))
     } catch (e: any) { failedAt.set(seriesId, Date.now()); console.warn(`[details] series ${seriesId}: ${e.message}`) }
     finally { pending.delete(seriesId) }
   })()

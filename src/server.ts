@@ -390,7 +390,7 @@ app.get('/api/series/:id', auth, async (req) => {
   const { trailer, ...rest } = info
   // Checked trailers only, once the show has been looked up (BTN's own link can be private, removed, or another show's); its
   // link is used only until then. The player tries them in turn.
-  const trailerIds = d ? d.trailers : [youtubeId(trailer)].filter((x): x is string => !!x)
+  const trailerIds = d ? d.trailers : [] // BTN's own link is not shown unchecked: it is sometimes another show's, or a film's
   const trailerId = trailerIds[0] ?? null
   // Only episodes are exposed: sources are chosen server-side, and torrent_link (passkey!) never leaves the server.
   // Per-file progress: "ready to watch" means THIS episode's file is on disk in full, not that its release exists.
@@ -587,10 +587,9 @@ app.get('/api/cast/:id/:i', auth, async (req, reply) => {
 app.get('/api/trailer/:id', auth, async (req, reply) => {
   const id = Number((req.params as any).id)
   if (!canViewSeries(req.user, id)) return reply.code(404).send({ error: 'no trailer' })
-  const d = getDetails(id)
-  if (!d) void queueDetails(id).catch(() => {}) // found for next time
-  const row = db.prepare('SELECT MAX(youtube_trailer) AS u FROM releases WHERE series_id = ?').get(id) as { u: string | null } | undefined
-  const ids = d ? d.trailers : [youtubeId(row?.u)].filter((x): x is string => !!x) // BTN's own link only until the checked ones are known
+  let d = getDetails(id)
+  if (!d) { await Promise.race([queueDetails(id).catch(() => {}), new Promise((r) => setTimeout(r, 6000).unref())]); d = getDetails(id) } // BTN's own link is never served unchecked
+  const ids = d ? d.trailers : []
   return { ids: ids.slice(0, 3) }
 })
 
