@@ -2035,7 +2035,7 @@ function playView(seriesId, season, label) {
     if (isCar) try { window.FlixCar?.immersive(true) } catch { /* an older app */ }
     // After the rest of this view's declarations (fill, wake) exist, so paint() can read them.
     Promise.resolve().then(() => { wirePlayer(); loadMeta() })
-    let alive = true, hls = null, timer = null, haveT = null, idleT = null, cdT = null, subT = null, syncT = null, v = null, moments = [], momT = null
+    let alive = true, hls = null, timer = null, haveT = null, idleT = null, cdT = null, subT = null, syncT = null, v = null
     // How far the box has got cutting this file's pieces, when it is still doing so: read by the status loop, spent by
     // coldGrace in attach. null: nothing is being made for this file.
     let buildNow = null
@@ -2339,10 +2339,6 @@ function playView(seriesId, season, label) {
       else if (k === 'End') { e.preventDefault(); setT(Math.max(0, totalT() - 5)) }
       // The volume is the phone's or the television's own, from its buttons or its remote: Flix has no volume of its own.
       // On a television, up opens the captions list instead (up and down walk it once it is open, above).
-      // Down jumps to the next big moment, when this episode has any (see findMoments). Down is free here -- up and down
-      // only walk the buttons once one has the focus -- and unlike three quick presses of Right, which are a 30-second
-      // skip people already rely on, it cannot be pressed by accident on the way to something else.
-      else if (k === 'ArrowDown' && moments.length && !e.target.closest?.('a, button, .menu')) { e.preventDefault(); jumpMoment() }
       else if (k === 'z') setFill(!fill)
       else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : pl.requestFullscreen?.()
       else if (k === 'Escape' || k === 'BrowserBack' || k === 'GoBack') { e.preventDefault(); return leavePlayer() }
@@ -2729,7 +2725,7 @@ function playView(seriesId, season, label) {
       // Where the viewer stopped, written now rather than at the next ten-second tick that will never come. Left in the
       // credits, the episode is finished, and the show moves on to the next one.
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
-      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(momT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
+      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
     }
@@ -2943,7 +2939,7 @@ function playView(seriesId, season, label) {
       }
       if (!alive) return
       attach(startAt)
-      wireSubs(); wireSubMenu(); wireNudge(); wireAudio(); wireQuality(); wireMoments()
+      wireSubs(); wireSubMenu(); wireNudge(); wireAudio(); wireQuality()
     }
 
     /** Which rendition /info has just handed the player: a copied picture, a converted one, a smaller one, or a file. */
@@ -3486,10 +3482,12 @@ function playView(seriesId, season, label) {
       if (!dur && !chapters?.length) return { at: null, dur: 0, from: null }
       const ch = chapters?.find((c) => CREDITS_RE.test(c.title) && c.start > 0 && (!dur || c.start < dur - 5))
       if (ch) return { at: ch.start, dur, from: 'chapter' }
-      // Measured on the box: 'print' when it is where this episode's closing theme begins (the sound it shares with the
-      // others of its season), else 'marker' -- a black card with silence in the closing minutes.
+      // From the server: 'introdb' when people marked it on TheIntroDB; otherwise measured on the box, 'print' when it is
+      // where this episode's closing theme begins (the sound it shares with the others of its season), else 'marker' -- a
+      // black card with silence in the closing minutes.
       const m = info?.creditsAt
-      if (m > 0 && (!dur || m < dur - 3)) return { at: m, dur, from: info?.creditsFrom === 'print' ? 'print' : 'marker' }
+      const src = info?.creditsFrom === 'introdb' ? 'introdb' : info?.creditsFrom === 'print' ? 'print' : 'marker'
+      if (m > 0 && (!dur || m < dur - 3)) return { at: m, dur, from: src }
       // With nothing measured yet, the closing 3.5% of the runtime, held between 25 seconds and a minute: a half-hour
       // sitcom gets its last 46 seconds, an hour-long drama its last minute. The old 8% (45 s to 2.5 min) put the box up
       // over the last scene of most episodes; arriving a little after the credits begin is the lesser mistake.
@@ -3500,8 +3498,8 @@ function playView(seriesId, season, label) {
     /* intro-begin */
     // A chapter named for the title sequence. "OP" is how anime releases name their opening.
     const INTRO_RE = /^(intro|opening|opening credits|opening titles|title sequence|titles|op)$/i
-    /** Where this episode's intro is, or null: a chapter named for it, else what the box found the episode shares with
-        others of its season at its start (info.intro). Too short to be worth a button, or reaching past half the
+    /** Where this episode's intro is, or null: a chapter named for it, else info.intro -- TheIntroDB's answer, or failing
+        that what the box found the episode shares with others of its season at its start. Too short to be worth a button, or reaching past half the
         episode, it is not one. */
     function introSpan(info) {
       const ch = info?.chapters?.find((c) => INTRO_RE.test(String(c.title).trim()) && c.end > c.start)
@@ -3510,11 +3508,12 @@ function playView(seriesId, season, label) {
       if (!s || !(s.end - s.start >= 8) || (dur && s.end > dur / 2)) return null
       return { start: Math.max(0, s.start), end: s.end }
     }
-    // "Previously on" is different in every episode, so nothing the episodes share can find it: only a chapter named for it.
+    // "Previously on" is different in every episode, so nothing the episodes share can find it: only a chapter named for
+    // it, or TheIntroDB (info.recap).
     const RECAP_RE = /^(recap|previously|previously on\b.*|last time\b.*)$/i
-    /** Where this episode's recap is, from a chapter named for it, or null. */
+    /** Where this episode's recap is, from a chapter named for it, else TheIntroDB, or null. */
     function recapSpan(info) {
-      const ch = info?.chapters?.find((c) => RECAP_RE.test(String(c.title).trim()) && c.end > c.start)
+      const ch = info?.chapters?.find((c) => RECAP_RE.test(String(c.title).trim()) && c.end > c.start) ?? info?.recap
       const dur = Number(info?.duration) || 0
       if (!ch || !(ch.end - ch.start >= 8) || (dur && ch.end > dur / 2)) return null
       return { start: Math.max(0, ch.start), end: ch.end }
@@ -3525,82 +3524,6 @@ function playView(seriesId, season, label) {
         would save nothing. */
     const skipShows = (span, t) => !!span && t >= span.start && t < span.end - 3
     /* intro-end */
-    /* moments-begin */
-    /* ---------- big moments ----------
-       Orange ticks on the bar where something happens, for shows with a lot of filler between the parts worth seeing. No AI:
-       the subtitle file is read for what a reality show's big moments leave in it -- the sound descriptions written for
-       viewers who cannot hear ([gasps], [sobbing], [shouting], [dramatic music]), the words its rituals repeat (banished,
-       eliminated, vote), and people talking fast and over each other. Each 20-second stretch is scored, and the strongest
-       stretches at least two and a half minutes apart are the moments.
-
-       Few or none. Up to MOMENT_MAX are marked; an episode with more than that standing out is one to watch straight
-       through, so it gets none rather than a bar full of ticks. The intro, a recap, the first minute and a half and the
-       credits are never marked. Down on a remote (or a keyboard) jumps to the next one. */
-    const MOMENT_MAX = 4
-    const MOMENT_BIN = 20, MOMENT_GAP = 150, MOMENT_LEAD = 4, MOMENT_MIN_SCORE = 5
-    // Sound descriptions, and what each is worth. Laughter is everywhere in reality TV and says nothing, so it is not here.
-    const MOMENT_TAGS = [[/gasp/, 3], [/scream|shriek/, 3], [/sob|crying|cries|weep|wail/, 2.5], [/shout|yell|arguing|argue|clamou?r/, 2],
-      [/(dramatic|tense|suspense\w*|ominous|foreboding|somber|sombre) music|music (builds|swells|intensifies)|dramatic sting|music stops/, 2],
-      [/bleep|censored/, 1.5], [/applause|cheer|whoop/, 1.2], [/stunned|shocked|silence/, 1.5], [/groan|exclaim/, 1]]
-    // Words a reality show's rituals keep coming back to: eliminations, votes, reveals, betrayals.
-    const MOMENT_WORDS = /\b(eliminat\w*|banish\w*|murder\w*|traitors?|faithfuls?|vote[ds]?|voting|round ?table|fired|pack (your|my) (bags?|knives)|going home|sent home|go home|tribe has spoken|immunity|the winner|you('ve| have) been chosen|reveal\w*|betray\w*|liar|lying|how dare|backstab\w*|blindsid\w*|cheat\w*)\b/g
-    /** The cues of a WebVTT file, as { start, end, text } in seconds. */
-    function vttCues(vtt) {
-      const sec = (x) => { const p = x.trim().split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1] }
-      const out = []
-      for (const block of String(vtt || '').replace(/\r/g, '').split(/\n\n+/)) {
-        const lines = block.split('\n'), i = lines.findIndex((l) => l.includes('-->'))
-        if (i < 0) continue
-        const [a, b] = lines[i].split('-->'), start = sec(a.replace(',', '.')), end = sec(b.trim().split(/\s/)[0].replace(',', '.'))
-        if (!Number.isFinite(start) || !Number.isFinite(end)) continue
-        out.push({ start, end, text: lines.slice(i + 1).join('\n').replace(/<[^>]+>/g, '') })
-      }
-      return out
-    }
-    /** How much one cue says something is happening. */
-    function cueScore(text) {
-      let n = 0
-      const tags = (text.match(/[[(][^\])]{2,60}[\])]/g) || []).map((x) => x.toLowerCase())
-      for (const t of tags) for (const [re, w] of MOMENT_TAGS) if (re.test(t)) { n += w; break }
-      // The spoken words, without the sound descriptions or a speaker's name in capitals ("TOM: ...").
-      const said = text.replace(/[[(][^\])]*[\])]/g, ' ').replace(/^\s*-?\s*[A-Z][A-Z .'-]{1,20}:/gm, ' ')
-      n += Math.min(2, (said.toLowerCase().match(MOMENT_WORDS) || []).length)
-      if ((said.match(/!/g) || []).length >= 2 || /\b[A-Z]{4,}\b/.test(said)) n += 0.7 // shouted
-      if ((said.match(/^\s*-/gm) || []).length >= 2) n += 0.3 // two people in one line: talking over each other
-      return n
-    }
-    /** The moments worth jumping to, in seconds from the start, in order: at most MOMENT_MAX, and none when more than that
-        stand out (`packed`), or when the subtitle is too thin to judge. `skip` is the spans never to mark (intro, recap). */
-    function findMoments(cues, duration, skip = [], creditsAt = null) {
-      const none = (packed = false) => ({ moments: [], packed })
-      const dur = Number(duration) || (cues.length ? cues[cues.length - 1].end : 0)
-      if (cues.length < 40 || dur < 600) return none()
-      const n = Math.ceil(dur / MOMENT_BIN), score = new Array(n).fill(0), count = new Array(n).fill(0), first = new Array(n).fill(null)
-      for (const c of cues) {
-        const b = Math.min(n - 1, Math.floor(c.start / MOMENT_BIN)), s = cueScore(c.text)
-        score[b] += s; count[b]++
-        if (s >= 1 && first[b] == null) first[b] = c.start
-      }
-      // Fast talk: a stretch with far more lines than usual is an argument or a scramble.
-      const busy = count.filter((x) => x > 0).sort((a, b) => a - b), med = busy[Math.floor(busy.length / 2)] || 0
-      if (med) for (let b = 0; b < n; b++) if (count[b] >= med * 1.6) score[b] += Math.min(2, (count[b] / med - 1) * 0.8)
-      // A moment usually runs over a stretch's edge, so each counts half of its neighbours too.
-      const sm = score.map((x, b) => x + 0.5 * ((score[b - 1] || 0) + (score[b + 1] || 0)))
-      const end = Math.min(dur * 0.95, creditsAt > 0 ? creditsAt : dur)
-      const allowed = (t) => t >= 90 && t < end && !skip.some((s) => s && t >= s.start - 10 && t < s.end + 10)
-      const picked = []
-      for (const b of sm.map((_, b) => b).sort((x, y) => sm[y] - sm[x])) {
-        if (sm[b] < MOMENT_MIN_SCORE) break
-        const at = Math.max(0, (first[b] ?? b * MOMENT_BIN) - MOMENT_LEAD)
-        if (!allowed(at) || picked.some((p) => Math.abs(p - at) < MOMENT_GAP)) continue
-        picked.push(at)
-        if (picked.length > MOMENT_MAX) return none(true)
-      }
-      return { moments: picked.sort((a, b) => a - b), packed: false }
-    }
-    /** The first moment more than a few seconds past `t`, or null. */
-    const nextMoment = (moments, t) => moments.find((m) => m > t + 3) ?? null
-    /* moments-end */
     /* ---------- resume, or start over ----------
        An episode opened partway through says so, with a way back to its start: "Resuming from 23:14", Resume and Start
        over, over the loading screen and for eight seconds of the picture, then gone by itself. It never waits on an
@@ -3709,7 +3632,7 @@ function playView(seriesId, season, label) {
     // Where that moment is for this file, which answer it came from, and the runtime it was worked out against. Worked out
     // again whenever the answer could have changed -- a runtime that has only just become known, one that moved, or a
     // measured marker arriving where the estimate stood in for it -- and never on every tick: once a second at most.
-    const CREDIT_RANK = { estimate: 0, marker: 1, print: 2, chapter: 3 }
+    const CREDIT_RANK = { estimate: 0, marker: 1, print: 2, introdb: 3, chapter: 4 }
     /** Answers sure enough that the countdown runs with the credits, as a streaming service's does: a chapter named for them,
         or the closing theme itself. The others only offer the next episode until the file is about to end. */
     const CREDITS_SURE = new Set(['chapter', 'print'])
@@ -3901,44 +3824,6 @@ function playView(seriesId, season, label) {
       v.appendChild(t)
       liftCues(t)
       t.track.mode = 'disabled' // applySubs turns on the one that is chosen
-    }
-
-    /* big moments (see findMoments): read from the same subtitle CC shows, once the play has settled, so the first pieces
-       of the picture have the drive to themselves. A subtitle still being read out of a file that is still arriving covers
-       only part of the episode, which would put every moment in the first half: that one is asked again later instead. */
-
-    function wireMoments(tries = 0) {
-      clearTimeout(momT)
-      if (!tries) { moments = []; paintMoments() }
-      const eng = engSub()
-      if (!eng || tries > 6) return
-      momT = setTimeout(async () => {
-        if (!alive || engSub() !== eng) return
-        const r = await fetch(eng.url + (eng.url.includes('?') ? '&' : '?') + 'r=' + Date.now(), { cache: 'no-store' }).catch(() => null)
-        if (!alive || engSub() !== eng) return
-        if (!r?.ok || r.headers.get('x-flix-complete') !== '1') return wireMoments(tries + 1)
-        const cues = vttCues(await r.text().catch(() => ''))
-        const found = findMoments(cues, totalT(), skipNow, info?.creditsAt)
-        moments = found.moments
-        paintMoments()
-        clog('moments', {}, { cues: cues.length, found: moments.map(Math.round), packed: found.packed })
-      }, tries ? 120000 : 20000)
-    }
-    function paintMoments() {
-      const rail = pl.querySelector('#pseek .p-rail'), d = totalT()
-      if (!rail) return
-      rail.querySelectorAll('.p-mom').forEach((x) => x.remove())
-      if (!d) return
-      const dot = rail.querySelector('#pdot') // under the playhead's dot, over what has played
-      for (const m of moments) (dot || rail.lastChild).insertAdjacentHTML(dot ? 'beforebegin' : 'afterend', `<i class="p-mom" style="left:${Math.min(100, (m / d) * 100).toFixed(2)}%" aria-hidden="true"></i>`)
-    }
-    /** Down on a remote: on to the next big moment, saying which one it is. */
-    function jumpMoment() {
-      const m = nextMoment(moments, nowT())
-      if (m == null) return flashNote('No more big moments in this episode')
-      clog('skip', {}, { what: 'moment', from: Math.round(nowT()), to: Math.round(m) })
-      setT(m)
-      flashNote(`Big moment ${moments.indexOf(m) + 1} of ${moments.length}`)
     }
 
     /* audio language: more than one track means a small menu; picking one restarts the picture at the same spot */

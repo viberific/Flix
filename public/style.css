@@ -385,15 +385,23 @@ html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-s
 .p-info-c.more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
 .p-next small { color: rgba(255,255,255,.65); } .p-next b { display: block; font-size: 20px; margin: 2px 0 14px; } .p-next .actions { display: flex; gap: 10px; }
 /* The richer card: the next episode's still across the top (16:9), and two lines of what it is
-   about under its title. The still fades in as it arrives; one that never does takes the space it had with it. */
-.p-next.has-still { width: min(380px, calc(100vw - 36px)); padding-top: 12px; }
-.p-next-still { position: relative; aspect-ratio: 16 / 9; margin: 0 -6px 14px; border-radius: 10px; overflow: hidden; background: rgba(255,255,255,.06); }
+   about under its title. The still fades in as it arrives; one that never does takes the space it had with it.
+   Kept compact -- about half the size of the full-width card it used to be -- so it never covers much of the credits. */
+.p-next.has-still { width: min(250px, calc(100vw - 36px)); padding: 10px 12px 12px; border-radius: 14px; }
+.p-next-still { position: relative; aspect-ratio: 16 / 9; margin: 0 -2px 8px; border-radius: 8px; overflow: hidden; background: rgba(255,255,255,.06); }
+.p-next.has-still small { font-size: 12px; }
+.p-next.has-still b { font-size: 15px; margin: 1px 0 10px; }
+.p-next.has-still b:has(+ .p-next-o) { margin-bottom: 4px; }
+.p-next.has-still .p-next-o { margin-bottom: 10px; font-size: 12px; line-height: 1.4; }
+.p-next.has-still .actions { gap: 8px; }
+.p-next.has-still .btn { padding: 8px 10px; font-size: 13px; gap: 6px; }
+.p-next.has-still .cd { margin-top: 10px; }
 .p-next-still img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .5s ease; }
 .p-next-still img.in { opacity: 1; }
 .p-next b:has(+ .p-next-o) { margin-bottom: 6px; }
 .p-next-o { margin: 0 0 14px; font-size: 13px; line-height: 1.45; color: rgba(255,255,255,.72); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* A short screen (a phone on its side) keeps the plain card: the still would push it up over the picture. */
-@media (max-height: 560px) { .p-next-still, .p-next-o { display: none; } .p-next.has-still { width: min(340px, calc(100vw - 36px)); padding-top: 18px; } }
+@media (max-height: 560px) { .p-next-still, .p-next-o { display: none; } .p-next.has-still { width: min(340px, calc(100vw - 36px)); padding: 18px; } .p-next.has-still b { font-size: 20px; margin: 2px 0 14px; } .p-next.has-still .btn { padding: 10px 16px; font-size: inherit; } }
 .p-next .btn { padding: 10px 16px; flex: 1; }
 
 /* ---------- Flix's own player bar ----------
@@ -437,9 +445,6 @@ html.tv .player #pfull { display: none; }
 .p-tip b { font-size: 14px; font-variant-numeric: tabular-nums; color: #fff; background: rgba(0,0,0,.74); padding: 2px 7px; border-radius: 999px; }
 .p-rail { position: relative; width: 100%; height: 4px; border-radius: 999px; background: rgba(255,255,255,.2); }
 .p-buf { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: rgba(255,255,255,.34); }
-/* A big moment (see findMoments): a short orange notch across the rail, above what has played and what is buffered. */
-.p-mom { position: absolute; top: 50%; width: 4px; height: 10px; margin-left: -2px; border-radius: 2px; background: #ff9800; transform: translateY(-50%); pointer-events: none; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
-html.tv .p-mom { width: 6px; height: 14px; margin-left: -3px; }
 .p-have { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: rgba(255,255,255,.14); transition: width .6s linear; }
 .p-fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: var(--accent); }
 .p-dot { position: absolute; top: 50%; left: 0; width: 13px; height: 13px; margin: 0; border-radius: 50%; background: #fff; transform: translate(-50%, -50%) scale(.85);
