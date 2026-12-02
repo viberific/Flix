@@ -1509,19 +1509,28 @@ app.post('/api/admin/downloads/group-delete', admin, async (req) => {
   if (!rows.length) throw Object.assign(new Error('Flix is not holding anything for this show any more'), { statusCode: 404 })
   // Read every member from the engine first. Fail closed: a member Flix cannot see cannot be proved to have met the goal.
   const live: GroupRow[] = []
+  const engineOf = new Map<number, any>()
   for (const r of rows) {
     const t = await engine.info(r.info_hash).catch((e: any) => {
       console.warn(`[admin] could not read engine state for ${r.info_hash} (${e?.message ?? e}); refusing group removal`)
       return null
     })
     if (!t) throw Object.assign(new Error(`Could not read ${episodeLabel(r)} from the download engine, so its BTN seeding requirement cannot be confirmed; nothing was removed`), { statusCode: 409 })
+    engineOf.set(r.torrent_id, t)
     const k = whyKept(t, r.torrent_id)
     live.push({ torrent_id: r.torrent_id, series_id: r.series_id, series: r.series, season: r.season, episode: r.episode, episode_end: r.episode_end, is_pack: r.is_pack,
       label: r.label, state: 'active', left: t.amount_left, size: t.size, seedMet: t.downloaded > 0 ? k.seed.met : true, ratio: k.seed.ratio, seedHours: k.seed.hours,
       notWatched: k.notWatched, watching: pendingViewers(r.torrent_id) })
   }
   const plan = groupDeletePlan(live, { seriesId, season }, mode)
-  if (!plan.ok) throw Object.assign(new Error(plan.why), { statusCode: 409 })
+  // Remove watched also takes the watched episodes out of season packs that stay (packtrim.ts), which stops those packs
+  // seeding; the page asks first and says so. A pack that goes whole is not trimmed as well.
+  const trims: { torrentId: number; files: number[] }[] = []
+  if (mode === 'watched') for (const r of rows.filter((x) => x.is_pack && !plan.torrentIds.includes(x.torrent_id))) {
+    const p = await trimPlan(r.torrent_id, engineOf.get(r.torrent_id)).catch(() => null)
+    if (p?.ok) trims.push({ torrentId: r.torrent_id, files: p.files.map((f) => f.index) })
+  }
+  if (!plan.ok && !trims.length) throw Object.assign(new Error(plan.why), { statusCode: 409 })
   let removed = 0, freed = 0
   const failed: string[] = []
   const hash = new Map(rows.map((r) => [r.torrent_id, r.info_hash]))
@@ -1533,6 +1542,13 @@ app.post('/api/admin/downloads/group-delete', admin, async (req) => {
       freed += r.size ?? 0
     } catch (e: any) { failed.push(`${episodeLabel(r)}: ${e?.message ?? e}`) }
   }
+  let trimmed = 0
+  for (const x of trims) {
+    try {
+      const r = await trimPack(x.torrentId, x.files, 'removed by admin: watched episodes of a season pack')
+      removed += r.trimmed.length; trimmed += r.trimmed.length; freed += r.freed
+    } catch (e: any) { failed.push(`a season pack: ${e?.message ?? e}`) }
+  }
   // Still short of the seeding goal: goes the moment it reaches it, without waiting for anyone to watch it.
   const queue = db.prepare(`UPDATE downloads SET remove_when_seeded = 1 WHERE torrent_id = ? AND state = 'active'`)
   for (const id of plan.queued) queue.run(id)
@@ -1543,7 +1559,7 @@ app.post('/api/admin/downloads/group-delete', admin, async (req) => {
   // season is a cleanup, not "I am done with this". See hidden.ts for when it comes back.
   const hide = mode === 'all' && season === null
   if (hide) hideSeries(seriesId, req.user!.id)
-  return { removed, freed, failed, queued: plan.queued.length, kept: mode === 'all' ? [] : plan.kept, hidden: hide }
+  return { removed, trimmed, freed, failed, queued: plan.queued.length, kept: mode === 'all' ? [] : plan.kept.filter((k) => !trims.some((x) => x.torrentId === k.torrentId)), hidden: hide }
 })
 /** Bring a hidden show back before it has anything new in it: the Restore beside it in Settings. */
 app.post('/api/admin/hidden/restore', admin, async (req) => {

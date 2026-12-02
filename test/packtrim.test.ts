@@ -39,8 +39,68 @@ test('trim: unreadable disk deletes nothing; a refused trim moves on; unreflecte
   assert.deepEqual(asked, [])
   const was = config.pruneFreePct; config.pruneFreePct = 5
   try {
-    const v = vol(3)
-    const r = await trimUnderPressure([cand(1, 1), cand(2, 2), cand(3, 3)], { free: v.read, trim: async (c) => { if (c.torrentId === 1) throw new Error('no'); asked.push(c.torrentId) } })
-    assert.deepEqual(r, [2]); assert.deepEqual(asked, [2]) // space never changed: stops after one
+    const v = vol(3), tried: number[] = []
+    const r = await trimUnderPressure([cand(1, 1), cand(2, 2), cand(3, 3)], { free: v.read, trim: async (c) => { if (c.torrentId === 1) throw new Error('no'); tried.push(c.torrentId) } })
+    assert.deepEqual(r, [2]); assert.deepEqual(tried, [2]) // space never changed: stops after one
   } finally { config.pruneFreePct = was }
+})
+
+// ---- which episodes of a pack count as watched and can go ----------------------------------------------------------------
+const { db, now } = await import('../src/db.ts')
+const { qb } = await import('../src/qb.ts')
+const { trimPlan } = await import('../src/packtrim.ts')
+
+const T = 7001, HASH = 'p'.repeat(40)
+const { createUser } = await import('../src/auth.ts')
+createUser('me', 'password123', true)
+const me = (db.prepare(`SELECT id FROM users WHERE name = 'me'`).get() as { id: number }).id
+db.prepare(`INSERT INTO releases (torrent_id, series_id, series, group_name, label, season, episode, episode_end, is_pack, resolution, codec, seeders, info_hash, fetched_at)
+  VALUES (?, 1, 'Show', 'Show S01', 'S01', 1, NULL, NULL, 1, '1080p', 'H.264', 5, ?, 0)`).run(T, HASH)
+db.prepare(`INSERT INTO downloads (torrent_id, info_hash, added_at) VALUES (?, ?, ?)`).run(T, HASH, now() - 30 * 86400)
+for (let i = 0; i < 6; i++) db.prepare('INSERT INTO pack_files VALUES (?,?,?,?,?,?,?)').run(T, i, `Show/S01E0${i + 1}.mkv`, GB, 1, i + 1, i + 1)
+;(qb as any).files = async () => Array.from({ length: 6 }, (_, i) => ({ index: i, name: `Show/S01E0${i + 1}.mkv`, size: GB, progress: 1, priority: 1 }))
+const engine = { hash: HASH, amount_left: 0, progress: 1, downloaded: 6 * GB, uploaded: 6 * GB, total_size: 6 * GB, seeding_time: 200 * 3600 }
+const old = now() - 2 * 86400
+const interest = (i: number, o: { watched?: boolean; position?: number; auto?: number; at?: number } = {}) =>
+  db.prepare(`INSERT OR REPLACE INTO interests (user_id, torrent_id, file_index, created_at, updated_at, position, duration, watched_at, auto) VALUES (?,?,?,?,?,?,?,?,?)`)
+    .run(me, T, i, old, o.at ?? old, o.position ?? 0, 2700, o.watched ? old : null, o.auto ?? 0)
+
+test('pack: watched episodes go even though Flix lined up the next one', async () => {
+  for (const i of [0, 1, 2]) interest(i, { watched: true, position: 2690 })
+  interest(3, { auto: 1 }) // lined up at 60% of episode 3, never started
+  const p = await trimPlan(T, engine)
+  assert.equal(p.ok, true, p.why)
+  assert.deepEqual(p.files.map((f) => f.label), ['S01E01', 'S01E02', 'S01E03'])
+})
+
+test('pack: an episode lined up but never watched is never taken', async () => {
+  const p = await trimPlan(T, engine)
+  assert.ok(!p.files.some((f) => f.index === 3))
+})
+
+test('pack: nothing goes while someone is partway through an episode of it', async () => {
+  interest(4, { position: 600 })
+  const p = await trimPlan(T, engine)
+  assert.equal(p.ok, false)
+  assert.match(p.why, /partway/)
+  db.prepare('DELETE FROM interests WHERE torrent_id = ? AND file_index = 4').run(T)
+})
+
+test('pack: nothing goes before BTN’s seeding goal is met, or before the pack is all here', async () => {
+  assert.equal((await trimPlan(T, { ...engine, uploaded: 0, seeding_time: 10 * 3600 })).ok, false)
+  assert.equal((await trimPlan(T, { ...engine, amount_left: GB, progress: 0.8 })).ok, false)
+})
+
+test('pack: an episode watched in the last half hour is left alone (it may still be on screen)', async () => {
+  interest(2, { watched: true, position: 2690, at: now() })
+  const p = await trimPlan(T, engine)
+  assert.deepEqual(p.files.map((f) => f.label), ['S01E01', 'S01E02'])
+})
+
+test('pack: with a second person, only episodes both have watched (or let go of) go', async () => {
+  createUser('kid', 'password123', false)
+  const kid = (db.prepare(`SELECT id FROM users WHERE name = 'kid'`).get() as { id: number }).id
+  db.prepare(`INSERT INTO interests (user_id, torrent_id, file_index, created_at, updated_at, watched_at) VALUES (?,?,?,?,?,?)`).run(kid, T, 0, old, old, old)
+  const p = await trimPlan(T, engine)
+  assert.deepEqual(p.files.map((f) => f.label), ['S01E01'])
 })

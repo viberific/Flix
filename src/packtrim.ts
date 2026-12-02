@@ -6,7 +6,7 @@ import { qb, type QbTorrent } from './qb.ts'
 import { engineFiles } from './wanted.ts'
 import { canView, getRating, parseAllowed } from './ratings.ts'
 import { inside } from './folder.ts'
-import { pendingViewers, seedStatus, PRUNE_BUSY_SEC } from './retention.ts'
+import { seedStatus, PRUNE_BUSY_SEC } from './retention.ts'
 import { stopJobsFor } from './transcode.ts'
 import { stopOfflineFor } from './offline.ts'
 
@@ -20,7 +20,10 @@ import { stopOfflineFor } from './offline.ts'
  *
  * "Watched" is defined narrowly, because a wrong delete is not undoable. An episode in a pack is trimmable only when ALL hold:
  *  - the whole pack is on disk (nothing left to download) and BTN's seeding goal is met on it (never broken: see seedStatus);
- *  - nobody is partway through ANY file of the pack, or has one lined up (pendingViewers is empty for the torrent);
+ *  - nobody is partway through any episode of the pack right now (stopping the torrent could stall their playback). An episode
+ *    that is only lined up or queued (Flix lines up the next one by itself at 60%) does not hold the pack: playing it later
+ *    starts the torrent again;
+ *  - nobody is holding THIS episode (started, lined up or kept, and not since watched or let go);
  *  - somebody really watched THIS episode (watched_at on it: finished or marked watched). Letting an episode go
  *    (released_at) does not count as watching it, so an episode nobody watched is never trimmed;
  *  - every person allowed to see the show has watched or let go of THIS episode, or the pack's "Leaving soon" window ran out
@@ -50,8 +53,15 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
   if (!rel || !rel.is_pack || !d) return no('not a season pack that Flix holds')
   if (t.amount_left > 0 || t.progress < 1) return no('the pack is not fully downloaded yet')
   if (!(t.downloaded > 0) || !seedStatus(t).met) return no('the pack has not finished seeding to BTN’s goal')
-  const pending = pendingViewers(torrentId)
-  if (pending.length) return no(`${pending.join(', ')} is partway through, or has an episode lined up`)
+  // Partway through an episode of this pack: a real position, not watched or let go, and not abandoned (abandonDays).
+  const cutoff = config.abandonDays > 0 ? now() - config.abandonDays * 86400 : -1
+  const partway = (db.prepare(`SELECT DISTINCT u.name FROM interests i JOIN users u ON u.id = i.user_id WHERE i.torrent_id = ?
+    AND i.watched_at IS NULL AND i.released_at IS NULL AND i.position > 30 AND i.updated_at > ?`).all(torrentId, cutoff) as { name: string }[]).map((r) => r.name)
+  if (partway.length) return no(`${partway.join(', ')} is partway through an episode of it`)
+  // Somebody holding one particular episode: started it, had it lined up, or kept it, and not since watched or let go of it.
+  const autoCutoff = now() - config.auto.expireDays * 86400
+  const held = db.prepare(`SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND watched_at IS NULL AND released_at IS NULL
+    AND updated_at > CASE WHEN auto = 1 THEN ? ELSE ? END`)
 
   const rating = rel.series_id != null ? getRating(rel.series_id).rating : 'Unrated'
   const users = (db.prepare('SELECT id, is_admin, allowed_ratings FROM users').all() as { id: number; is_admin: number; allowed_ratings: string | null }[])
@@ -67,6 +77,7 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
     const ef = engine.find((f) => f.index === i)
     if (!ef || ef.progress < 0.999 || ef.size <= 0) continue
     if (db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND updated_at > ?').get(torrentId, i, since)) continue
+    if (held.get(torrentId, i, autoCutoff, cutoff)) continue
     // Everyone allowed to see it has watched or let go of this episode, unless the Leaving soon window already ran out.
     const done = db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)')
     if (!windowPassed && users.some((u) => !done.get(u.id, torrentId, i))) continue
