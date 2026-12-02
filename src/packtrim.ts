@@ -1,0 +1,147 @@
+import { rmSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { db, now } from './db.ts'
+import { config } from './config.ts'
+import { qb, type QbTorrent } from './qb.ts'
+import { engineFiles } from './wanted.ts'
+import { canView, getRating, parseAllowed } from './ratings.ts'
+import { inside } from './folder.ts'
+import { pendingViewers, seedStatus, PRUNE_BUSY_SEC } from './retention.ts'
+import { stopJobsFor } from './transcode.ts'
+import { stopOfflineFor } from './offline.ts'
+
+/**
+ * Taking the WATCHED episodes out of a season pack, and nothing else.
+ *
+ * A pack is one torrent holding a whole season, so watching three episodes used to keep all of it (and all of it seeding)
+ * until everybody had seen everything. Here the pack stays, but the episodes that are done with are deleted from disk and
+ * the torrent is stopped, so it no longer seeds. That is only allowed once BTN has what it asked for from the pack, because
+ * stopping the torrent ends the seeding of every file in it.
+ *
+ * "Watched" is defined narrowly, because a wrong delete is not undoable. An episode in a pack is trimmable only when ALL hold:
+ *  - the whole pack is on disk (nothing left to download) and BTN's seeding goal is met on it (never broken: see seedStatus);
+ *  - nobody is partway through ANY file of the pack, or has one lined up (pendingViewers is empty for the torrent);
+ *  - somebody really watched THIS episode (watched_at on it: finished or marked watched). Letting an episode go
+ *    (released_at) does not count as watching it, so an episode nobody watched is never trimmed;
+ *  - every person allowed to see the show has watched or let go of THIS episode, or the pack's "Leaving soon" window ran out
+ *    for the people who never opened it (the same rule the whole pack already follows);
+ *  - nobody touched it in the last PRUNE_BUSY_SEC (it may be playing right now);
+ *  - the engine lists the file and holds all of it.
+ */
+
+export interface TrimFile { index: number; label: string; bytes: number }
+export interface TrimPlan { ok: boolean; why: string; files: TrimFile[] }
+
+const two = (n: number) => String(n).padStart(2, '0')
+
+/** "S02E05" for a file of a pack. */
+function fileLabel(torrentId: number, idx: number, season: number | null): string {
+  const f = db.prepare('SELECT season, episode, episode_end FROM pack_files WHERE torrent_id = ? AND idx = ?').get(torrentId, idx) as { season: number | null; episode: number | null; episode_end: number | null } | undefined
+  const s = f?.season ?? season
+  if (s == null || f?.episode == null) return `File ${idx + 1}`
+  return `S${two(s)}E${two(f.episode)}${f.episode_end != null && f.episode_end > f.episode ? `E${two(f.episode_end)}` : ''}`
+}
+
+/** What can be trimmed from this pack right now, given the engine's state of it. `t` is the engine's view of the torrent. */
+export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time' | 'downloaded' | 'progress'>): Promise<TrimPlan> {
+  const no = (why: string): TrimPlan => ({ ok: false, why, files: [] })
+  const rel = db.prepare('SELECT is_pack, season, series_id FROM releases WHERE torrent_id = ?').get(torrentId) as { is_pack: number; season: number | null; series_id: number | null } | undefined
+  const d = db.prepare("SELECT leaving_at, origin FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId) as { leaving_at: number | null; origin: string } | undefined
+  if (!rel || !rel.is_pack || !d) return no('not a season pack that Flix holds')
+  if (t.amount_left > 0 || t.progress < 1) return no('the pack is not fully downloaded yet')
+  if (!(t.downloaded > 0) || !seedStatus(t).met) return no('the pack has not finished seeding to BTN’s goal')
+  const pending = pendingViewers(torrentId)
+  if (pending.length) return no(`${pending.join(', ')} is partway through, or has an episode lined up`)
+
+  const rating = rel.series_id != null ? getRating(rel.series_id).rating : 'Unrated'
+  const users = (db.prepare('SELECT id, is_admin, allowed_ratings FROM users').all() as { id: number; is_admin: number; allowed_ratings: string | null }[])
+    .filter((u) => canView({ is_admin: u.is_admin, allowed: parseAllowed(u.allowed_ratings) }, rating))
+  const windowPassed = d.leaving_at != null && d.leaving_at <= now()
+  const already = new Set((db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ?').all(torrentId) as { file_index: number }[]).map((r) => r.file_index))
+  const engine = await engineFiles(t.hash)
+  const since = now() - PRUNE_BUSY_SEC
+  const files: TrimFile[] = []
+  const idxs = (db.prepare('SELECT DISTINCT file_index AS i FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').all(torrentId) as { i: number }[]).map((r) => r.i)
+  for (const i of idxs) {
+    if (already.has(i)) continue
+    const ef = engine.find((f) => f.index === i)
+    if (!ef || ef.progress < 0.999 || ef.size <= 0) continue
+    if (db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND updated_at > ?').get(torrentId, i, since)) continue
+    // Everyone allowed to see it has watched or let go of this episode, unless the Leaving soon window already ran out.
+    const done = db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)')
+    if (!windowPassed && users.some((u) => !done.get(u.id, torrentId, i))) continue
+    files.push({ index: i, label: fileLabel(torrentId, i, rel.season), bytes: ef.size })
+  }
+  files.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+  return files.length ? { ok: true, why: '', files } : no('no episode in it has been watched by everyone yet')
+}
+
+/**
+ * Delete these episodes from the pack and stop the torrent. Re-checks the plan itself, so a request made by hand cannot get past
+ * it. The files are switched off in the engine first (so it never goes looking for them or fetches them again), then removed from
+ * disk, then the torrent is stopped and re-checked so its numbers match what is left.
+ */
+export async function trimPack(torrentId: number, wanted: number[], reason: string): Promise<{ trimmed: TrimFile[]; freed: number }> {
+  const d = db.prepare("SELECT info_hash FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId) as { info_hash: string } | undefined
+  if (!d) throw new Error('that download is not here any more')
+  const t = await qb.info(d.info_hash) // fail closed: an engine that cannot answer proves nothing about seeding
+  if (!t) throw new Error('could not confirm BTN seeding requirement (torrent not in engine); not removing anything')
+  const plan = await trimPlan(torrentId, t)
+  if (!plan.ok) throw new Error(`Nothing was removed: ${plan.why}`)
+  const picked = plan.files.filter((f) => wanted.includes(f.index))
+  if (!picked.length) throw new Error('Nothing was removed: those episodes are not ones everyone has finished')
+  const all = await qb.files(d.info_hash)
+  const props = await qb.properties(d.info_hash)
+  stopJobsFor(torrentId)
+  stopOfflineFor(torrentId)
+  await qb.filePrio(d.info_hash, picked.map((f) => f.index), 0)
+  const ins = db.prepare('INSERT OR REPLACE INTO pack_trimmed (torrent_id, file_index, trimmed_at, bytes) VALUES (?,?,?,?)')
+  let freed = 0
+  for (const f of picked) {
+    const name = all.find((x) => x.index === f.index)?.name
+    if (!name) continue
+    const path = join(props.save_path, name)
+    if (!inside(path)) { console.warn(`[packtrim] refusing to delete ${path}: outside the Downloads folder`); continue }
+    try { if (existsSync(path)) rmSync(path, { force: true }) } catch (e: any) { console.warn(`[packtrim] could not delete ${path}: ${e.message}`); continue }
+    ins.run(torrentId, f.index, now(), f.bytes)
+    freed += f.bytes
+  }
+  await qb.pause(d.info_hash)
+  await qb.recheck(d.info_hash).catch(() => {})
+  console.log(`[packtrim] torrent ${torrentId}: removed ${picked.map((f) => f.label).join(', ')} (${(freed / 1e9).toFixed(1)} GB), stopped seeding: ${reason}`)
+  return { trimmed: picked, freed }
+}
+
+/** A pack with watched episodes ready to go, as the pressure pass sees it. */
+export interface TrimCandidate { torrentId: number; hash: string; addedAt: number; files: TrimFile[] }
+
+export interface TrimHooks {
+  free: () => { free: number; total: number } | null
+  trim: (c: TrimCandidate) => Promise<void>
+}
+
+/** Free space as a share of the volume, or null when it cannot be read. */
+const share = (d: { free: number; total: number } | null) => (d && d.total > 0 ? (d.free / d.total) * 100 : null)
+
+/** The share free below which watched pack episodes start to go: the prune threshold when it is on, else the "Getting low" warning level. */
+export const trimTriggerPct = () => (config.pruneFreePct > 0 ? config.pruneFreePct : config.warnFreePct)
+
+/**
+ * Under low space, delete watched pack episodes until the volume is back above PRUNE_TARGET_PCT. These go BEFORE any whole
+ * download is pruned, whatever its age, because only what has been watched is lost. Fails closed on an unreadable disk, and
+ * stops when the volume has not yet reflected the space it just freed.
+ */
+export async function trimUnderPressure(cands: TrimCandidate[], hooks: TrimHooks): Promise<number[]> {
+  const done: number[] = []
+  const start = share(hooks.free())
+  if (start === null || start >= trimTriggerPct()) return done
+  for (const c of [...cands].sort((a, b) => a.addedAt - b.addedAt)) {
+    const before = share(hooks.free())
+    if (before === null || before >= config.pruneTargetPct) break
+    try { await hooks.trim(c) } catch (e: any) { console.warn(`[packtrim] kept ${c.hash}: ${e.message}`); continue }
+    done.push(c.torrentId)
+    const after = share(hooks.free())
+    if (after !== null && after <= before) break
+  }
+  return done
+}

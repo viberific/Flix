@@ -140,5 +140,7 @@ export const qb = {
   /** Ask the trackers for peers again right away instead of waiting out the announce interval. */
   async reannounce(hash: string) { await post('/api/v2/torrents/reannounce', { hashes: hash }).catch(() => {}) },
   async resume(hash: string) { await post('/api/v2/torrents/resume', { hashes: hash }).catch(() => post('/api/v2/torrents/start', { hashes: hash })) },
+  /** Stop the torrent (and so its seeding) without removing it. qBittorrent 4 calls it pause, 5 calls it stop. */
+  async pause(hash: string) { await post('/api/v2/torrents/stop', { hashes: hash }).catch(() => post('/api/v2/torrents/pause', { hashes: hash })) },
   async remove(hash: string, deleteFiles: boolean) { await post('/api/v2/torrents/delete', { hashes: hash, deleteFiles: String(deleteFiles) }) },
 }

@@ -176,8 +176,11 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
   // everything else is enabled behind it in file order, and the torrent downloads sequentially, so earlier episodes
   // land before later ones. A single-episode release is just that one file.
   const wanted = new Set<number>()
-  if (rel.is_pack) for (const f of files) wanted.add(f.index)
+  // Episodes already watched and taken out of this pack (packtrim.ts) are not fetched again just because another one is played.
+  const trimmed = new Set((db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ?').all(torrentId) as { file_index: number }[]).map((r) => r.file_index))
+  if (rel.is_pack) for (const f of files) if (!trimmed.has(f.index)) wanted.add(f.index)
   wanted.add(file.index)
+  db.prepare('DELETE FROM pack_trimmed WHERE torrent_id = ? AND file_index = ?').run(torrentId, file.index) // played again on purpose: it is fetched again
   for (const f of files) if (SUBFILE.test(f.name)) wanted.add(f.index) // tiny, and the player offers them as subtitles
   const toEnable = files.filter((f) => wanted.has(f.index) && f.priority === 0).map((f) => f.index)
   await qb.filePrio(rel.info_hash, toEnable, 1)

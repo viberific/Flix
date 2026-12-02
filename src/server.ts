@@ -47,6 +47,7 @@ import { ensureNet, isBrowsableService, isHiddenService, netInfo, startNetworkCr
 import { tasteOf, tasteSort } from './taste.ts'
 import { diag, diagAll, diagCounts, diagFiles, diagTail, errInfo, hitch, redact } from './diag.ts'
 import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMissingFiles, relocateDownloads, removeDownload, seedStatus, startSweeper, whyKept } from './retention.ts'
+import { trimPlan, trimPack } from './packtrim.ts'
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
 import { getDetails, queueDetails, youtubeId } from './details.ts'
@@ -1348,7 +1349,7 @@ app.get('/api/admin/downloads', admin, async () => {
     const w = await wantedBytes(d.torrent_id).catch(() => null)
     return { ...d, progress: w ? w.progress : t.progress, size: w ? w.wanted : t.total_size, held: w ? w.held : t.size * t.progress, total: t.total_size, uploaded: t.uploaded, dlspeed: t.dlspeed, upspeed: t.upspeed, seeds: t.num_seeds, peers: t.num_leechs,
       engineState: t.state, eta: t.eta ?? null, left: w ? w.left : t.amount_left,
-      ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id) }
+      ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id), packWatched: d.is_pack && (w ? w.left : t.amount_left) === 0 && k.seed.met ? (await trimPlan(d.torrent_id, t).catch(() => null))?.files ?? [] : [] }
   }
   const out: any[] = new Array(rows.length)
   let next = 0
@@ -1451,6 +1452,19 @@ app.post('/api/admin/downloads/:id/when-seeded', admin, async (req) => {
   const r = db.prepare(`UPDATE downloads SET remove_when_seeded = ? WHERE torrent_id = ? AND state = 'active'`).run(on ? 1 : 0, id)
   if (!r.changes) throw Object.assign(new Error('Not an active download'), { statusCode: 404 })
   return { on }
+})
+/**
+ * Remove only the watched episodes of a season pack (the ones trimPlan allows), which also stops the pack seeding. The page asks
+ * for a confirmation that says so first; the rules are checked again here, so a request made by hand cannot go further.
+ */
+app.post('/api/admin/downloads/:id/trim', admin, async (req) => {
+  const id = Number((req.params as any).id)
+  const files = ((req.body as any)?.files ?? []) as unknown[]
+  if (!Array.isArray(files) || !files.length || !files.every((n) => Number.isInteger(n))) throw Object.assign(new Error('Which episodes? None were given'), { statusCode: 400 })
+  try {
+    const r = await trimPack(id, files as number[], 'removed by admin: watched episodes of a season pack')
+    return { ok: true, removed: r.trimmed.length, freed: r.freed, labels: r.trimmed.map((f) => f.label) }
+  } catch (e: any) { throw Object.assign(new Error(e?.message ?? String(e)), { statusCode: 409 }) }
 })
 app.delete('/api/admin/downloads/:id', admin, async (req) => {
   const id = Number((req.params as any).id)

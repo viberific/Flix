@@ -9,6 +9,7 @@ import { diskInfo } from './health.ts'
 import { wantedBytes } from './wanted.ts'
 import { canView, getRating, parseAllowed } from './ratings.ts'
 import { catalogChanged } from './seasons.ts'
+import { trimPlan, trimPack, trimUnderPressure, trimTriggerPct, type TrimCandidate } from './packtrim.ts'
 
 export interface SeedStatus { ratio: number; hours: number; ratioMet: boolean; hoursMet: boolean; met: boolean }
 
@@ -379,6 +380,8 @@ export async function sweep(): Promise<string[]> {
   await syncFolder().catch((e) => console.warn(`[folder] ${e.message}`)) // adopt what was downloaded by hand, move old hash-named folders, tidy leftovers
   const rows = db.prepare(`SELECT torrent_id, info_hash, added_at FROM downloads WHERE state = 'active'`).all() as { torrent_id: number; info_hash: string; added_at: number }[]
   let onDisk = 0 // what the engine holds for Flix's downloads, for the storage graph
+  const trimmable: TrimCandidate[] = [] // season packs with watched episodes that can go, only gathered when space is low
+  const lowSpace = (() => { try { const d = diskInfo(); return !!d && d.total > 0 && (d.free / d.total) * 100 < trimTriggerPct() } catch { return false } })()
   const pruneable: PruneCandidate[] = [] // deletable, held only until disk pressure (pruneFreePct > 0)
   // An engine that has just started answers with an empty list for a while, as it reads its torrents back in. Taking that
   // at its word marked every download "missing from engine": they stopped counting as on the server and, no longer
@@ -403,6 +406,10 @@ export async function sweep(): Promise<string[]> {
     if (d.added_at > now() - config.sweepGraceSec) continue // just added: its first viewer's interest may not be written yet
     updateLeaving(d.torrent_id, t)
     const why = whyKept(t, d.torrent_id)
+    if (lowSpace && !why.deletable) {
+      const plan = await trimPlan(d.torrent_id, t).catch(() => null)
+      if (plan?.ok) trimmable.push({ torrentId: d.torrent_id, hash: d.info_hash, addedAt: d.added_at, files: plan.files })
+    }
     if (config.pruneFreePct > 0) {
       // Deleting on release is off: a download that can go is held, still seeding, until disk pressure decides.
       if (why.deletable) pruneable.push({ torrentId: d.torrent_id, hash: d.info_hash, addedAt: d.added_at, bytes: held, deletable: true })
@@ -414,6 +421,10 @@ export async function sweep(): Promise<string[]> {
       removed.push(d.info_hash)
       onDisk -= held
     }
+  }
+  if (trimmable.length) {
+    // Watched episodes inside packs go first, whatever the age of what else could be pruned: only what has been watched is lost.
+    await trimUnderPressure(trimmable, { free: pruneHooks.free, trim: async (c) => { const r = await trimPack(c.torrentId, c.files.map((f) => f.index), 'low disk space: watched episodes of a season pack'); onDisk -= r.freed } })
   }
   if (config.pruneFreePct > 0) {
     for (const h of await pruneUnderPressure(pruneable)) {
