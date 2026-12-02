@@ -4321,7 +4321,7 @@ function downloadsPanel(data, root) {
     const chev = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
     // Show > season > episode, one line each. The Remove beside a show or a season takes only what everybody has watched
     // (and that has met BTN's seeding goal); Delete show takes the lot, behind a confirmation dialog.
-    const gdel = (g, season, n, size, label) => `<button class="rm-btn" data-gdel="${g.seriesId}" data-season="${season == null ? '' : season}" data-count="${n}" data-size="${gb(size)}" title="${label}: ${eps(n)}, ${gb(size)}" aria-label="${label}: ${eps(n)}, ${gb(size)}">${trash}<span>${label}</span></button>`
+    const gdel = (g, season, n, size, label, packs = 0) => `<button class="rm-btn" data-gdel="${g.seriesId}" data-season="${season == null ? '' : season}" data-count="${n}" data-packs="${packs}" data-size="${gb(size)}" title="${label}: ${eps(n)}, ${gb(size)}" aria-label="${label}: ${eps(n)}, ${gb(size)}">${trash}<span>${label}</span></button>`
     const meta = (parts) => parts.filter(Boolean).join(' · ')
     const epRow = (it) => `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(it.label)}</b><span class="dim sm">${it.partway?.length ? `${esc(it.partway.join(', '))} is partway through it` : it.heldFor.length ? `Not watched yet by ${esc(it.heldFor.join(', '))}` : 'Watched'}</span></span>
       <span class="fg-size">${gb(it.size)}</span><button class="rm-btn icon" data-rm="${it.torrentId}" title="Remove ${esc(it.label)}" aria-label="Remove ${esc(it.label)}">${trash}</button></li>`
@@ -4399,16 +4399,17 @@ function downloadsPanel(data, root) {
       return `<li class="fg-show${open ? ' open' : ''}"><div class="fg-head fg-show-head">
           <button class="fg-toggle" data-gexp="${esc(k)}" data-level="status" aria-expanded="${open}">${chev}${tposter(g.seriesId)}<span class="fg-txt"><b>${esc(g.name)}</b><span class="st-badges">${badges}<span class="fg-size fg-size-in">${gb(size)}</span></span></span></button>
           <span class="fg-size">${gb(size)}</span>
-          <span class="fg-act">${g.n.both && g.seriesId != null ? gdel({ seriesId: g.seriesId }, null, g.n.both, g.size.both, 'Remove watched') : ''}${g.seriesId != null ? delShow(g) : ''}</span></div>
+          <span class="fg-act">${g.n.both + g.n.packEp && g.seriesId != null ? gdel({ seriesId: g.seriesId }, null, g.n.both + g.n.packEp, g.size.both + g.size.packEp, 'Remove watched', g.n.packEp) : ''}${g.seriesId != null ? delShow(g) : ''}</span></div>
         ${open ? `<ul class="fg-eps">${sorted.map(rowOf).join('')}</ul>` : ''}</li>`
     }
-    const reclaim = totalSize('both')
+    const canGo = total('both') + total('packEp'), packGo = total('packEp')
+    const reclaim = totalSize('both') + totalSize('packEp')
     const pressure = disk && state[0] !== 'ok' ? `<span class="dim sm"> ${pct}% of the disk is free${reclaim ? ', so this is the place to start' : ''}.</span>` : ''
-    const bulk = shows.size && total('both') ? `<div class="st-sum"><span><b>${total('both')}</b> episode${total('both') === 1 ? '' : 's'} can be removed right now, freeing <b>${gb(reclaim)}</b>.${pressure}</span>
-        <button class="rm-btn" id="bulk-rm" data-count="${total('both')}" data-size="${gb(reclaim)}">${trash}<span>Remove all watched</span></button></div>` : ''
+    const bulk = shows.size && canGo ? `<div class="st-sum"><span><b>${canGo}</b> episode${canGo === 1 ? '' : 's'} can be removed right now, freeing <b>${gb(reclaim)}</b>.${pressure}</span>
+        <button class="rm-btn" id="bulk-rm" data-count="${canGo}" data-packs="${packGo}" data-size="${gb(reclaim)}">${trash}<span>Remove all watched</span></button></div>` : ''
     const empty = filt === 'both' ? (all.length ? 'Nothing is both seeded and watched yet. Shows move here once everyone has watched them and BTN’s seeding goal is met.' : 'Nothing downloaded yet. Press play on an episode and it shows up here.')
       : filt === 'all' ? 'Nothing downloaded yet.' : 'Nothing here.'
-    $('#tstatus').innerHTML = `${bulk}<div class="fchips" role="group" aria-label="Filter shows">${chip('both', CATS.both.chip, total('both'))}${chip('wnotS', CATS.wnotS.chip, total('wnotS'))}${chip('snotW', CATS.snotW.chip, total('snotW'))}${chip('all', 'All', all.length)}</div>
+    $('#tstatus').innerHTML = `${bulk}<div class="fchips" role="group" aria-label="Filter shows">${chip('both', CATS.both.chip, canGo)}${chip('wnotS', CATS.wnotS.chip, total('wnotS'))}${chip('snotW', CATS.snotW.chip, total('snotW'))}${chip('all', 'All', all.length)}</div>
       ${filt !== 'all' ? `<p class="dim sm st-hint">${CATS[filt].hint}</p>` : ''}
       ${list.length ? `<ul class="fg">${list.map(stRow).join('')}</ul>` : `<p class="dim sm">${empty}</p>`}`
     wire($('#tstatus'))
@@ -4485,8 +4486,14 @@ function downloadsPanel(data, root) {
    * Remove watched, beside a show or a season: only the episodes everyone has watched. The second press says how many and
    * how much space; the server leaves anything not watched by everyone, still seeding or being watched, and says so.
    */
+  const packWarn = (p) => `<p>${eps(p)} of these ${p === 1 ? 'is' : 'are'} part of a season pack. Removing ${p === 1 ? 'it' : 'them'} <b>stops that pack seeding</b> from here on; BTN's seeding goal for it has already been met. Episodes of the pack nobody has watched yet stay on the server.</p>`
   async function onGroupRemove(b) {
-    const n = Number(b.dataset.count) || 0, size = b.dataset.size || ''
+    const n = Number(b.dataset.count) || 0, size = b.dataset.size || '', packs = Number(b.dataset.packs) || 0
+    if (packs && b.dataset.sure !== '1') {
+      const ok = await askConfirm({ title: `Remove ${eps(n)}?`, body: `<p>This deletes ${eps(n)} (${esc(size)}) that everyone has watched.</p>${packWarn(packs)}`, confirm: 'Remove and stop seeding' })
+      if (!ok) { b.focus({ preventScroll: true }); return }
+      b.dataset.sure = '1'
+    }
     if (b.dataset.sure !== '1') { arm(b, `${trash}<span>Remove ${n}?</span><span class="rm-size"> · ${size}</span>`, 6000); return }
     busy(b, true)
     try {
@@ -4531,9 +4538,9 @@ function downloadsPanel(data, root) {
   /** Remove every episode that is seeded and watched, show by show, behind one confirmation. The server applies the same rule as
       the per-show button, so anything not watched by everyone or still owed to BTN is left alone and counted. */
   async function onBulkRemove(b) {
-    const ids = [...new Set(lastData.downloads.filter((x) => x.state === 'active' && !x.missing && (x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length) && x.series_id != null).map((x) => x.series_id))]
-    const n = Number(b.dataset.count) || 0
-    const ok = await askConfirm({ title: `Remove ${eps(n)}?`, body: `<p>This deletes ${eps(n)} (${esc(b.dataset.size)}) that everyone has watched and that have met BTN’s seeding goal. Anyone who wants them later will have to download them again.</p>`, confirm: 'Remove them' })
+    const ids = [...new Set(lastData.downloads.filter((x) => x.state === 'active' && !x.missing && x.series_id != null && ((x.packWatched?.length ?? 0) > 0 || ((x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length)))).map((x) => x.series_id))]
+    const n = Number(b.dataset.count) || 0, packs = Number(b.dataset.packs) || 0
+    const ok = await askConfirm({ title: `Remove ${eps(n)}?`, body: `<p>This deletes ${eps(n)} (${esc(b.dataset.size)}) that everyone has watched and that have met BTN’s seeding goal. Anyone who wants them later will have to download them again.</p>${packs ? packWarn(packs) : ''}`, confirm: packs ? 'Remove and stop seeding' : 'Remove them' })
     if (!ok) { b.focus({ preventScroll: true }); return }
     busy(b, true)
     let removed = 0, failed = 0
