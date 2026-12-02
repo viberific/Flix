@@ -1630,6 +1630,15 @@ test('a trailer found by search or pasted on BTN is kept only when its title is 
   assert.ok(!fits('Industry Season 3 | Episode 1 Clip', 'Industry', 2020), 'not a trailer at all')
 })
 
+test('a film of the same name is not taken for the series', async () => {
+  const { trailerTitleFits: fits } = await import('../src/details.ts')
+  const f = { year: 2000, network: 'CBS', country: 'US', movieNamed: true }
+  assert.ok(!fits('Survivor (2015) Official Trailer', 'Survivor', f), 'a bare title is the film')
+  assert.ok(!fits('Survivor - Official Movie Trailer', 'Survivor', f))
+  assert.ok(fits('Survivor Season 47 Official Trailer | CBS', 'Survivor', f))
+  assert.ok(!fits('Survivor In Theaters Trailer', 'Survivor', { year: 2000 }), 'film words always rule it out')
+})
+
 test('when two shows share a name, a trailer has to say which one it is', async () => {
   const { trailerTitleFits: fits } = await import('../src/details.ts')
   const bbc = { year: 2019, ended: 2023, country: 'GB', network: 'BBC One', ambiguous: true }

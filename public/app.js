@@ -1201,7 +1201,7 @@ function tilePreviews() {
     if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 400) }
   }
   /**
-   * The lead-up: while a show is held, a light gathers round the edge of its poster over the two seconds, then breathes at
+   * The lead-up: while a show is held, a light gathers round the edge of its poster over the two seconds while a bright tracer circles it, quickening, then breathes at
    * full until the trailer is really moving, when it bursts outward and is gone as the picture takes its place.
    */
   const lightGlow = (t, ms) => {
@@ -1209,7 +1209,7 @@ function tilePreviews() {
     if (!poster) return
     glow = document.createElement('span'); glow.className = 'pv-glow'; glow.setAttribute('aria-hidden', 'true')
     glow.style.setProperty('--pv-rest', ms + 'ms')
-    glow.innerHTML = '<i></i>'
+    glow.innerHTML = '<i></i><b></b>'
     poster.append(glow)
   }
   const dimGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('out'); setTimeout(() => g.remove(), 500) }
