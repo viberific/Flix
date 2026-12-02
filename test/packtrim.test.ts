@@ -39,9 +39,9 @@ test('trim: unreadable disk deletes nothing; a refused trim moves on; unreflecte
   assert.deepEqual(asked, [])
   const was = config.pruneFreePct; config.pruneFreePct = 5
   try {
-    const v = vol(3)
-    const r = await trimUnderPressure([cand(1, 1), cand(2, 2), cand(3, 3)], { free: v.read, trim: async (c) => { if (c.torrentId === 1) throw new Error('no'); asked.push(c.torrentId) } })
-    assert.deepEqual(r, [2]); assert.deepEqual(asked, [2]) // space never changed: stops after one
+    const v = vol(3), tried: number[] = []
+    const r = await trimUnderPressure([cand(1, 1), cand(2, 2), cand(3, 3)], { free: v.read, trim: async (c) => { if (c.torrentId === 1) throw new Error('no'); tried.push(c.torrentId) } })
+    assert.deepEqual(r, [2]); assert.deepEqual(tried, [2]) // space never changed: stops after one
   } finally { config.pruneFreePct = was }
 })
 
