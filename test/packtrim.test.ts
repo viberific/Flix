@@ -78,12 +78,30 @@ test('pack: an episode lined up but never watched is never taken', async () => {
   assert.ok(!p.files.some((f) => f.index === 3))
 })
 
-test('pack: nothing goes while someone is partway through an episode of it', async () => {
+test('pack: an episode left partway days ago does not hold the rest of the pack', async () => {
   interest(4, { position: 600 })
   const p = await trimPlan(T, engine)
+  assert.equal(p.ok, true, p.why)
+  assert.deepEqual(p.files.map((f) => f.label), ['S01E01', 'S01E02', 'S01E03'])
+})
+
+test('pack: nothing goes while someone is watching an episode of it right now', async () => {
+  interest(4, { position: 600, at: now() })
+  const p = await trimPlan(T, engine)
   assert.equal(p.ok, false)
-  assert.match(p.why, /partway/)
+  assert.match(p.why, /right now/)
   db.prepare('DELETE FROM interests WHERE torrent_id = ? AND file_index = 4').run(T)
+})
+
+test('pack: a pack the engine never downloaded itself (re-added, adopted) still qualifies once its seeding goal is met', async () => {
+  const p = await trimPlan(T, { ...engine, downloaded: 0, uploaded: 0, seeding_time: 140 * 3600 })
+  assert.equal(p.ok, true, p.why)
+})
+
+test('pack: it says how many episodes are watched', async () => {
+  const p = await trimPlan(T, engine)
+  assert.equal(p.episodes, 6)
+  assert.equal(p.watched, 3)
 })
 
 test('pack: nothing goes before BTN’s seeding goal is met, or before the pack is all here', async () => {
@@ -103,4 +121,8 @@ test('pack: with a second person, only episodes both have watched (or let go of)
   db.prepare(`INSERT INTO interests (user_id, torrent_id, file_index, created_at, updated_at, watched_at) VALUES (?,?,?,?,?,?)`).run(kid, T, 0, old, old, old)
   const p = await trimPlan(T, engine)
   assert.deepEqual(p.files.map((f) => f.label), ['S01E01'])
+  // ...and the others say why, instead of silently not being listed
+  assert.deepEqual(p.skipped.map((k) => k.label), ['S01E02', 'S01E03'])
+  assert.match(p.skipped.find((k) => k.label === 'S01E02')!.why, /not watched yet by kid/)
+  assert.match(p.skipped.find((k) => k.label === 'S01E03')!.why, /half hour/)
 })

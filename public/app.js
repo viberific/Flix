@@ -4376,6 +4376,16 @@ function downloadsPanel(data, root) {
     const shownSize = (g) => filt === 'all' ? g.items.reduce((n, i) => n + (i.pk ? 0 : i.held), 0) : filt === 'both' ? g.size.both + g.size.packEp : g.size[filt]
     const list = all.filter((g) => filt === 'all' || inF(g) > 0).sort((a, b) => shownSize(b) - shownSize(a) || a.name.localeCompare(b.name)) // biggest first
     const chip = (id, label, n) => `<button type="button" class="fchip${filt === id ? ' on' : ''}" data-sf="${id}" aria-pressed="${filt === id}">${label}<span class="fc-n">${n}</span></button>`
+    // Under a season pack: how far through it the house is, what already went, and -- when a watched episode is not offered for
+    // removal -- exactly why, so an empty Seeded & watched list never leaves anyone guessing.
+    const packNote = (x) => {
+      const p = x.pack
+      if (!p) return ''
+      const lines = [`${p.watched} of ${p.episodes || '?'} episodes watched${p.trimmed.length ? ` · already removed: ${p.trimmed.join(', ')}` : ''}`]
+      if (p.skipped.length) lines.push(`Kept for now: ${p.skipped.slice(0, 4).map((k) => `${k.label} (${k.why})`).join(', ')}${p.skipped.length > 4 ? ` and ${p.skipped.length - 4} more` : ''}`)
+      else if (p.why && p.watched > p.trimmed.length) lines.push(`Watched episodes can’t be removed yet: ${p.why}`)
+      return lines.map((l) => `<span class="dim sm">${esc(l)}</span>`).join('')
+    }
     const rowOf = ({ x, c, held, pk }) => {
       if (pk) return `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(pk.label)}</b><span class="dim sm">Watched · part of the ${esc(epLabel(x).replace(' (whole season)', ''))} pack, which finished seeding</span></span>
         <span class="badge ok">${CATS.packEp.badge}</span><span class="fg-size">${gb(held)}</span>
@@ -4383,7 +4393,7 @@ function downloadsPanel(data, root) {
       const note = c === 'wnotS' ? esc(x.seedNote || 'still seeding') : c === 'snotW' ? (x.watching?.length ? `${esc(x.watching.join(', '))} is partway through it` : `Not watched yet by ${esc(x.notWatched.join(', '))}`)
         : (x.left ?? 0) > 0 ? `${Math.round((x.progress ?? 0) * 100)}% downloaded` : `${esc(x.seedNote || 'still seeding')}${x.notWatched?.length ? ' · not watched yet by ' + esc(x.notWatched.join(', ')) : ''}`
       const can = (x.left ?? 0) === 0 && x.seedMet
-      return `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(epLabel(x))}</b><span class="dim sm">${c === 'both' ? 'Watched · seeding goal met' : note}</span></span>
+      return `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(epLabel(x))}</b><span class="dim sm">${c === 'both' ? 'Watched · seeding goal met' : note}</span>${packNote(x)}</span>
         <span class="badge ${CATS[c].cls}">${CATS[c].badge}</span><span class="fg-size">${gb(held)}</span>
         ${can ? `<button class="rm-btn icon" data-rm="${x.torrent_id}" title="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}" aria-label="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}">${trash}</button>` : '<span class="fg-gap"></span>'}</li>`
     }
