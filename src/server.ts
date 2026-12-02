@@ -29,6 +29,7 @@ import { spriteMeta, spritePath, startSpriteSweeper } from './sprites.ts'
 import { startExtrasPlanner } from './extras.ts'
 import { creditsAt as blackCredits } from './credits.ts'
 import { segmentsFor } from './segments.ts'
+import { introDbFor, lookupIntroDb } from './introdb.ts'
 import { parseEpisodeTag } from './btn/parse.ts'
 import { artPathSql, getArt, getCastPhoto, getPosterThumb, getStill, POSTER_WIDTHS } from './art.ts'
 import { episodeInfoFor, queueEpisodeInfo } from './episodeinfo.ts'
@@ -839,15 +840,20 @@ const audioIdx = (v: unknown) => { const n = Number(v ?? 0); return Number.isInt
  */
 const CONVERT_OFF = 'This file would need converting, and converting is turned off. Flix plays files as they are.'
 /**
- * What /info tells the player about where the intro and credits are, and how the credits were found: 'print' (the sound
- * this episode shares with others of its season, segments.ts: the closing theme itself), else 'black' (a black card with
- * silence, credits.ts). The player trusts the first enough to start its countdown with the credits; the second only to
- * offer the next episode. The intro comes from shared sound only.
+ * What /info tells the player about where the recap, intro and credits are, and where the credits answer came from.
+ * TheIntroDB first (introdb.ts: marked by people, so it is the one to trust). Only for an episode nobody has marked there
+ * does Flix fall back on its own guesses: 'print' (the sound this episode shares with others of its season, segments.ts:
+ * the closing theme itself), else 'black' (a black card with silence, credits.ts). The player trusts TheIntroDB and 'print'
+ * enough to start its countdown with the credits; 'black' only to offer the next episode.
  */
 function markers(t: number, f: number, duration: number) {
+  const idb = introDbFor(t, f, duration)
   const seg = segmentsFor(t, f, duration)
+  const intro = idb?.intro ?? seg.intro
+  const recap = idb?.recap ?? null
+  if (idb?.creditsAt != null) return { creditsAt: idb.creditsAt, creditsFrom: 'introdb', intro, recap }
   const black = seg.creditsAt == null ? blackCredits(t, f, duration) : null
-  return { creditsAt: seg.creditsAt ?? black, creditsFrom: seg.creditsAt != null ? 'print' : black != null ? 'black' : null, intro: seg.intro }
+  return { creditsAt: seg.creditsAt ?? black, creditsFrom: seg.creditsAt != null ? 'print' : black != null ? 'black' : null, intro, recap }
 }
 
 app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
@@ -864,6 +870,9 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const complete = (fi?.file.progress ?? 0) >= 1
   const source = fi ? join(fi.layout.savePath, fi.file.name) : undefined
   const p = await probe(+t, +f, { complete, source, savePath: fi?.layout.savePath })
+  // TheIntroDB is asked now (once per file, then kept), while the rest of this answer is put together; markers() below
+  // reads what it said. A slow answer never holds the play for more than a couple of seconds.
+  const introDb = lookupIntroDb(+t, +f, fi?.file.name ?? null, p.duration ?? 0).catch(() => {})
   // A play has begun: from here the box belongs to it, and any copy running in the background for something else stands
   // down (see beginPlayback). Nothing is refused here -- a play outranks every other job there is.
   beginPlayback(+t, +f)
@@ -917,6 +926,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
     }
     notePlayOpen(+t, +f, a, false, encode, q) // the first minute of pieces has the drive to itself (see warming)
     chose('hls', { seg, encode, why: force ? 'device could not decode it' : q ? `smaller size ${q}p` : encode ? 'picture must be converted' : 'sound must be converted' })
+    await introDb
     const ht = `/api/tv/${token}/${t}/${f}/${seg}`
     const mt = 'application/vnd.apple.mpegurl'
     return {
@@ -933,6 +943,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const tv = `/api/tv/${token}/${t}/${f}/${path}`
   // What the receiver must be told the link is, since it decides how to play it from this alone.
   const tvType = direct ? await rawType(+t, +f) : 'video/mp4'
+  await introDb
   return {
     mode: direct ? 'direct' : 'file', url: `${base}/${path}`, tvUrl: tv, tvType, seekable: true,
     // Direct only because the device said it takes this sound (AC-3 / E-AC-3 in "cv", which only the TV app's own player
@@ -942,8 +953,8 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
     // The HDR playlist went with the other conversions. An HDR episode is repacked with its picture copied and its colour
     // tags kept, and the player falls back to that file when there is no hdrUrl.
     hdrUrl: null, hdrTvUrl: null,
-    // Where the credits begin and where the intro is, measured once in the background after the file finished downloading
-    // (see planExtras); null when there is no marker yet, and the player then estimates the credits from the runtime.
+    // Where the recap, intro and credits are: TheIntroDB's answer, else what was measured in the background after the file
+    // finished downloading (see planExtras); null when neither has one, and the player then estimates the credits.
     ...markers(+t, +f, p.duration ?? 0),
     audio: p.audio, chapters: p.chapters,
     subs: subsList, quality: null, qualities,
