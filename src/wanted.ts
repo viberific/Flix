@@ -61,11 +61,12 @@ export async function wantedBytes(torrentId: number): Promise<Wanted | null> {
   if (!rel.is_pack) return null
   const files = await engineFiles(rel.info_hash)
   if (!files.length) return null
-  const want = wantedIndexes(torrentId)
+  const gone = new Set((db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ?').all(torrentId) as { file_index: number }[]).map((r) => r.file_index))
+  const want = wantedIndexes(torrentId).filter((i) => !gone.has(i))
   // Files somebody asked for. Before the first interest is written (a pack added but not yet played, an adopted torrent)
   // the files the engine has enabled are the ones Flix selected, so those stand in.
   // A season is fetched whole, so every file the engine has switched on counts, not just the ones somebody played.
-  const list = files.filter((f) => want.includes(f.index) || f.priority > 0)
+  const list = files.filter((f) => !gone.has(f.index) && (want.includes(f.index) || f.priority > 0))
   if (!list.length) return null
   const wanted = list.reduce((n, f) => n + f.size, 0)
   const held = list.reduce((n, f) => n + f.size * Math.min(1, Math.max(0, f.progress)), 0)

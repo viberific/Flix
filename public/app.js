@@ -4348,13 +4348,15 @@ function downloadsPanel(data, root) {
       wnotS: { chip: 'Watched, still seeding', badge: 'Still seeding', cls: 'warn', hint: 'Watched by everyone, but BTN still wants it seeded. It cannot be removed yet.' },
       snotW: { chip: 'Seeded, not watched', badge: 'Not watched', cls: 'info', hint: 'Seeding goal met, but someone has not finished it. Removing it means downloading it again.' },
       other: { chip: 'Other', badge: 'Not done', cls: 'dim', hint: '' },
+      // One watched episode inside a season pack that is otherwise kept. Removing it stops the whole pack seeding, so it asks first.
+      packEp: { chip: '', badge: 'In season pack', cls: 'ok', hint: '' },
     }
     const catOf = (x) => {
       if ((x.left ?? 0) > 0) return 'other'
       const seen = !(x.notWatched?.length) && !(x.watching?.length)
       return x.seedMet ? (seen ? 'both' : 'snotW') : (seen ? 'wnotS' : 'other')
     }
-    const ORDER = ['both', 'wnotS', 'snotW', 'other']
+    const ORDER = ['both', 'packEp', 'wnotS', 'snotW', 'other']
     const two = (n) => String(n).padStart(2, '0')
     const epLabel = (x) => x.season != null && (x.is_pack || x.episode == null) ? `Season ${x.season} (whole season)`
       : x.season != null ? `S${two(x.season)}E${two(x.episode)}${x.episode_end > x.episode ? 'E' + two(x.episode_end) : ''}` : (x.label || 'Episode')
@@ -4362,17 +4364,22 @@ function downloadsPanel(data, root) {
     for (const x of d.downloads) {
       if (x.state !== 'active' || x.missing) continue
       const key = x.series_id != null ? 'id:' + x.series_id : 'n:' + x.series
-      const g = shows.get(key) ?? shows.set(key, { key, seriesId: x.series_id ?? null, name: x.series, items: [], n: { both: 0, wnotS: 0, snotW: 0, other: 0 }, size: { both: 0, wnotS: 0, snotW: 0, other: 0 } }).get(key)
+      const g = shows.get(key) ?? shows.set(key, { key, seriesId: x.series_id ?? null, name: x.series, items: [], n: { both: 0, packEp: 0, wnotS: 0, snotW: 0, other: 0 }, size: { both: 0, packEp: 0, wnotS: 0, snotW: 0, other: 0 } }).get(key)
       const c = catOf(x), held = x.held ?? x.size ?? 0
       g.items.push({ x, c, held }); g.n[c]++; g.size[c] += held
+      for (const f of x.packWatched ?? []) { g.items.push({ x, c: 'packEp', held: f.bytes, pk: f }); g.n.packEp++; g.size.packEp += f.bytes }
     }
     const all = [...shows.values()]
     const total = (c) => all.reduce((n, g) => n + g.n[c], 0), totalSize = (c) => all.reduce((n, g) => n + g.size[c], 0)
-    const filt = statusFilter ?? (total('both') ? 'both' : 'all') // nothing ready to remove: start on the whole list rather than an empty one
-    const shownSize = (g) => filt === 'all' ? g.items.reduce((n, i) => n + i.held, 0) : g.size[filt]
-    const list = all.filter((g) => filt === 'all' || g.n[filt] > 0).sort((a, b) => shownSize(b) - shownSize(a) || a.name.localeCompare(b.name)) // biggest first
+    const filt = statusFilter ?? (total('both') || total('packEp') ? 'both' : 'all') // nothing ready to remove: start on the whole list rather than an empty one
+    const inF = (g) => filt === 'both' ? g.n.both + g.n.packEp : g.n[filt]
+    const shownSize = (g) => filt === 'all' ? g.items.reduce((n, i) => n + (i.pk ? 0 : i.held), 0) : filt === 'both' ? g.size.both + g.size.packEp : g.size[filt]
+    const list = all.filter((g) => filt === 'all' || inF(g) > 0).sort((a, b) => shownSize(b) - shownSize(a) || a.name.localeCompare(b.name)) // biggest first
     const chip = (id, label, n) => `<button type="button" class="fchip${filt === id ? ' on' : ''}" data-sf="${id}" aria-pressed="${filt === id}">${label}<span class="fc-n">${n}</span></button>`
-    const rowOf = ({ x, c, held }) => {
+    const rowOf = ({ x, c, held, pk }) => {
+      if (pk) return `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(pk.label)}</b><span class="dim sm">Watched · part of the ${esc(epLabel(x).replace(' (whole season)', ''))} pack, which finished seeding</span></span>
+        <span class="badge ok">${CATS.packEp.badge}</span><span class="fg-size">${gb(held)}</span>
+        <button class="rm-btn icon" data-trim="${x.torrent_id}" data-idx="${pk.index}" data-label="${esc(pk.label)}" data-size="${gb(held)}" title="Remove ${esc(pk.label)} from the pack" aria-label="Remove ${esc(pk.label)} from the season pack">${trash}</button></li>`
       const note = c === 'wnotS' ? esc(x.seedNote || 'still seeding') : c === 'snotW' ? (x.watching?.length ? `${esc(x.watching.join(', '))} is partway through it` : `Not watched yet by ${esc(x.notWatched.join(', '))}`)
         : (x.left ?? 0) > 0 ? `${Math.round((x.progress ?? 0) * 100)}% downloaded` : `${esc(x.seedNote || 'still seeding')}${x.notWatched?.length ? ' · not watched yet by ' + esc(x.notWatched.join(', ')) : ''}`
       const can = (x.left ?? 0) === 0 && x.seedMet
@@ -4381,8 +4388,8 @@ function downloadsPanel(data, root) {
         ${can ? `<button class="rm-btn icon" data-rm="${x.torrent_id}" title="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}" aria-label="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}">${trash}</button>` : '<span class="fg-gap"></span>'}</li>`
     }
     const delShow = (g) => {
-      const done = g.items.filter((i) => (i.x.left ?? 0) === 0 && i.x.seedMet), total = g.items.reduce((n, i) => n + i.held, 0)
-      return `<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${g.items.length - done.length}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete every episode of ${esc(g.name)}" aria-label="Delete show ${esc(g.name)}">${trash}<span>Delete show</span></button>`
+      const own = g.items.filter((i) => !i.pk), done = own.filter((i) => (i.x.left ?? 0) === 0 && i.x.seedMet), total = own.reduce((n, i) => n + i.held, 0)
+      return `<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${own.length - done.length}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete every episode of ${esc(g.name)}" aria-label="Delete show ${esc(g.name)}">${trash}<span>Delete show</span></button>`
     }
     const stRow = (g) => {
       const k = 'st|' + g.key, open = openStatus.has(k)
@@ -4489,6 +4496,21 @@ function downloadsPanel(data, root) {
       draw(await api('/api/admin/downloads')); loadChart()
     } catch (e) { busy(b, false); b.classList.remove('danger'); b.innerHTML = `${trash}<span>Remove watched</span>`; flashNote(e.message) }
   }
+  /** One watched episode of a season pack. Its torrent stops seeding when it goes, so a dialog says so first. */
+  async function onTrim(b) {
+    const ok = await askConfirm({
+      title: `Remove ${b.dataset.label}?`,
+      body: `<p>${esc(b.dataset.label)} (${esc(b.dataset.size)}) is part of a season pack. Removing it deletes the watched episode and <b>stops the pack seeding</b> from here on. BTN's seeding goal for it has already been met.</p><p class="dim">Episodes of the pack nobody has watched yet stay on the server. Playing a removed episode again downloads it again.</p>`,
+      confirm: 'Remove and stop seeding',
+    })
+    if (!ok) { b.focus({ preventScroll: true }); return }
+    busy(b, true)
+    try {
+      const r = await api(`/api/admin/downloads/${b.dataset.trim}/trim`, { files: [Number(b.dataset.idx)] })
+      flashNote(`Removed ${r.labels.join(', ')} (${gb(r.freed)}); the season pack no longer seeds`)
+      draw(await api('/api/admin/downloads')); loadChart()
+    } catch (e) { busy(b, false); flashNote(e.message) }
+  }
   /** Delete show: everything of it, watched or not, once the dialog is confirmed. */
   async function onShowDelete(b) {
     const n = Number(b.dataset.count) || 0, still = Number(b.dataset.still) || 0, unwatched = Number(b.dataset.unwatched) || 0
@@ -4532,6 +4554,7 @@ function downloadsPanel(data, root) {
   function wire(el) {
     if (!el) return
     el.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => onRemove(b) })
+    el.querySelectorAll('[data-trim]').forEach((b) => { b.onclick = () => onTrim(b) })
     el.querySelectorAll('[data-gdel]').forEach((b) => { b.onclick = () => onGroupRemove(b) })
     el.querySelectorAll('[data-gall]').forEach((b) => { b.onclick = () => onShowDelete(b) })
     el.querySelectorAll('[data-resh]').forEach((b) => { b.onclick = async () => {

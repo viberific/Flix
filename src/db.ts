@@ -116,7 +116,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS pack_files (
   torrent_id INTEGER NOT NULL, idx INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
   season INTEGER, episode INTEGER, episode_end INTEGER, PRIMARY KEY (torrent_id, idx)
 );
-CREATE TABLE IF NOT EXISTS pack_listed (torrent_id INTEGER PRIMARY KEY, listed_at INTEGER NOT NULL);`)
+CREATE TABLE IF NOT EXISTS pack_listed (torrent_id INTEGER PRIMARY KEY, listed_at INTEGER NOT NULL);
+-- Watched episodes taken out of a season pack that is otherwise still on disk (packtrim.ts): the file is gone, the rest of the pack stays.
+CREATE TABLE IF NOT EXISTS pack_trimmed (torrent_id INTEGER NOT NULL, file_index INTEGER NOT NULL, trimmed_at INTEGER NOT NULL, bytes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (torrent_id, file_index));`)
 
 // What the home screen and the library rules know about each show (TMDB/TVmaze): service, premiere, popularity, spoken language, episodes per season.
 db.exec(`CREATE TABLE IF NOT EXISTS series_net (
