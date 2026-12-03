@@ -131,6 +131,13 @@ test('the loading logo never moves when the line and the bar arrive: they hang f
   assert.match(css, /\.p-under \{ grid-row: 3; align-self: start;/)
 })
 
+test('Discover is a band of rows, one per genre in trending order, with nothing to pick', () => {
+  assert.match(app, /fetch\('\/api\/discover\?rows=1'\)/, 'one request fills every row')
+  assert.match(app, /<section id="disc" class="disc-band">/, 'on a band of its own')
+  assert.doesNotMatch(app, /id="discgrid"|id="discsort"|id="discg"/, 'no grid, no genre or order pickers')
+  assert.match(css, /\.disc-band::before \{/, 'the band has its own background')
+})
+
 test('a first download shows the trailer in the frame, facts under it and the bar, and nothing else', () => {
   assert.match(app, /if \(previewsOn\(\) && navigator\.onLine\) frameTrailer\(\)/, 'the Profile trailer switch is honoured here too')
   assert.match(app, /frameTr\?\.\(settled \|\| isTv\)/, 'the trailer goes the moment the episode does; at once on a television, whose decoder is starting')

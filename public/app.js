@@ -107,12 +107,6 @@ const go = (h) => { location.hash = h }
 const hue = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)
 const pct = (p, d) => Math.min(100, Math.round((p / (d || 1)) * 100))
 
-/* ---------- Discover filters ---------- */
-// Discover's two controls, drawn as the app's own pill rail (the same .pills/.pill the seasons and the settings use): a
-// genre, and the order the shows come in. There is no service filter -- see /api/discover in src/server.ts.
-const DISCOVER_SORTS = [['trending', 'Trending'], ['new', 'Newest'], ['rating', 'Best rated']]
-const discPill = (label, value) => `<button class="pill" role="tab" data-v="${esc(value)}" aria-selected="false">${esc(label)}</button>`
-
 /* ---------- profile marks ---------- */
 // What a person chooses for their profile is a colour: their initial, set in the app's own type, on a deep two-tone
 // gradient with the same glass edge as the logo -- quiet enough to sit in the top bar, distinct enough to tell people apart
@@ -829,52 +823,25 @@ async function homeView(q, local = false) {
       for (const [i, sec] of home.sections.entries()) if (!(queue?.used === 'section' && i === 0)) html += `<h2 class="sec">${esc(sec.title)}</h2>${rowOf(sec.series, tile)}`
       // Discover: the whole library, behind the few rows picked above. The filters are a fetch each rather than a page of
       // their own, so a filtered view cannot be lost to a Back press and the router needs no new route for it.
-      html += `<section id="disc"><h2 class="sec">Discover <span class="dim" style="font-weight:500;font-size:.7em" id="discount"></span></h2>
-        <div class="disc-f">
-          <div class="disc-grp"><span class="disc-lb" id="discglb">Genre</span><div class="pills" role="tablist" aria-labelledby="discglb" id="discg">${discPill('Every genre', '')}</div></div>
-          <div class="disc-grp"><span class="disc-lb" id="discslb">Order</span><div class="pills" role="tablist" aria-labelledby="discslb" id="discsort">${DISCOVER_SORTS.map(([v, l]) => discPill(l, v)).join('')}</div></div>
-        </div><div class="grid" id="discgrid"></div>
-        <div style="text-align:center;margin:14px 0"><button class="btn" id="discmore" hidden>Show more</button></div></section>`
+      // Discover: the whole library, behind the rows picked above, as a row per genre in trending order on a band of its own,
+      // so it reads as a different place from the rows above it. Filled by one request once the page is up.
+      html += `<section id="disc" class="disc-band"><div class="disc-head"><h2 class="disc-title">Discover</h2><span class="disc-sub">Trending in every genre</span></div><div id="discrows"><div class="disc-wait" aria-hidden="true"></div></div></section>`
       if (!home.sections.length && !home.myList?.length && !home.because && !home.picked) html += `<div class="empty fill">${home.checking ? `Checking ${home.checking} show${home.checking === 1 ? '' : 's'} with BroadcasTheNet. Only English-language shows whose whole first season is available are listed, so this fills in over the next few minutes.` : 'Nothing here yet. The home screen shows rows of ten from HBO, Crave, Showcase, Netflix, Disney+, Apple TV+ and Paramount+ as Flix learns which service each show is on; search finds everything else.'}</div>`
     }
     html += '</div>'
     app.innerHTML = html
     wireRows(app)
-      // Nothing here is a route: the pills just refetch. Paging appends, so a person keeps their place.
-      const dg = $('#discg'), dsort = $('#discsort'), dgrid = $('#discgrid'), dmore = $('#discmore'), dcount = $('#discount')
-      if (dgrid) {
-        let dpage = 0, dgenre = '', dorder = DISCOVER_SORTS[0][0], genresFilled = false
-        // Which pill in a rail is the chosen one: the filled pill, the same way a season reads.
-        const mark = (box, v) => box.querySelectorAll('.pill').forEach((p) => p.setAttribute('aria-selected', String(p.dataset.v === v)))
-        const loadDiscover = async (append) => {
-          const pr = new URLSearchParams({ sort: dorder, page: String(dpage) })
-          if (dgenre) pr.set('genre', dgenre)
-          const d = await fetch('/api/discover?' + pr).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-          if (!d) { dgrid.innerHTML = '<div class="empty">Could not read the library just now.</div>'; return }
-          const tiles = d.series.filter((x) => !inQueue.has(x.id)).map(tile).join('')
-          if (append) dgrid.insertAdjacentHTML('beforeend', tiles)
-          else dgrid.innerHTML = tiles || `<div class="empty">${dgenre ? 'No shows in that genre yet.' : 'No shows in the library yet.'}</div>`
-          // An empty library has nothing to filter: the page's own "Nothing here yet" says why, so the filters are not shown.
-          const disc = $('#disc'); if (disc && !append && disc.hidden !== (disc.hidden = !d.total && !dgenre)) centerFills()
-          // The genres are filled once, from the first answer, so choosing one cannot shrink the choices to itself.
-          if (!genresFilled && d.genres?.length) { genresFilled = true; dg.insertAdjacentHTML('beforeend', d.genres.map((g) => discPill(g, g)).join('')); mark(dg, dgenre) }
-          dcount.textContent = d.total ? `${d.total} show${d.total === 1 ? '' : 's'}` : ''
-          dmore.hidden = (dpage + 1) * d.per >= d.total
-        }
-        const resetDiscover = () => { dpage = 0; loadDiscover(false) }
-        // A pick refetches from the top; the rail holds focus where it was, so a remote can carry on down the row.
-        const picks = (box, put) => (e) => { const p = e.target.closest?.('.pill'); if (!p || p.getAttribute('aria-selected') === 'true') return; put(p.dataset.v); mark(box, p.dataset.v); resetDiscover() }
-        dg.onclick = picks(dg, (v) => { dgenre = v })
-        dsort.onclick = picks(dsort, (v) => { dorder = v })
-        mark(dsort, dorder)
-        let more = false
-        const nextPage = () => { if (more || dmore.hidden) return; more = true; dpage++; loadDiscover(true).finally(() => { more = false }) }
-        dmore.onclick = nextPage
-        // On a television nobody walks down to a "Show more" button and presses it: the next page loads as the highlight nears the end
-        // of what is there, so the grid just keeps going.
-        if (isTv) dgrid.addEventListener('focusin', (e) => { const t = e.target.closest?.('.tile'); if (t && [...dgrid.children].indexOf(t) >= dgrid.children.length - 12) nextPage() })
-        loadDiscover(false)
-      }
+    const drows = $('#discrows')
+    if (drows) fetch('/api/discover?rows=1').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
+      if (!drows.isConnected) return
+      if (!d) { drows.innerHTML = '<div class="empty">Could not read the library just now.</div>'; return }
+      // What the Queue already holds is not offered again here, as before; a row left with too little to scroll is dropped.
+      const rows = (d.rows ?? []).map((r) => ({ ...r, series: r.series.filter((x) => !inQueue.has(x.id)) })).filter((r) => r.series.length >= 3)
+      const disc = $('#disc')
+      if (!rows.length) { if (disc && !disc.hidden) { disc.hidden = true; centerFills() } return }
+      drows.innerHTML = rows.map((r) => `<h2 class="sec">${esc(r.genre)}</h2>${rowOf(r.series, tile)}`).join('')
+      wireRows(drows)
+    })
     wireLeavingPrompt()
     const tb = $('#tobrowse'); if (tb) tb.onclick = () => { try { sessionStorage.setItem('flix.toDisc', '1') } catch { /* ignore */ } }
     let toDisc = false; try { toDisc = sessionStorage.getItem('flix.toDisc') === '1'; sessionStorage.removeItem('flix.toDisc') } catch { /* ignore */ }

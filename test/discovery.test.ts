@@ -91,6 +91,19 @@ test('Discover lists the HBO show and none of the three hidden services', async 
   assert.ok(body.genres.includes('Drama'))
 })
 
+test('Discover as rows: a row per genre, each from the same list and long enough to scroll', async () => {
+  const plain = await get('/api/discover')
+  const body = await get('/api/discover?rows=1')
+  assert.ok(Array.isArray(body.rows), 'the answer is rows')
+  assert.ok(!('series' in body), 'and not a page of the grid')
+  const allowed = ids(plain.series)
+  for (const r of body.rows) {
+    assert.ok(plain.genres.includes(r.genre), `${r.genre} is one of Discover's genres`)
+    assert.ok(r.series.length >= 3, `${r.genre} has enough shows to be a row`)
+    for (const x of r.series) assert.ok(allowed.has(x.id), `${x.id} in ${r.genre} is a show Discover lists`)
+  }
+})
+
 test('search finds the HBO show and none of the three hidden services', async () => {
   const all = await get('/api/series?q=')
   const listed = ids(all.series)

@@ -361,6 +361,14 @@ app.get('/api/discover', auth, async (req) => {
     : sort === 'rating' ? (a, b) => (b.score ?? 0) - (a.score ?? 0) || b.latest - a.latest
     : (a, b) => heat(b.id) - heat(a.id) || b.latest - a.latest)
   const genres = discoverGenres(browsable.map((r) => r.genres))
+  // Home's Discover band: a row per genre, each in this order (trending, unless asked otherwise), in one answer rather than
+  // a request per row. A show sits in every genre it has; a genre with only a couple of shows makes no row.
+  if (q.rows) {
+    const rows = genres.map((g) => ({ genre: g, series: list.filter((r) => inDiscoverGenre(r.genres, g)).slice(0, 30) })).filter((r) => r.series.length >= 3)
+    const asked = new Set<number>()
+    for (const r of rows) for (const x of r.series.slice(0, 10)) if (!asked.has(x.id) && (x.rating === 'Unrated' || x.score == null)) { asked.add(x.id); queueRating(x.id) }
+    return { total: list.length, sort, rows }
+  }
   const slice = list.slice(page * per, page * per + per)
   slice.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id)) // Home and search did this; Discover did not, so what only Discover showed never got stars
   return { total: list.length, page, per, sort, genre: q.genre ?? null, genres, series: slice }

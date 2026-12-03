@@ -206,17 +206,21 @@ img.fade.in { opacity: 1; }
 .pill { flex: none; border: 1px solid var(--line); background: var(--surface); padding: 8px 18px; border-radius: 99px; font-weight: 600; font-size: 14px; color: var(--dim); transition: background .3s var(--ease), color .3s var(--ease), transform .3s var(--spring), border-color .3s; }
 .pill:active { transform: scale(.95); }
 .pill:hover { color: var(--fg); } .pill[aria-selected="true"] { background: var(--fg); color: var(--bg); border-color: transparent; transform: translateY(-1px); }
-/* Discover's filters: the same pill rail as the seasons and the settings, with a quiet caption beside each. The caption is
-   a fixed column so the genre rail and the order rail start on the same line instead of stepping in and out by its width. */
-.disc-f { display: flex; flex-direction: column; gap: 0; margin: 0 0 12px; }
-.disc-grp { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.disc-lb { flex: none; width: 54px; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
-.disc-grp .pills { flex: 1 1 auto; min-width: 0; padding: 4px 0 8px; }
-.disc-grp .pill { padding: 6px 14px; font-size: 13px; }
-@media (max-width: 520px) { .disc-grp { flex-direction: column; align-items: stretch; gap: 0; } .disc-lb { width: auto; padding: 4px 0 0; } }
-html.tv .disc-grp .pill { padding: 10px 18px; font-size: 16px; }
-html.tv .disc-lb { font-size: 13px; }
-@media (prefers-reduced-motion: reduce) { .disc-grp .pill { transition: none; } }
+/* Discover: a band of its own across the whole width, so it is plain where the picked rows end and the library begins.
+   A warm light rises from a fine glowing edge at the top and fades back into the page at the bottom; the rows sit on it. */
+.disc-band { position: relative; isolation: isolate; margin-top: 56px; padding: 30px 0 48px; }
+.disc-band::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: 50%; width: 100vw; margin-left: -50vw; pointer-events: none;
+  background: radial-gradient(70% 220px at 50% 0, color-mix(in srgb, var(--accent) 16%, transparent), transparent 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0, color-mix(in srgb, var(--accent) 3%, var(--bg)) 60%, var(--bg) 100%); }
+.disc-band::after { content: ""; position: absolute; z-index: -1; top: 0; left: 50%; width: min(1100px, 92vw); height: 1px; transform: translateX(-50%); pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 75%, #fff), transparent); box-shadow: 0 0 18px 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.disc-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 4px; }
+.disc-title { font-size: clamp(26px, 3.2vw, 36px); font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+.disc-sub { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+#discrows > h2.sec:first-child { margin-top: 18px; }
+.disc-wait { height: 260px; }
+html.tv .disc-title { font-size: 40px; }
+html.tv .disc-sub { font-size: 14px; }
 .eps { display: grid; gap: 8px; }
 .ep { display: grid; grid-template-columns: 56px 1fr auto; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 14px 16px; min-height: 68px; background: var(--surface); border: 1px solid transparent; border-radius: var(--radius);
   transition: transform .3s var(--ease), background .25s, border-color .25s; position: relative; overflow: hidden; }
