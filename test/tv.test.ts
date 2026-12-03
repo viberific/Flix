@@ -145,6 +145,14 @@ test('the next episode held back for space pauses the show and asks, once per ep
   assert.match(app, /if \(wasPlaying && alive\) v\.play\(\)/, 'the show carries on afterwards')
 })
 
+test('a trailer is on screen two seconds after the press: what it needs is fetched while the show is only highlighted', () => {
+  assert.match(app, /const PREVIEW_HOLD_MS = 1300/)
+  assert.match(app, /const PREVIEW_GROW_MS = 700/)
+  assert.match(app, /if \(!id \|\| noTrailer\.has\(id\) \|\| !onHome\(\) \|\| blocked\(\)\) return/, 'only on Home, only with trailers switched on')
+  assert.match(app, /document\.addEventListener\('focusin', \(e\) => \{ const t = e\.target\.closest\?\.\('#app \.tile'\); if \(t\) warm\(t\) \}\)/)
+  assert.match(css, /\.p-wait:has\(> \.mark\) \.p-glass:not\(\[hidden\]\) \{ display: grid; \}/, 'the facts show on a laptop and a phone on its side too')
+})
+
 test('Discover is a band of rows, one per genre in trending order, with nothing to pick', () => {
   assert.match(app, /fetch\('\/api\/discover\?rows=1'\)/, 'one request fills every row')
   assert.match(app, /<section id="disc" class="disc-band">/, 'on a band of its own')

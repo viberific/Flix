@@ -1279,12 +1279,30 @@ function tilePreviews() {
   const allowed = (id) => { const why = blocked(); if (why) previewNote(why, id); return !why }
   /** Whether holding this show would play a trailer: it is on the home page and nothing stands in the way. */
   const holdable = (t) => { const id = idOf(t); return !!id && onHome() && !noTrailer.has(id) && allowed(id) }
+  /**
+   * Warmed while a show is only highlighted (or under the mouse), so a hold has nothing left to fetch but the video itself and
+   * the trailer is on screen two seconds after the press: the show's trailer ids, YouTube's player script, and an open
+   * connection to the player's host. Only with trailers switched on, on the home page -- nothing else contacts YouTube.
+   */
+  let warmed = false
+  const warm = (t) => {
+    const id = idOf(t)
+    if (!id || noTrailer.has(id) || !onHome() || blocked()) return
+    trailerIdsOf(id).catch(() => {})
+    if (warmed) return
+    warmed = true
+    for (const h of ['https://www.youtube-nocookie.com', 'https://i.ytimg.com']) { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = h; l.crossOrigin = ''; document.head.append(l) }
+    ytApi().catch(() => { warmed = false })
+  }
+  document.addEventListener('focusin', (e) => { const t = e.target.closest?.('#app .tile'); if (t) warm(t) })
+  document.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') { const t = e.target.closest?.('#app .tile'); if (t) warm(t) } }, { passive: true })
   /** A hold begins: the poster sinks in and the light gathers while the trailer loads under it; when the hold completes,
       `commit` is called and the card opens. */
   const charge = (t, commit) => {
     hideHint()
     close()
     if (!holdable(t)) return false
+    warm(t)
     tile = t
     const id = idOf(t), mine = ++seq
     sink(t)

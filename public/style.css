@@ -1998,9 +1998,9 @@ html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
 .p-wait:has(> .mark) .mark .ripple { border-radius: 15px; }
 .p-wait:has(> .mark) > .p-under { grid-row: 2; align-self: center; width: min(1120px, 92vw, 100%); padding-top: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; row-gap: 0; align-items: center; justify-items: stretch; text-align: left; }
 @media (max-height: 520px) { .p-wait:has(> .mark) > .mark { width: 36px; height: 36px; margin: 2px 0 4px; } }
-/* A phone held upright has height to spare: the trailer and what is under it sit in the middle of the screen, and the logo
-   in the middle of the space above them, rather than pinned to the top. */
-@media (max-width: 700px) and (orientation: portrait) {
+/* A phone or tablet held upright has height to spare: the trailer and what is under it sit in the middle of the screen, and
+   the logo in the middle of the space above them, rather than pinned to the top. */
+@media (orientation: portrait) {
   .p-wait:has(> .mark) { grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr); }
   .p-wait:has(> .mark) > .mark { align-self: center; margin: 0; }
 }
@@ -2092,3 +2092,25 @@ html.tv .p-intro .pi-logo svg { filter: none; }
 .p-intro.still .pi-glow { animation: none; opacity: 1; }
 .p-intro.still .pi-logo { animation: piFade .5s ease forwards; transform: translate(-50%, -50%); }
 @media (prefers-reduced-motion: reduce) { .p-wait.gone .mark::after { display: none; } }
+/* The space box read from across the room: bigger words, a roomier list, and buttons in proportion to them. (Last in the
+   file, so it outranks the TV's general .pin-box width and button size.) */
+html.tv .space-box { width: min(660px, 100%); padding: 34px; gap: 16px; }
+html.tv .space-box > b { font-size: 32px; }
+html.tv .sp-icon { width: 58px; height: 58px; border-radius: 17px; } html.tv .sp-icon svg { width: 30px; height: 30px; }
+html.tv .sp-lead { font-size: 19px; }
+html.tv .sp-bar { height: 10px; }
+html.tv .sp-nums { font-size: 16px; }
+html.tv .sp-h { font-size: 14px; }
+html.tv .sp-item { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 18px; padding: 12px 14px; }
+html.tv .sp-pic { width: 56px; }
+html.tv .sp-t b { font-size: 20px; } html.tv .sp-t small { font-size: 16px; }
+html.tv .space-box .sp-item .btn { padding: 11px 22px; font-size: 18px; }
+html.tv .sp-none { font-size: 17px; }
+/* A short screen (a phone on its side): a shorter window and tighter gaps, so the facts under the bar still fit on it. */
+@media (max-height: 520px) {
+  .p-wait:has(> .mark) .p-frame { max-height: 40vh; }
+  .p-wait:has(> .mark) .p-title, .p-wait:has(> .mark) .p-eta, .p-wait:has(> .mark) .p-glass { margin-top: 10px; }
+}
+/* The facts are one of the three things on the first download's screen, so the rules that hid the old glass card on short or
+   landscape screens (a laptop included) do not apply to it: only an empty card (hidden) is left out. */
+.p-wait:has(> .mark) .p-glass:not([hidden]) { display: grid; }

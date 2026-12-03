@@ -536,7 +536,9 @@ test('a trailer that reaches its end starts again rather than closing: it plays 
     await p.waitForTimeout(600)
     const s = await snap(p)
     assert.equal(s.grown, true, 'still open')
-    assert.deepEqual((await rowSound(p)).log.slice(-2), [['seek', 0], ['play']], 'back to the start')
+    // The sound's swell carries on logging volume steps after it, so it is the seek and the play that are looked for, in order.
+    const log = (await rowSound(p)).log.filter((x: any[]) => x[0] !== 'vol')
+    assert.deepEqual(log.slice(-2), [['seek', 0], ['play']], 'back to the start')
   } finally { await p.close() }
 })
 
