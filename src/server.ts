@@ -1567,7 +1567,8 @@ app.post('/api/admin/downloads/group-delete', admin, async (req) => {
   const seriesId = Number(b.seriesId)
   const season = b.season == null || b.season === '' ? null : Number(b.season)
   const mode = b.mode === 'all' ? 'all' : 'watched'
-  return groupDelete(seriesId, season, mode, mode === 'all' ? 'removed by admin, whole show' : 'removed by admin, watched episodes', req.user!.id)
+  const why = mode === 'all' ? 'removed by admin, whole show' : season == null ? 'removed by admin, watched episodes of the show' : `removed by admin, watched episodes of season ${season}`
+  return groupDelete(seriesId, season, mode, why, req.user!.id)
 })
 /** Bring a hidden show back before it has anything new in it: the Restore beside it in Settings. */
 app.post('/api/admin/hidden/restore', admin, async (req) => {
