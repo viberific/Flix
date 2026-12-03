@@ -2072,7 +2072,7 @@ function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     const INTRO_MS = 4000, introAt = Date.now()
     let holding = false, holdT = null
@@ -2124,12 +2124,31 @@ function playView(seriesId, season, label) {
     // An element whose source is taken away on purpose reports an error for it: that one is ours, not playback's.
     let ignoreError = false
     // While the TV has the show the phone must stay silent: no local player, no local play keys.
-    /** The warp opening steps aside for the framed wait screen (a first fetch, a slow start, or an error). */
+    /**
+     * The warp opening hands over to the wait screen (a first fetch, a slow start): the streaks die away while the big logo
+     * glides up and shrinks onto the wait screen's own logo, and only then does the rest of the screen come in under it.
+     * `now` (an error, a stall after the picture ran) drops it on the spot.
+     */
     function introOff(now = false) {
-      const x = $('#pintro')
+      const x = $('#pintro'), w = $('#wait')
       if (!x || x.classList.contains('off')) return
-      if (now) { x.remove(); return }
-      x.classList.add('off'); setTimeout(() => x.remove(), 700)
+      x.classList.add('off')
+      const done = () => { w?.classList.remove('intro'); x.remove() }
+      const lg = $('.pi-logo', x), mk = w && [...w.children].find((c) => c.classList.contains('mark'))
+      if (now || !lg || !mk || rmq.matches) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => x.remove(), 650) } return }
+      const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect()
+      if (!a.width || !b.width) { done(); return }
+      const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
+      lg.style.animation = 'none'; lg.style.opacity = '1'
+      x.classList.add('morph')
+      requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(${b.width / a.width})` }))
+      // Landed: the wait screen's own logo takes over in the same spot (its glow fading up), and the rest of the screen
+      // comes in -- its entrances run from here, as nothing under the opening was drawn before.
+      setTimeout(() => {
+        if (!x.isConnected) return
+        mk.classList.add('from-intro'); w.classList.remove('intro')
+        x.classList.add('landed'); setTimeout(() => x.remove(), 450)
+      }, 820)
     }
     // A file on the box that has still not started after this long has something to say: the wait screen says it.
     const introT = setTimeout(() => introOff(), 9000)

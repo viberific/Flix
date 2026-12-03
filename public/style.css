@@ -1981,9 +1981,18 @@ html.tv .p-wait .p-bar i::before { display: none; }
    Laid over the wait screen inside #wait, so it leaves with it. An episode still to fetch drops it (.off) to show the framed
    wait screen underneath. */
 .p-intro { position: absolute; inset: 0; z-index: 3; background: #000; overflow: hidden; transition: opacity .6s ease; }
-.p-intro.off, .p-wait.gone .p-intro { opacity: 0; pointer-events: none; }
+.p-intro.off:not(.morph), .p-wait.gone .p-intro { opacity: 0; pointer-events: none; }
+/* Nothing of the wait screen is drawn under the opening: its entrances must run when it is uncovered, not behind it. */
+.p-wait.intro > .p-under, .p-wait.intro > .p-art { display: none; }
+.p-wait.intro > .mark { visibility: hidden; }
+/* The hand-over: the streaks and the glow die away, the black thins to the wait screen's, and the logo flies to its place. */
+.p-intro.morph { background: transparent; transition: background .9s ease; pointer-events: none; }
+.p-intro.morph .pi-fx, .p-intro.morph .pi-glow, .p-intro.morph .pi-flash { opacity: 0 !important; transition: opacity .55s ease; animation-play-state: paused; }
+.p-intro.morph .pi-logo { transition: transform .8s cubic-bezier(.65,0,.25,1); }
+.p-intro.landed .pi-logo { opacity: 0 !important; transition: opacity .4s ease .05s; }
+.mark.from-intro { animation: piFade .45s ease both; }
 .p-wait.gone .p-intro { transition: opacity .8s ease; }
-.player:has(#pintro:not(.off)) .p-mark { opacity: 0; }
+.player:has(#pintro) .p-mark { opacity: 0; }
 .p-intro .pi-glow { position: absolute; left: 50%; top: 50%; width: 110vmax; height: 110vmax; margin: -55vmax; border-radius: 50%; opacity: 0;
   background: radial-gradient(circle, rgba(255,61,113,.35), rgba(255,107,74,.12) 25%, transparent 55%); animation: piFade 1.2s ease-out .45s forwards; }
 .p-intro .pi-fx { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
