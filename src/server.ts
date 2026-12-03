@@ -37,6 +37,7 @@ import { buildEpisodes, continueWatching, currentEpisode, episodeOfFile } from '
 import { catalogChanged, listable, releasesVersion, seasonsOf, unsyncedCount } from './seasons.ts'
 import { unplayableSeries, unavailableSeries } from './candidates.ts'
 import { hiddenList, hiddenSeries, hiddenShows, hideSeries, unhideSeries } from './hidden.ts'
+import { discoverGenres, inDiscoverGenre } from './genres.ts'
 import { ensurePackFiles } from './packs.ts'
 import { diskInfo, freeFloor, health, lastBackup, startBackups } from './health.ts'
 import { ROW_SIZE, curateHome } from './home.ts'
@@ -355,11 +356,11 @@ app.get('/api/discover', auth, async (req) => {
   const heat = (id: number) => { const n = net.get(id); return n?.trending != null ? 1e6 - n.trending : (n?.popularity ?? 0) }
   let list = browsable.filter((r) => !finished.has(r.id) && (!term || String(r.name).toLowerCase().includes(term)))
     .map((r) => back.has(r.id) ? { ...r, hasNew: true } : r)
-  if (q.genre) list = list.filter((r) => r.genres.some((g: string) => g.toLowerCase() === String(q.genre).toLowerCase()))
+  if (q.genre) list = list.filter((r) => inDiscoverGenre(r.genres, String(q.genre)))
   list.sort(sort === 'new' ? (a, b) => b.latest - a.latest
     : sort === 'rating' ? (a, b) => (b.score ?? 0) - (a.score ?? 0) || b.latest - a.latest
     : (a, b) => heat(b.id) - heat(a.id) || b.latest - a.latest)
-  const genres = [...new Set(browsable.flatMap((r) => r.genres.map((g: string) => String(g).trim())))].filter(Boolean).sort((a, b) => a.localeCompare(b))
+  const genres = discoverGenres(browsable.map((r) => r.genres))
   const slice = list.slice(page * per, page * per + per)
   slice.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id)) // Home and search did this; Discover did not, so what only Discover showed never got stars
   return { total: list.length, page, per, sort, genre: q.genre ?? null, genres, series: slice }
