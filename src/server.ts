@@ -1572,9 +1572,11 @@ app.post('/api/admin/downloads/group-delete', admin, async (req) => {
 })
 /** Bring a hidden show back before it has anything new in it: the Restore beside it in Settings. */
 app.post('/api/admin/hidden/restore', admin, async (req) => {
-  const seriesId = Number((req.body as any)?.seriesId)
-  if (!Number.isInteger(seriesId)) throw Object.assign(new Error('Which show? No show was given'), { statusCode: 400 })
-  if (!unhideSeries(seriesId)) throw Object.assign(new Error('That show is not hidden any more'), { statusCode: 404 })
+  const b = (req.body ?? {}) as any
+  const ids: number[] = (Array.isArray(b.seriesIds) ? b.seriesIds : [b.seriesId]).map(Number)
+  if (!ids.length || !ids.every(Number.isInteger)) throw Object.assign(new Error('Which show? No show was given'), { statusCode: 400 })
+  // One show can be hidden under several series ids (see hiddenList): they all come back together.
+  if (!ids.map((id) => unhideSeries(id)).some(Boolean)) throw Object.assign(new Error('That show is not hidden any more'), { statusCode: 404 })
   catalogChanged() // the listings cached the hidden set against the catalog version
   return { hidden: false }
 })

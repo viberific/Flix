@@ -91,8 +91,16 @@ export function unhideSeries(seriesId: number): boolean {
  * show back is left in the table rather than deleted from a getter -- it is harmless, it is not listed, and the next Delete
  * show on that series re-stamps it.
  */
-export function hiddenList(): { seriesId: number; series: string; hiddenAt: number }[] {
-  return rows()
-    .filter((h) => !hasNew(h))
-    .map((h) => ({ seriesId: h.series_id, series: h.series ?? `Show ${h.series_id}`, hiddenAt: h.hidden_at }))
+export function hiddenList(): { seriesId: number; seriesIds: number[]; series: string; hiddenAt: number }[] {
+  // BTN can hold one show under several series ids (the same title, or the title with its year), and each was hidden on
+  // its own: they are listed as the one show they are, with every id behind it, so Restore brings them all back together.
+  const byShow = new Map<string, { seriesId: number; seriesIds: number[]; series: string; hiddenAt: number }>()
+  for (const h of rows().filter((x) => !hasNew(x)).sort((a, b) => b.hidden_at - a.hidden_at)) {
+    const name = h.series ?? `Show ${h.series_id}`
+    const key = (name.toLowerCase().replace(/\s*\((\d{4}|us|uk)\)\s*$/, '').replace(/[^a-z0-9]+/g, ' ').trim()) || String(h.series_id)
+    const g = byShow.get(key)
+    if (g) g.seriesIds.push(h.series_id)
+    else byShow.set(key, { seriesId: h.series_id, seriesIds: [h.series_id], series: name, hiddenAt: h.hidden_at })
+  }
+  return [...byShow.values()]
 }

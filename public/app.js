@@ -4519,7 +4519,7 @@ function downloadsPanel(data, root) {
     const hid = d.hidden ?? []
     $('#thidden').innerHTML = hid.length ? `<div class="sub-h">Hidden shows</div>
       <p class="dim sm" style="margin:0 0 8px;max-width:66ch">Deleted on purpose, so they are kept off the home screen, search and Discover. One comes back on its own when a new episode of it turns up, with its watch history intact; <b>Restore</b> brings it back now.</p>
-      <ul class="trows">${hid.map((x) => `<li class="trow tgrp"><div class="tgrp-body">${tposter(x.seriesId)}<span class="tgrp-txt"><b>${esc(x.series)}</b><span class="dim sm">Hidden ${ago(x.hiddenAt)}</span></span></div><span class="size"></span><span class="tacts"><button class="btn sm-btn" data-resh="${x.seriesId}" data-name="${esc(x.series)}">Restore</button></span></li>`).join('')}</ul>` : ''
+      <ul class="trows">${hid.map((x) => `<li class="trow tgrp"><div class="tgrp-body">${tposter(x.seriesId)}<span class="tgrp-txt"><b>${esc(x.series)}</b><span class="dim sm">Hidden ${ago(x.hiddenAt)}</span></span></div><span class="size"></span><span class="tacts"><button class="btn sm-btn" data-resh="${(x.seriesIds ?? [x.seriesId]).join(',')}" data-name="${esc(x.series)}">Restore</button></span></li>`).join('')}</ul>` : ''
     wire($('#thidden'))
   }
   let chartData = null, lastHealth = data.health
@@ -4647,7 +4647,7 @@ function downloadsPanel(data, root) {
     el.querySelectorAll('[data-gdel]').forEach((b) => { b.onclick = () => onGroupRemove(b) })
     el.querySelectorAll('[data-gall]').forEach((b) => { b.onclick = () => onShowDelete(b) })
     el.querySelectorAll('[data-resh]').forEach((b) => { b.onclick = async () => {
-      try { await api('/api/admin/hidden/restore', { seriesId: Number(b.dataset.resh) }); flashNote(`${b.dataset.name} is back`); draw(await api('/api/admin/downloads')); loadChart() } catch (e) { flashNote(e.message) }
+      try { await api('/api/admin/hidden/restore', { seriesIds: b.dataset.resh.split(',').map(Number) }); flashNote(`${b.dataset.name} is back`); draw(await api('/api/admin/downloads')); loadChart() } catch (e) { flashNote(e.message) }
     } })
     el.querySelectorAll('[data-gexp]').forEach((b) => { b.onclick = () => onToggle(b) })
     el.querySelectorAll('[data-sf]').forEach((b) => { b.onclick = () => {
