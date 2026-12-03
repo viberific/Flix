@@ -2056,7 +2056,7 @@ function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait" id="wait"><div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait" id="wait"><div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     const INTRO_MS = 4000, introAt = Date.now()
     let holding = false, holdT = null
@@ -2876,12 +2876,28 @@ function playView(seriesId, season, label) {
      */
     const TIPS = ['Hold ← or → on the picture to scrub with thumbnails.', 'Open a show and tap the arrow on an episode to have it ready before you sit down.', 'Captions are on by default. Turn them off from the player.', 'The next episode is queued up while this one plays.', 'Flix keeps what you have watched, so you can pick up on any screen.']
     let tipT = null
+    /**
+     * The show's own picture, shown twice from one download: sharp in the frame on the wait screen, and blurred behind
+     * everything as the light that frame casts. The banner if there is one, else the poster; nothing if neither loads.
+     * Asked for once, as soon as the screen is up, so it is usually there by the time the status line is.
+     */
+    function paintArt() {
+      const frame = $('#pframe'), glow = $('#part')
+      if (!frame || !glow || frame.firstChild) return
+      const im = new Image(); im.alt = ''; im.decoding = 'async'
+      im.onload = () => {
+        const sharp = im.cloneNode(); sharp.className = 'in'
+        frame.appendChild(sharp); glow.appendChild(im); glow.classList.add('in')
+        requestAnimationFrame(() => sharp.classList.add('in'))
+      }
+      im.onerror = () => { if (!im.dataset.f) { im.dataset.f = 1; im.src = `/api/art/${seriesId}/poster` } }
+      im.src = `/api/art/${seriesId}/banner`
+    }
     function startWhileYouWait() {
       const w = $('#pwhile'); if (!w || !play) return
       $('#pwt').textContent = `${play.seriesName || ''}${play.episodeTitle ? ' · ' + play.episodeTitle : ''}`.replace(/^ · /, '')
       $('#pwo').textContent = play.overview || ''
       $('#pwo').hidden = !play.overview
-      const art = $('#part'); if (art && !art.firstChild) { const im = new Image(); im.alt = ''; im.decoding = 'async'; im.onload = () => art.classList.add('in'); im.onerror = () => { if (!im.dataset.f) { im.dataset.f = 1; im.src = `/api/art/${seriesId}/poster` } else im.remove() }; im.src = `/api/art/${seriesId}/banner`; art.appendChild(im) }
       const tip = $('#phint'); let n = Math.floor(Math.random() * TIPS.length)
       const show = () => { tip.classList.remove('in'); setTimeout(() => { tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in') }, 350) }
       tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in')
@@ -2940,6 +2956,7 @@ function playView(seriesId, season, label) {
     $('#cnc').onclick = () => { clearInterval(timer); leavePlayer() }
 
     async function begin() {
+      paintArt()
       try {
         const askedAt = Date.now()
         play = await api('/api/watch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label, avoid, play: true })
@@ -2953,6 +2970,7 @@ function playView(seriesId, season, label) {
         startOverAsked = false
         if (savedPos > 30) offerResume(savedPos)
         $('#pt').textContent = play.seriesName || label; $('#pe').textContent = label + (play.episodeTitle ? ' · ' + play.episodeTitle : '')
+        if ($('#ptb')) { $('#ptb').textContent = play.seriesName || ''; $('#pts').textContent = label + (play.episodeTitle ? ' · ' + play.episodeTitle : '') }
         $('#rep').hidden = false
         fillEpisodeButtons()
         const qc = $('#q'); qc.textContent = play.quality; qc.hidden = false
