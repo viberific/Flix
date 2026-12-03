@@ -99,8 +99,8 @@ test('the Flix logo leaves the player with the wait screen, so it never sits ove
   // Revealing the picture marks the player live; the wait screen coming back takes that away again.
   assert.match(app, /function revealWait\(settled = false\)\s*\{[\s\S]*?pl\.classList\.add\('live'\)/)
   assert.match(app, /function restoreWait\(\)\s*\{[\s\S]*?pl\.classList\.remove\('live'\)/)
-  // The big mark on the wait screen dissolves on reveal.
-  assert.match(css, /\.p-wait\.gone \.mark \{ animation: markOut/)
+  // The mark on the wait screen drops to the middle and blinks out on reveal (a television cuts straight to the show).
+  assert.match(css, /\.p-wait\.gone \.mark \{ animation: markDrop/)
   const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH].find((p) => p && existsSync(p))
   if (!executablePath) return
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox'] })

@@ -2157,11 +2157,19 @@ function playView(seriesId, season, label) {
       clearTimeout(introT)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
       setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, 1300)
+      // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
+      const mk = [...layer.children].find((c) => c.classList.contains('mark')), r = mk?.getBoundingClientRect(), box = layer.getBoundingClientRect()
+      if (r?.width) {
+        mk.style.setProperty('--drop', Math.round(box.top + box.height / 2 - (r.top + r.height / 2)) + 'px')
+        mk.style.setProperty('--grow', (Math.min(240, Math.max(120, Math.min(box.width, box.height) * .19)) / r.width).toFixed(2))
+      }
       layer.classList.add('gone')
-      // On a television the logo is taken away at once rather than playing its bloom-and-dissolve over the first second of
-      // the picture: that second is when the TV's chip is starting the video decoder, so the animation stuttered and the
-      // mark hung over a show that was already playing. The black still lifts with it in the same frame.
+      // On a television the logo is taken away at once rather than playing its drop over the first second of the picture:
+      // that second is when the TV's chip is starting the video decoder, so an animation there stuttered and the mark
+      // hung over a show that was already playing. The black still lifts with it in the same frame. A layer with no logo
+      // left (an error took it) simply goes.
       if (settled || isTv) layer.classList.add('settled')
+      else if (!mk) layer.classList.add('settled')
       pl.classList.add('live') // the logo leaves the top bar with the wait screen
       // The fade-out hands the layer over to `visibility: hidden` by a delayed transition, and a TV's WebView sometimes never
       // finishes one -- the mark and the black were left up over the picture. So the layer is settled by the clock as well.

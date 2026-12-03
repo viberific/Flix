@@ -118,7 +118,7 @@ test('Delete show in Settings asks first, then deletes the show', { skip }, asyn
     errors.length = 0 // the other Settings panels get thin stubs; only what Restore does is under test
     await restore.click()
     await page.waitForFunction(() => !document.querySelector('[data-resh="301"]'), null, { timeout: 5000 })
-    assert.deepEqual(posted.filter((x) => x.path === '/api/admin/hidden/restore').map((x) => x.body), [{ seriesId: 301 }], 'Restore is what brings it back')
+    assert.deepEqual(posted.filter((x) => x.path === '/api/admin/hidden/restore').map((x) => x.body), [{ seriesIds: [301] }], 'Restore is what brings it back (every BTN id the show has)')
     assert.deepEqual(errors, [], 'nothing threw')
     } finally { await page.close() }
   })
