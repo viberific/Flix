@@ -45,7 +45,7 @@ export function prefetchBlocked(d: { free: number; total: number } | null, needB
 export function assertSpace(needBytes: number) {
   const d = diskInfo()
   if (d && d.free - needBytes < freeFloor(d))
-    throw Object.assign(new Error('The server is out of storage right now, so this can’t start. Ask the person who runs Flix to free up some space.'), { statusCode: 507, space: true })
+    throw Object.assign(new Error('The server is out of storage right now, so this can’t start. Ask the person who runs Flix to free up some space.'), { statusCode: 507, space: true, need: needBytes })
 }
 
 // ---- daily backup of the database (accounts, watch history, settings) -----------------------------------

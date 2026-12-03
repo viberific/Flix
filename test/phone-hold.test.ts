@@ -216,14 +216,16 @@ test('a touch cancelled at once is not a hold', { skip }, async () => {
   } finally { await p.context().close() }
 })
 
-test('a finger let go before two seconds is a tap: the show opens, no trailer', { skip }, async () => {
+test('a finger let go before the hold completes is a tap: the show opens, no trailer', { skip }, async () => {
   const p = await page()
   try {
-    await finger(p, await spot(p), 1200)
+    await finger(p, await spot(p), 900)
     await p.waitForTimeout(500)
     const s = await state(p)
     assert.match(s.hash, /series\/501/, 'opened: ' + s.hash)
-    assert.equal(s.players, 0, 'no trailer')
+    // A player may have started loading, unseen, during the hold; letting go puts it away before anything shows.
+    assert.ok(!s.lifted && !s.live && !s.grown, 'no trailer')
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-float, .pv-stage')), false, 'nothing left behind')
   } finally { await p.context().close() }
 })
 

@@ -99,8 +99,8 @@ test('the Flix logo leaves the player with the wait screen, so it never sits ove
   // Revealing the picture marks the player live; the wait screen coming back takes that away again.
   assert.match(app, /function revealWait\(settled = false\)\s*\{[\s\S]*?pl\.classList\.add\('live'\)/)
   assert.match(app, /function restoreWait\(\)\s*\{[\s\S]*?pl\.classList\.remove\('live'\)/)
-  // The big mark on the wait screen dissolves on reveal.
-  assert.match(css, /\.p-wait\.gone \.mark \{ animation: markOut/)
+  // The mark on the wait screen drops to the middle and blinks out on reveal (a television cuts straight to the show).
+  assert.match(css, /\.p-wait\.gone \.mark \{ animation: markDrop/)
   const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH].find((p) => p && existsSync(p))
   if (!executablePath) return
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox'] })
@@ -125,10 +125,57 @@ test('Downloads lists only what is saved on this device, and the phone download 
 
 test('the loading logo never moves when the line and the bar arrive: they hang from a row of their own', () => {
   assert.doesNotMatch(app, /glideWait/, 'no script chases the layout any more')
-  assert.match(app, /<div class="p-under"><div id="msg" role="status"><\/div>.*id="cnc" hidden>Cancel<\/button><\/div><\/div><\/div>`/)
+  assert.match(app, /<div class="p-under">(<div class="p-frame"[^>]*><\/div><div class="p-title".*?<\/span><\/div>)?<div id="msg" role="status"><\/div>.*id="cnc" hidden>Cancel<\/button><\/div><\/div><\/div>`/)
   assert.match(css, /\.p-wait \{[^}]*display: grid; grid-template-rows: minmax\(0, 1fr\) auto minmax\(0, 1fr\);/)
   assert.match(css, /\.p-wait > \.mark \{ grid-row: 2; \}/)
   assert.match(css, /\.p-under \{ grid-row: 3; align-self: start;/)
+})
+
+test('no room: a person pressing Download hears "Whoa there, tiger!", the next episode starting on its own hears "running low"', () => {
+  assert.match(app, /auto \? 'We’re running low on space' : 'Whoa there, tiger!'/)
+  assert.match(app, /if \(e\.space && !play && alive\) \{ if \(await spaceModal\(\{ need: e\.need, auto: autoRun > 0 \}\) && alive\) return begin\(\) \}/, 'the player offers to make room, then tries again')
+  assert.match(app, /if \(space && need > 0 && need > space\.room && !\(await makeRoom\(need\)\)\) return/, 'the Download sheet opens it instead of refusing')
+  assert.match(app, /space: !!data\.space, need: Number\(data\.need\) \|\| 0/, 'a refusal for space is told apart from any other')
+})
+
+test('the next episode held back for space pauses the show and asks, once per episode', () => {
+  assert.match(app, /const title = interrupt \? 'Sorry for the interruption'/)
+  assert.match(app, /api\('\/api\/prefetch', where\)\.then\(\(r\) => \{ if \(r\?\.noRoom && alive\) noRoomNext\(where, r\.noRoom\.need\) \}\)/)
+  assert.match(app, /if \(askedRoom \|\| !alive \|\| document\.querySelector\('\.pin-modal'\)\) return/, 'never twice, never over another box')
+  assert.match(app, /if \(wasPlaying && alive\) v\.play\(\)/, 'the show carries on afterwards')
+})
+
+test('a trailer is on screen two seconds after the press: what it needs is fetched while the show is only highlighted', () => {
+  assert.match(app, /const PREVIEW_HOLD_MS = 1300/)
+  assert.match(app, /const PREVIEW_GROW_MS = 700/)
+  assert.match(app, /if \(!id \|\| noTrailer\.has\(id\) \|\| !onHome\(\) \|\| blocked\(\)\) return/, 'only on Home, only with trailers switched on')
+  assert.match(app, /document\.addEventListener\('focusin', \(e\) => \{ const t = e\.target\.closest\?\.\('#app \.tile'\); if \(t\) warm\(t\) \}\)/)
+  assert.match(css, /\.p-wait:has\(> \.mark\) \.p-glass:not\(\[hidden\]\) \{ display: grid; \}/, 'the facts show on a laptop and a phone on its side too')
+})
+
+test('Discover is a band of rows, one per genre in trending order, with nothing to pick', () => {
+  assert.match(app, /fetch\('\/api\/discover\?rows=1'\)/, 'one request fills every row')
+  assert.match(app, /<section id="disc" class="disc-band">/, 'on a band of its own')
+  assert.doesNotMatch(app, /id="discgrid"|id="discsort"|id="discg"/, 'no grid, no genre or order pickers')
+  assert.match(css, /\.disc-band::before \{/, 'the band has its own background')
+})
+
+test('a first download shows the trailer in the frame, facts under it and the bar, and nothing else', () => {
+  assert.match(app, /if \(previewsOn\(\) && navigator\.onLine\) frameTrailer\(\)/, 'the Profile trailer switch is honoured here too')
+  assert.match(app, /frameTr\?\.\(settled \|\| isTv\)/, 'the trailer goes the moment the episode does; at once on a television, whose decoder is starting')
+  assert.match(app, /clearTimeout\(introT\); frameTr\?\.\(true\);/, 'leaving the player stops it')
+  assert.match(app, /introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\)/, 'an error stops it and gets its message back')
+  assert.doesNotMatch(app, /TIPS\[/, 'no tips')
+  assert.match(css, /\.p-wait\.first:has\(> \.mark\) #msg, \.p-wait\.first:has\(> \.mark\) \.p-why \{ display: none; \}/, 'no status line or explanation')
+})
+
+test('every episode opens on the warp logo; only an episode still to fetch swaps it for the framed wait screen', () => {
+  assert.match(app, /<div class="p-wait intro" id="wait">\$\{warpIntro\(\)\}<div class="p-art"/, 'the opening sits inside the wait layer, so it leaves with it')
+  assert.match(app, /if \(play\.firstTime\) introOff\(\)/, 'a first fetch hands over to the wait screen as soon as /api/watch says so')
+  assert.match(css, /\.p-wait\.intro > \.p-under, \.p-wait\.intro > \.p-art \{ display: none; \}/, 'the wait screen comes in after the logo lands, not behind the opening')
+  assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\); restoreWait\(\)/, 'an error never shows under the opening')
+  assert.match(app, /const introT = setTimeout\(\(\) => introOff\(\), 9000\)/, 'a file on the box that is slow to start gets the wait screen and its numbers')
+  assert.match(css, /html\.tv \.p-intro \.pi-fx i, html\.tv \.p-intro \.pi-flash \{ mix-blend-mode: normal; \}/, 'no blending on a television')
 })
 
 test('a remote reaches the logo: Left and Right leave a text field at the edge of its text', () => {

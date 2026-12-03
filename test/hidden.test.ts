@@ -120,6 +120,19 @@ test('Restore brings a hidden show back now, and a show that came back is no lon
   assert.ok(!hiddenList().some((h) => h.seriesId === sid), 'a show a new episode already brought back is not offered as hidden')
 })
 
+test('one show BTN holds under several series ids is listed once, and Restore brings every id back', async () => {
+  const { db, seasons } = await open()
+  const { hideSeries, hiddenShows, hiddenList, unhideSeries } = await import('../src/hidden.ts')
+  const ids = [810601, 810602, 810603]
+  for (const id of ids) { listableShow(db, seasons, id, 1); db.prepare('UPDATE releases SET series = ? WHERE series_id = ?').run(id === 810603 ? 'Twin Show (2020)' : 'Twin Show', id); hideSeries(id, null) }
+  seasons.catalogChanged()
+  const mine = hiddenList().filter((h) => ids.some((i) => h.seriesIds.includes(i)))
+  assert.equal(mine.length, 1, 'one row for the show, not one per series id')
+  assert.deepEqual([...mine[0].seriesIds].sort(), ids)
+  for (const id of mine[0].seriesIds) unhideSeries(id)
+  assert.ok(ids.every((id) => !hiddenShows().has(id)), 'all of them back')
+})
+
 // ---- watch history across a delete and a re-download ----------------------------------------------
 
 test('an episode watched before a delete still reads watched once the same episode is downloaded again', async () => {

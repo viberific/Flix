@@ -16,7 +16,7 @@ import { btnKeyStatus, clearQb, omdbKeyStatus, openSubtitlesKeyStatus, qbStatus,
 import { tvmazeGet, tvmazeStatus } from './tvmaze.ts'
 import { encoderInfo, encoderStatus, gpuPresent } from './encode.ts'
 import { bufferStatus, fileInfo, readRange, startPlayback, StreamTimeout } from './streaming.ts'
-import { enableNextFile } from './ahead.ts'
+import { enableNextFile, forceNextFile, nextFileNoRoom } from './ahead.ts'
 import { recoverPace, setWatching, tick as paceTick } from './pace.ts'
 import { manualOffset, needsMeasure, offsetAsk, setManualOffset, shiftFor, shiftVtt, startSync, syncRow } from './subsync.ts'
 import { wantedBytes, withFileProgress } from './wanted.ts'
@@ -37,12 +37,13 @@ import { buildEpisodes, continueWatching, currentEpisode, episodeOfFile } from '
 import { catalogChanged, listable, releasesVersion, seasonsOf, unsyncedCount } from './seasons.ts'
 import { unplayableSeries, unavailableSeries } from './candidates.ts'
 import { hiddenList, hiddenSeries, hiddenShows, hideSeries, unhideSeries } from './hidden.ts'
+import { discoverGenres, inDiscoverGenre } from './genres.ts'
 import { ensurePackFiles } from './packs.ts'
 import { diskInfo, freeFloor, health, lastBackup, startBackups } from './health.ts'
 import { ROW_SIZE, curateHome } from './home.ts'
 import { finishedShows, returningShows } from './finished.ts'
 import { fullInDays, storageHistory } from './storage.ts'
-import { autoFetch, autoNext, NEXT_EPISODE_AT, startAutoDownloads } from './autodl.ts'
+import { autoFetch, autoNext, fetchNextNow, nextEpisodeNoRoom, NEXT_EPISODE_AT, startAutoDownloads } from './autodl.ts'
 import { ensureNet, isBrowsableService, isHiddenService, netInfo, startNetworkCrawler } from './networks.ts'
 import { tasteOf, tasteSort } from './taste.ts'
 import { diag, diagAll, diagCounts, diagFiles, diagTail, errInfo, hitch, redact } from './diag.ts'
@@ -63,7 +64,8 @@ app.setErrorHandler((err: any, req: any, reply) => {
   if (status >= 500) app.log.error(err)
   // Into Flix's own log as well, with where it was thrown: the request log alone said a 500 happened, not why.
   req.flixErr = { ...errInfo(err), status }
-  reply.code(status).send({ error: err.message })
+  // Out of room says so, and how much was wanted, so the page can offer to make room rather than only report it.
+  reply.code(status).send({ error: err.message, ...(err.space ? { space: true, need: Number(err.need) || 0 } : {}) })
 })
 
 /*
@@ -355,11 +357,19 @@ app.get('/api/discover', auth, async (req) => {
   const heat = (id: number) => { const n = net.get(id); return n?.trending != null ? 1e6 - n.trending : (n?.popularity ?? 0) }
   let list = browsable.filter((r) => !finished.has(r.id) && (!term || String(r.name).toLowerCase().includes(term)))
     .map((r) => back.has(r.id) ? { ...r, hasNew: true } : r)
-  if (q.genre) list = list.filter((r) => r.genres.some((g: string) => g.toLowerCase() === String(q.genre).toLowerCase()))
+  if (q.genre) list = list.filter((r) => inDiscoverGenre(r.genres, String(q.genre)))
   list.sort(sort === 'new' ? (a, b) => b.latest - a.latest
     : sort === 'rating' ? (a, b) => (b.score ?? 0) - (a.score ?? 0) || b.latest - a.latest
     : (a, b) => heat(b.id) - heat(a.id) || b.latest - a.latest)
-  const genres = [...new Set(browsable.flatMap((r) => r.genres.map((g: string) => String(g).trim())))].filter(Boolean).sort((a, b) => a.localeCompare(b))
+  const genres = discoverGenres(browsable.map((r) => r.genres))
+  // Home's Discover band: a row per genre, each in this order (trending, unless asked otherwise), in one answer rather than
+  // a request per row. A show sits in every genre it has; a genre with only a couple of shows makes no row.
+  if (q.rows) {
+    const rows = genres.map((g) => ({ genre: g, series: list.filter((r) => inDiscoverGenre(r.genres, g)).slice(0, 30) })).filter((r) => r.series.length >= 3)
+    const asked = new Set<number>()
+    for (const r of rows) for (const x of r.series.slice(0, 10)) if (!asked.has(x.id) && (x.rating === 'Unrated' || x.score == null)) { asked.add(x.id); queueRating(x.id) }
+    return { total: list.length, sort, rows }
+  }
   const slice = list.slice(page * per, page * per + per)
   slice.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id)) // Home and search did this; Discover did not, so what only Discover showed never got stars
   return { total: list.length, page, per, sort, genre: q.genre ?? null, genres, series: slice }
@@ -680,7 +690,20 @@ app.post('/api/prefetch', auth, async (req) => {
   if (!canViewSeries(req.user, Number(seriesId))) return { ok: false }
   const uid = req.user!.id
   void autoNext(uid, Number(seriesId), season ?? null, String(label ?? '')).then(() => headOfNext(uid, Number(seriesId), season ?? null, String(label ?? ''))).catch(() => {})
-  return { ok: true }
+  // No room for it: said back, so the player can stop and ask ("Sorry for the interruption") rather than leave the next
+  // episode quietly not coming. The file after this one in a pack, else the next single episode.
+  const { torrentId, fileIndex } = fileRef(req.body)
+  const noRoom = (torrentId > 0 ? await nextFileNoRoom(torrentId, fileIndex).catch(() => null) : null)
+    ?? nextEpisodeNoRoom(uid, Number(seriesId), season ?? null, String(label ?? ''))
+  return { ok: true, ...(noRoom ? { noRoom } : {}) }
+})
+/** Yes, get the next episode now: room was made, or the person is happy to go below the pre-download pause. */
+app.post('/api/space/next', auth, async (req) => {
+  const { seriesId, season, label } = req.body as any
+  if (!canViewSeries(req.user, Number(seriesId))) throw notFound()
+  const { torrentId, fileIndex } = fileRef(req.body)
+  const ok = (torrentId > 0 && await forceNextFile(torrentId, fileIndex)) || await fetchNextNow(req.user!.id, Number(seriesId), season ?? null, String(label ?? ''))
+  return { ok }
 })
 
 /**
@@ -714,6 +737,55 @@ function downloadPlan(id: number, uid: number, pick: { season?: number | null; l
 const spaceNow = () => { const d = diskInfo(); return d ? { free: d.free, total: d.total, floor: freeFloor(d), room: Math.max(0, d.free - freeFloor(d)) } : null }
 const niceGb = (b: number) => (b >= 1e11 ? `${Math.round(b / 1e9)} GB` : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`)
 
+/**
+ * Low on space: what could go to make room, best first. Only what is safe to take: the whole file is here, BTN's seeding goal
+ * is met on it, and nobody is partway through it. Two tiers, per show: what everyone who wanted it has watched ('watched'),
+ * then what is done seeding but not watched by everyone yet ('seeded') -- that one can be fetched again (and seeded again)
+ * when someone wants it, so it may go when the space is needed now. Biggest first within a tier. The ids never leave the
+ * server: removing works the list out again (see /api/space/free), so a page can never name something unsafe.
+ */
+type SpaceItem = { seriesId: number; name: string; tier: 'watched' | 'seeded'; bytes: number; episodes: number; waiting: string[]; ids: { id: number; hash: string }[] }
+async function spaceAdvice(): Promise<SpaceItem[]> {
+  const rows = db.prepare(`SELECT d.torrent_id, d.info_hash, r.series, r.series_id FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id
+    WHERE d.state = 'active' AND r.series_id IS NOT NULL`).all() as any[]
+  const out = new Map<string, SpaceItem>()
+  const look = async (r: any) => {
+    const t = await engine.info(r.info_hash).catch(() => null)
+    if (!t || (t.amount_left ?? 0) > 0) return
+    const k = whyKept(t, r.torrent_id)
+    if (t.downloaded > 0 && !k.seed.met) return // the seeding goal holds here as everywhere
+    if (pendingViewers(r.torrent_id).length) return // somebody is partway through it
+    const tier = k.notWatched.length ? 'seeded' : 'watched'
+    const key = `${r.series_id}:${tier}`
+    const it = out.get(key) ?? out.set(key, { seriesId: r.series_id, name: r.series, tier, bytes: 0, episodes: 0, waiting: [], ids: [] }).get(key)!
+    it.bytes += Number(t.size ?? t.total_size ?? 0); it.episodes++; it.ids.push({ id: r.torrent_id, hash: r.info_hash })
+    for (const n of k.notWatched) if (!it.waiting.includes(n)) it.waiting.push(n)
+  }
+  for (let i = 0; i < rows.length; i += 6) await Promise.all(rows.slice(i, i + 6).map(look)) // a few at once, as the downloads list does
+  return [...out.values()].filter((x) => x.bytes > 0).sort((a, b) => (a.tier === b.tier ? b.bytes - a.bytes : a.tier === 'watched' ? -1 : 1))
+}
+/** Freeing space is for grown-ups: an admin, or anyone allowed TV-MA. */
+const mayFree = (u: any) => !!u?.is_admin || (Array.isArray(u?.allowed) ? u.allowed.includes('TV-MA') : u?.allowed === null)
+
+app.get('/api/space/advice', auth, async (req) => {
+  const need = Math.max(0, Number((req.query as any).need) || 0)
+  const list = await spaceAdvice()
+  return { space: spaceNow(), need, canFree: mayFree(req.user), shows: list.slice(0, 6).map(({ ids, ...x }) => x) }
+})
+app.post('/api/space/free', auth, async (req) => {
+  if (!mayFree(req.user)) throw Object.assign(new Error('Ask a grown-up to free up some space.'), { statusCode: 403 })
+  const { seriesId, tier } = (req.body ?? {}) as { seriesId?: number; tier?: string }
+  const it = (await spaceAdvice()).find((x) => x.seriesId === Number(seriesId) && x.tier === tier)
+  if (!it) throw Object.assign(new Error('That can’t be removed right now.'), { statusCode: 409 })
+  let removed = 0, freed = 0
+  for (const { id, hash } of it.ids) {
+    try { await removeDownload(id, hash, `freed for space by ${req.user!.name}`); removed++ } catch (e: any) { console.warn(`[space] ${id}: ${e?.message ?? e}`) }
+  }
+  if (removed) freed = Math.round(it.bytes * removed / it.ids.length)
+  if (!removed) throw Object.assign(new Error('Nothing could be removed just now.'), { statusCode: 409 })
+  return { removed, freed, space: spaceNow() }
+})
+
 /** What each season (and the whole show) would take, and how much room the server has: the Download sheet's sizes and its space warning. */
 app.get('/api/series/:id/download-plan', auth, async (req) => {
   const id = Number((req.params as any).id)
@@ -741,7 +813,7 @@ app.post('/api/series/:id/download-all', auth, async (req) => {
   if (sp && plan.bytes > 0 && plan.bytes > sp.room)
     throw Object.assign(new Error(sp.room <= 0
       ? 'The server is out of storage right now, so this can’t start. Ask the person who runs Flix to free up some space.'
-      : `Not enough room: this needs about ${niceGb(plan.bytes)} and the server has about ${niceGb(sp.room)} to spare. Choose less, or ask the person who runs Flix to free up some space.`), { statusCode: 507 })
+      : `Not enough room: this needs about ${niceGb(plan.bytes)} and the server has about ${niceGb(sp.room)} to spare. Choose less, or ask the person who runs Flix to free up some space.`), { statusCode: 507, space: true, need: plan.bytes })
   const { todo, episodes } = plan
   void (async () => {
     for (const [torrentId, e] of todo) {
@@ -1572,9 +1644,11 @@ app.post('/api/admin/downloads/group-delete', admin, async (req) => {
 })
 /** Bring a hidden show back before it has anything new in it: the Restore beside it in Settings. */
 app.post('/api/admin/hidden/restore', admin, async (req) => {
-  const seriesId = Number((req.body as any)?.seriesId)
-  if (!Number.isInteger(seriesId)) throw Object.assign(new Error('Which show? No show was given'), { statusCode: 400 })
-  if (!unhideSeries(seriesId)) throw Object.assign(new Error('That show is not hidden any more'), { statusCode: 404 })
+  const b = (req.body ?? {}) as any
+  const ids: number[] = (Array.isArray(b.seriesIds) ? b.seriesIds : [b.seriesId]).map(Number)
+  if (!ids.length || !ids.every(Number.isInteger)) throw Object.assign(new Error('Which show? No show was given'), { statusCode: 400 })
+  // One show can be hidden under several series ids (see hiddenList): they all come back together.
+  if (!ids.map((id) => unhideSeries(id)).some(Boolean)) throw Object.assign(new Error('That show is not hidden any more'), { statusCode: 404 })
   catalogChanged() // the listings cached the hidden set against the catalog version
   return { hidden: false }
 })

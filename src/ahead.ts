@@ -1,7 +1,7 @@
 import { db } from './db.ts'
 import { qb } from './qb.ts'
 import { engineFiles } from './wanted.ts'
-import { diskInfo, prefetchBlocked } from './health.ts'
+import { diskInfo, freeFloor, prefetchBlocked } from './health.ts'
 
 /**
  * Getting the NEXT episode of a season pack started before the current one ends.
@@ -55,6 +55,35 @@ const recent = new Map<string, number>()
 export function coverBytes(size: number, duration: number | null): number {
   if (!duration || duration <= 0) return size
   return size * Math.min(1, COVER_SEC / duration)
+}
+
+/**
+ * The next file of a pack is held back for space: how much it needs, or null when it is not (it is already lined up or
+ * here, there is no next file, or there is room). What the player asks to decide whether to interrupt for space.
+ */
+export async function nextFileNoRoom(torrentId: number, fileIndex: number): Promise<{ need: number } | null> {
+  const rel = db.prepare('SELECT info_hash, is_pack FROM releases WHERE torrent_id = ?').get(torrentId) as { info_hash: string; is_pack: number } | undefined
+  if (!rel?.is_pack) return null
+  const next = fileAfter(torrentId, fileIndex)
+  if (!next) return null
+  const nf = (await engineFiles(rel.info_hash).catch(() => [])).find((f) => f.index === next.idx)
+  if (!nf || nf.priority > 0 || nf.progress >= 1) return null
+  return prefetchBlocked(diskInfo(), nf.size) ? { need: nf.size } : null
+}
+/** The person said yes: line the next file of the pack up now, past the pre-download pause but never past the hard floor. */
+export async function forceNextFile(torrentId: number, fileIndex: number): Promise<boolean> {
+  const rel = db.prepare('SELECT info_hash, is_pack FROM releases WHERE torrent_id = ?').get(torrentId) as { info_hash: string; is_pack: number } | undefined
+  if (!rel?.is_pack) return false
+  const next = fileAfter(torrentId, fileIndex)
+  if (!next) return false
+  const nf = (await engineFiles(rel.info_hash)).find((f) => f.index === next.idx)
+  if (!nf) return false
+  if (nf.priority > 0 || nf.progress >= 1) return true
+  const d = diskInfo()
+  if (d && d.free - nf.size < freeFloor(d))
+    throw Object.assign(new Error('There still isn’t room for the next episode.'), { statusCode: 507, space: true, need: nf.size })
+  await qb.filePrio(rel.info_hash, [next.idx], 1)
+  return true
 }
 
 /**

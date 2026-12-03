@@ -97,7 +97,7 @@ async function api(path, body, method, timeoutMs) {
   const took = Date.now() - apiT0
   if (res.status >= 500) clog('apierror', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took, said: String(data.error ?? '').slice(0, 200) })
   else if (took > 5000 && !path.startsWith('/api/diag')) clog('slowapi', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took })
-  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, pin: !!data.pin, gated: !!data.gated, after: data.after ?? null })
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, pin: !!data.pin, gated: !!data.gated, after: data.after ?? null, space: !!data.space, need: Number(data.need) || 0 })
   return data
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -106,12 +106,6 @@ const mbps = (n) => (n / 1048576).toFixed(1) + ' MB/s'
 const go = (h) => { location.hash = h }
 const hue = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)
 const pct = (p, d) => Math.min(100, Math.round((p / (d || 1)) * 100))
-
-/* ---------- Discover filters ---------- */
-// Discover's two controls, drawn as the app's own pill rail (the same .pills/.pill the seasons and the settings use): a
-// genre, and the order the shows come in. There is no service filter -- see /api/discover in src/server.ts.
-const DISCOVER_SORTS = [['trending', 'Trending'], ['new', 'Newest'], ['rating', 'Best rated']]
-const discPill = (label, value) => `<button class="pill" role="tab" data-v="${esc(value)}" aria-selected="false">${esc(label)}</button>`
 
 /* ---------- profile marks ---------- */
 // What a person chooses for their profile is a colour: their initial, set in the app's own type, on a deep two-tone
@@ -528,7 +522,7 @@ function downloadSheet({ seriesId, name, season }) {
     const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>'
     Promise.all([api(`/api/series/${seriesId}`), api(`/api/series/${seriesId}/download-plan`).catch(() => null)]).then(([d, plan]) => {
       if (!m.isConnected) return
-      const space = plan?.space ?? null                                   // what the server has to spare, or null when it cannot say
+      let space = plan?.space ?? null                                     // what the server has to spare, or null when it cannot say
       const bytesOf = (k) => (plan?.seasons ?? []).find((x) => String(x.season ?? 'x') === String(k))?.bytes ?? 0
       const size = (b) => (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
       const by = new Map()
@@ -546,12 +540,13 @@ function downloadSheet({ seriesId, name, season }) {
         : [eps(r.total), r.ready ? `${r.ready} ready` : '', r.going ? `${r.going} on the way` : '', `${r.todo} to download`, bytesOf(r.k) > 0 ? `~${size(bytesOf(r.k))}` : ''].filter(Boolean).join(' · ')
       const multi = rows.length > 1
       const opt = (k, title, sub, on, off) => `<button type="button" class="dl-opt${on ? ' on' : ''}" data-k="${k}" aria-pressed="${on}"${off ? ' disabled' : ''}><span class="dl-ck">${tick}</span><span class="dl-t"><b>${title}</b><small>${sub}</small></span></button>`
+      const needNow = () => pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + bytesOf(r.k), 0)
       const draw = () => {
         const all = pickable.length > 0 && pickable.every((r) => sel.has(r.k))
         $('#dopts', m).innerHTML = (multi ? opt('all', 'Whole show', pickable.length ? `${rows.length} seasons · ${eps(pickable.reduce((n, r) => n + r.todo, 0))} to download${plan?.bytes > 0 ? ` · ~${size(plan.bytes)}` : ''}` : 'Everything is already here', all, !pickable.length) : '')
           + rows.map((r) => opt(r.k, r.name, note(r), sel.has(r.k), !r.todo)).join('')
         const n = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + r.todo, 0)
-        const need = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + bytesOf(r.k), 0)
+        const need = needNow()
         // The room the server has: the choice is held to it here, and the server holds the request to it again.
         const out = space && need > 0 && need > space.room
         const tight = space && need > 0 && !out && need > space.room * 0.6
@@ -561,8 +556,9 @@ function downloadSheet({ seriesId, name, season }) {
         $('#dwarn', m).className = 'dl-warn' + (out ? ' bad' : tight ? ' warn' : '')
         $('#dwarn', m).hidden = !(out || tight)
         const ok = $('#pok', m)
-        ok.disabled = !n || out
-        ok.textContent = out ? (space.room <= 0 ? 'No space left' : 'Not enough space') : !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
+        // Too big for the room there is: the button stays, and pressing it offers to make room (spaceModal).
+        ok.disabled = !n
+        ok.textContent = !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
           : `Download ${eps(n)}`
         $('#dopts', m).querySelectorAll('.dl-opt').forEach((b) => b.onclick = () => {
           if (b.dataset.k === 'all') { if (all) sel.clear(); else pickable.forEach((r) => sel.add(r.k)) }
@@ -571,17 +567,97 @@ function downloadSheet({ seriesId, name, season }) {
         })
       }
       draw()
+      /** Whoa there: no room for this. Offer to make some; true when there now is. */
+      const makeRoom = async (need) => {
+        m.hidden = true
+        const again = await spaceModal({ need })
+        m.hidden = false
+        if (!again || !m.isConnected) { draw(); return false }
+        space = (await api(`/api/series/${seriesId}/download-plan`).catch(() => null))?.space ?? space
+        draw()
+        return !space || need <= space.room
+      }
       $('#pok', m).onclick = async () => {
+        const need = needNow()
+        if (space && need > 0 && need > space.room && !(await makeRoom(need))) return
         const b = $('#pok', m); b.disabled = true; b.textContent = 'Starting…'
         let n = 0
         try {
           if (pickable.every((r) => sel.has(r.k))) n = (await api(`/api/series/${seriesId}/download-all`, {})).episodes
           else for (const k of sel) n += (await api(`/api/series/${seriesId}/download-all`, { season: k === 'x' ? null : k })).episodes
-        } catch (e) { flashNote(e.message); draw(); return }
+        } catch (e) {
+          if (e.space) { if (await makeRoom(e.need || needNow())) return $('#pok', m).click() }
+          else flashNote(e.message)
+          draw(); return
+        }
         end({ n: n || 1, all: pickable.every((r) => sel.has(r.k)), keys: [...sel] })
       }
       ;($('.dl-opt:not([disabled])', m) || $('#pc', m)).focus({ preventScroll: true })
     }).catch((e) => { if (m.isConnected) $('#dopts', m).innerHTML = `<div class="dl-load">${esc(e.message || 'Could not read this show right now.')}</div>` })
+    $('#pc', m).focus({ preventScroll: true })
+  })
+}
+
+/**
+ * Out of room. Opened when a download is refused for space: by a person ("Whoa there, tiger!") or by the next episode starting
+ * on its own ("We're running low on space"). It shows how full the server is and its best picks to remove -- shows everyone has
+ * watched first, then shows done seeding that Flix can fetch (and seed) again later -- and a grown-up can remove them here.
+ * Resolves true when the person asks to try again with room made, false when they leave it.
+ */
+function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
+  return new Promise((done) => {
+    const m = document.createElement('div'); m.className = 'pin-modal'
+    // interrupt: the episode playing was paused for this, because the next one could not be fetched ahead of time.
+    const title = interrupt ? 'Sorry for the interruption' : auto ? 'We’re running low on space' : 'Whoa there, tiger!'
+    const lead = interrupt ? 'There’s no room to download your next episode. Make some and it can be ready when this one ends.'
+      : auto ? 'The next episode can’t download: the server is nearly full.' : 'There isn’t room on the server for that right now.'
+    m.innerHTML = `<div class="pin-box space-box" role="alertdialog" aria-modal="true" aria-labelledby="spt">
+      <div class="sp-icon" aria-hidden="true">${auto ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M11 10v4"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/></svg>'}</div>
+      <b id="spt">${esc(title)}</b><p class="sp-lead">${esc(lead)}</p>
+      <div class="sp-meter" id="spm"></div>
+      <div class="sp-list" id="spl"><div class="dl-load">Looking for what can go…</div></div>
+      <div class="row-form"><button type="button" class="btn" id="pc">Not now</button><button type="button" class="btn primary" id="pok" disabled>${interrupt ? 'Get the next episode' : auto ? 'Try again' : 'Download it'}</button></div></div>`
+    document.body.appendChild(m)
+    const end = (v) => { m.remove(); done(v) }
+    $('#pc', m).onclick = () => end(false)
+    $('#pok', m).onclick = () => end(true)
+    m.addEventListener('click', (e) => { if (e.target === m) end(false) })
+    m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(false) } })
+    const size = (b) => b >= 1e12 ? (b / 1e12).toFixed(b >= 1e13 ? 0 : 1).replace(/\.0$/, '') + ' TB' : (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
+    const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
+    const meter = (sp) => {
+      if (!sp) { $('#spm', m).hidden = true; return }
+      const used = Math.max(0, sp.total - sp.free), pctUsed = Math.min(100, (used / sp.total) * 100), needPct = Math.min(100 - pctUsed, (need / sp.total) * 100)
+      const fits = need > 0 ? sp.room >= need : sp.room > 0
+      $('#spm', m).innerHTML = `<div class="sp-bar"><i style="width:${pctUsed.toFixed(1)}%"></i>${need ? `<em style="left:${pctUsed.toFixed(1)}%;width:${needPct.toFixed(1)}%"></em>` : ''}</div>
+        <div class="sp-nums"><span>${size(sp.free)} free of ${size(sp.total)}</span>${need ? `<span class="${fits ? 'ok' : 'bad'}">${fits ? 'Room enough now' : `Needs ${size(need)}`}</span>` : ''}</div>`
+      $('#pok', m).disabled = !fits
+      return fits
+    }
+    const draw = (r) => {
+      const fits = meter(r.space)
+      const list = $('#spl', m)
+      if (!r.shows.length) { list.innerHTML = `<div class="sp-none">Nothing can safely go yet: everything here is still seeding, or someone is partway through it.</div>`; ((fits && $('#pok', m)) || $('#pc', m)).focus({ preventScroll: true }); return }
+      list.innerHTML = `<div class="sp-h">${fits ? 'Room made. More you could clear' : 'Top picks to remove'}</div>` + r.shows.map((x, i) => `<div class="sp-item" data-i="${i}">
+          <span class="sp-pic"><img src="/api/art/${x.seriesId}/poster" alt="" onerror="this.remove()"></span>
+          <span class="sp-t"><b>${esc(x.name)}</b><small>${x.tier === 'watched' ? 'Everyone has watched it' : `Done seeding · Flix can fetch it again${x.waiting.length ? ` · not watched yet by ${esc(x.waiting.join(', '))}` : ''}`}</small><small class="sp-sz">${size(x.bytes)} · ${eps(x.episodes)}</small></span>
+          ${r.canFree ? `<button type="button" class="btn sm" data-rm="${i}">Remove</button>` : ''}</div>`).join('')
+        + (r.canFree ? '' : '<div class="sp-none">Ask a grown-up to remove one of these.</div>')
+      list.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => {
+        const x = r.shows[+b.dataset.rm], row = b.closest('.sp-item')
+        b.disabled = true; b.textContent = 'Removing…'
+        try {
+          const res = await api('/api/space/free', { seriesId: x.seriesId, tier: x.tier })
+          row.classList.add('gone')
+          flashNote(`${x.name} removed · ${size(res.freed)} freed`)
+          setTimeout(() => load(), 320)
+        } catch (e) { b.disabled = false; b.textContent = 'Remove'; flashNote(e.message) }
+      })
+      ;((fits && $('#pok', m)) || $('[data-rm]', m) || $('#pc', m)).focus({ preventScroll: true })
+    }
+    const load = () => api('/api/space/advice?need=' + Math.round(need)).then((r) => { if (m.isConnected) draw(r) })
+      .catch((e) => { if (m.isConnected) $('#spl', m).innerHTML = `<div class="sp-none">${esc(e.message)}</div>` })
+    load()
     $('#pc', m).focus({ preventScroll: true })
   })
 }
@@ -829,52 +905,25 @@ async function homeView(q, local = false) {
       for (const [i, sec] of home.sections.entries()) if (!(queue?.used === 'section' && i === 0)) html += `<h2 class="sec">${esc(sec.title)}</h2>${rowOf(sec.series, tile)}`
       // Discover: the whole library, behind the few rows picked above. The filters are a fetch each rather than a page of
       // their own, so a filtered view cannot be lost to a Back press and the router needs no new route for it.
-      html += `<section id="disc"><h2 class="sec">Discover <span class="dim" style="font-weight:500;font-size:.7em" id="discount"></span></h2>
-        <div class="disc-f">
-          <div class="disc-grp"><span class="disc-lb" id="discglb">Genre</span><div class="pills" role="tablist" aria-labelledby="discglb" id="discg">${discPill('Every genre', '')}</div></div>
-          <div class="disc-grp"><span class="disc-lb" id="discslb">Order</span><div class="pills" role="tablist" aria-labelledby="discslb" id="discsort">${DISCOVER_SORTS.map(([v, l]) => discPill(l, v)).join('')}</div></div>
-        </div><div class="grid" id="discgrid"></div>
-        <div style="text-align:center;margin:14px 0"><button class="btn" id="discmore" hidden>Show more</button></div></section>`
+      // Discover: the whole library, behind the rows picked above, as a row per genre in trending order on a band of its own,
+      // so it reads as a different place from the rows above it. Filled by one request once the page is up.
+      html += `<section id="disc" class="disc-band"><div class="disc-head"><h2 class="disc-title">Discover</h2><span class="disc-sub">Trending in every genre</span></div><div id="discrows"><div class="disc-wait" aria-hidden="true"></div></div></section>`
       if (!home.sections.length && !home.myList?.length && !home.because && !home.picked) html += `<div class="empty fill">${home.checking ? `Checking ${home.checking} show${home.checking === 1 ? '' : 's'} with BroadcasTheNet. Only English-language shows whose whole first season is available are listed, so this fills in over the next few minutes.` : 'Nothing here yet. The home screen shows rows of ten from HBO, Crave, Showcase, Netflix, Disney+, Apple TV+ and Paramount+ as Flix learns which service each show is on; search finds everything else.'}</div>`
     }
     html += '</div>'
     app.innerHTML = html
     wireRows(app)
-      // Nothing here is a route: the pills just refetch. Paging appends, so a person keeps their place.
-      const dg = $('#discg'), dsort = $('#discsort'), dgrid = $('#discgrid'), dmore = $('#discmore'), dcount = $('#discount')
-      if (dgrid) {
-        let dpage = 0, dgenre = '', dorder = DISCOVER_SORTS[0][0], genresFilled = false
-        // Which pill in a rail is the chosen one: the filled pill, the same way a season reads.
-        const mark = (box, v) => box.querySelectorAll('.pill').forEach((p) => p.setAttribute('aria-selected', String(p.dataset.v === v)))
-        const loadDiscover = async (append) => {
-          const pr = new URLSearchParams({ sort: dorder, page: String(dpage) })
-          if (dgenre) pr.set('genre', dgenre)
-          const d = await fetch('/api/discover?' + pr).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-          if (!d) { dgrid.innerHTML = '<div class="empty">Could not read the library just now.</div>'; return }
-          const tiles = d.series.filter((x) => !inQueue.has(x.id)).map(tile).join('')
-          if (append) dgrid.insertAdjacentHTML('beforeend', tiles)
-          else dgrid.innerHTML = tiles || `<div class="empty">${dgenre ? 'No shows in that genre yet.' : 'No shows in the library yet.'}</div>`
-          // An empty library has nothing to filter: the page's own "Nothing here yet" says why, so the filters are not shown.
-          const disc = $('#disc'); if (disc && !append && disc.hidden !== (disc.hidden = !d.total && !dgenre)) centerFills()
-          // The genres are filled once, from the first answer, so choosing one cannot shrink the choices to itself.
-          if (!genresFilled && d.genres?.length) { genresFilled = true; dg.insertAdjacentHTML('beforeend', d.genres.map((g) => discPill(g, g)).join('')); mark(dg, dgenre) }
-          dcount.textContent = d.total ? `${d.total} show${d.total === 1 ? '' : 's'}` : ''
-          dmore.hidden = (dpage + 1) * d.per >= d.total
-        }
-        const resetDiscover = () => { dpage = 0; loadDiscover(false) }
-        // A pick refetches from the top; the rail holds focus where it was, so a remote can carry on down the row.
-        const picks = (box, put) => (e) => { const p = e.target.closest?.('.pill'); if (!p || p.getAttribute('aria-selected') === 'true') return; put(p.dataset.v); mark(box, p.dataset.v); resetDiscover() }
-        dg.onclick = picks(dg, (v) => { dgenre = v })
-        dsort.onclick = picks(dsort, (v) => { dorder = v })
-        mark(dsort, dorder)
-        let more = false
-        const nextPage = () => { if (more || dmore.hidden) return; more = true; dpage++; loadDiscover(true).finally(() => { more = false }) }
-        dmore.onclick = nextPage
-        // On a television nobody walks down to a "Show more" button and presses it: the next page loads as the highlight nears the end
-        // of what is there, so the grid just keeps going.
-        if (isTv) dgrid.addEventListener('focusin', (e) => { const t = e.target.closest?.('.tile'); if (t && [...dgrid.children].indexOf(t) >= dgrid.children.length - 12) nextPage() })
-        loadDiscover(false)
-      }
+    const drows = $('#discrows')
+    if (drows) fetch('/api/discover?rows=1').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
+      if (!drows.isConnected) return
+      if (!d) { drows.innerHTML = '<div class="empty">Could not read the library just now.</div>'; return }
+      // What the Queue already holds is not offered again here, as before; a row left with too little to scroll is dropped.
+      const rows = (d.rows ?? []).map((r) => ({ ...r, series: r.series.filter((x) => !inQueue.has(x.id)) })).filter((r) => r.series.length >= 3)
+      const disc = $('#disc')
+      if (!rows.length) { if (disc && !disc.hidden) { disc.hidden = true; centerFills() } return }
+      drows.innerHTML = rows.map((r) => `<h2 class="sec">${esc(r.genre)}</h2>${rowOf(r.series, tile)}`).join('')
+      wireRows(drows)
+    })
     wireLeavingPrompt()
     const tb = $('#tobrowse'); if (tb) tb.onclick = () => { try { sessionStorage.setItem('flix.toDisc', '1') } catch { /* ignore */ } }
     let toDisc = false; try { toDisc = sessionStorage.getItem('flix.toDisc') === '1'; sessionStorage.removeItem('flix.toDisc') } catch { /* ignore */ }
@@ -1078,9 +1127,10 @@ function heroTrailer(hero, seriesId) {
 
 /* ---------- press and hold a show ---------- */
 /**
- * On the home page, press and hold a show for two seconds -- a finger on a phone, the remote's OK button on the TV, the mouse
- * button on a computer -- and its trailer plays. While it is held the poster sinks in a little and a light gathers round its
- * edge; at two seconds it pops: on the TV and a computer the card springs open to 16:9 where it stands in its row (the tiles
+ * On the home page, press and hold a show -- a finger on a phone, the remote's OK button on the TV, the mouse button on a
+ * computer -- and its trailer plays about two seconds after the press began. While it is held the poster sinks in a little
+ * and a light gathers round its edge, and the trailer is already loading, unseen, under the poster; when the hold completes
+ * it pops: on the TV and a computer the card springs open to 16:9 where it stands in its row (the tiles
  * beside it move aside), and on a phone the trailer leaps out of the poster into a card centred on the screen. Let go sooner
  * and it is an ordinary press: the show opens.
  * Once open, the trailer just plays -- no controls, nothing of YouTube's, looping rather than ending -- until it is pressed
@@ -1088,8 +1138,14 @@ function heroTrailer(hero, seriesId) {
  * One player at a time, made only once a hold has completed. Trailers come from YouTube (the privacy-friendly nocookie host),
  * so it is the Profile page's "Play trailer previews" switch that turns them off; never in a hidden tab.
  */
-/** How long a show is held before its trailer opens. */
-const PREVIEW_HOLD_MS = 2000
+/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen two
+    seconds after the press began. */
+const PREVIEW_HOLD_MS = 1300
+/** How far into a press it is clearly a hold and not a tap: the trailer starts loading under the poster then, so that it is
+    already moving when the hold completes and the card opens in one movement instead of popping, waiting, then growing. */
+const PREVIEW_PREP_MS = 200
+/** A highlighted show that has been rested on this long says how to play its trailer (a pill under the poster). */
+const PREVIEW_HINT_MS = 3000
 /** A player that has shown no moving picture by now is not going to: the card puts its light out and stays a poster. */
 const PREVIEW_GIVE_UP_MS = 10000
 /** How long the card takes to spring open to 16:9 (the width transition in style.css, .7s): the picture is shown once it has. */
@@ -1128,6 +1184,8 @@ function tilePreviews() {
   let timer = null, pre = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null, showT = null, endWatch = null, sound = null
   /** The show whose hold has completed: its trailer is opening or playing, and pressing it again opens its page. */
   let opened = null
+  /** Set by prepare once its player exists: called when the hold completes, to open the card (see prepare). */
+  let arm = null
   const noTrailer = new Set()
   /** How long the picture takes to go before the card snaps back: a beat, so the video is never seen squeezed. */
   const PREVIEW_OUT_MS = 140
@@ -1155,7 +1213,7 @@ function tilePreviews() {
     seq++
     settling?.(); settling = null
     dimGlow()
-    opened = null
+    opened = null; arm = null
     // The old player and its stage are let go of here (and lose the id the next one is made with), and are torn down once
     // they are invisible.
     const oldPlayer = player, oldStage = stage, oldSound = sound, wasLive = playing
@@ -1201,7 +1259,7 @@ function tilePreviews() {
     if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 400) }
   }
   /**
-   * The lead-up: while a show is held, a light gathers round the edge of its poster over the two seconds while a bright tracer circles it, quickening, then breathes at
+   * The lead-up: while a show is held, a light gathers round the edge of its poster over the hold while a bright tracer circles it, quickening, then breathes at
    * full until the trailer is really moving, when it bursts outward and is gone as the picture takes its place.
    */
   const lightGlow = (t, ms) => {
@@ -1221,21 +1279,37 @@ function tilePreviews() {
   const allowed = (id) => { const why = blocked(); if (why) previewNote(why, id); return !why }
   /** Whether holding this show would play a trailer: it is on the home page and nothing stands in the way. */
   const holdable = (t) => { const id = idOf(t); return !!id && onHome() && !noTrailer.has(id) && allowed(id) }
-  /** A hold begins: the poster sinks in and the light gathers; at two seconds, `commit` is called and the trailer opens. */
+  /**
+   * Warmed while a show is only highlighted (or under the mouse), so a hold has nothing left to fetch but the video itself and
+   * the trailer is on screen two seconds after the press: the show's trailer ids, YouTube's player script, and an open
+   * connection to the player's host. Only with trailers switched on, on the home page -- nothing else contacts YouTube.
+   */
+  let warmed = false
+  const warm = (t) => {
+    const id = idOf(t)
+    if (!id || noTrailer.has(id) || !onHome() || blocked()) return
+    trailerIdsOf(id).catch(() => {})
+    if (warmed) return
+    warmed = true
+    for (const h of ['https://www.youtube-nocookie.com', 'https://i.ytimg.com']) { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = h; l.crossOrigin = ''; document.head.append(l) }
+    ytApi().catch(() => { warmed = false })
+  }
+  document.addEventListener('focusin', (e) => { const t = e.target.closest?.('#app .tile'); if (t) warm(t) })
+  document.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') { const t = e.target.closest?.('#app .tile'); if (t) warm(t) } }, { passive: true })
+  /** A hold begins: the poster sinks in and the light gathers while the trailer loads under it; when the hold completes,
+      `commit` is called and the card opens. */
   const charge = (t, commit) => {
+    hideHint()
     close()
     if (!holdable(t)) return false
+    warm(t)
     tile = t
     const id = idOf(t), mine = ++seq
     sink(t)
     lightGlow(t, PREVIEW_HOLD_MS)
-    // Ask for the trailer (and YouTube's script) once it is clearly a hold and not a tap, so the player is made the moment
-    // the two seconds are up. A show with no trailer puts its light out early, and letting go then is an ordinary press.
-    pre = setTimeout(() => {
-      pre = null
-      trailerIdsOf(id).then((ids) => { if (!ids.length) { noTrailer.add(id); previewNote('none', id); if (mine === seq) close() } }).catch(() => {})
-      ytApi().catch(() => {})
-    }, 350)
+    // Once it is clearly a hold and not a tap, the trailer starts loading, unseen, under the poster. A show with no trailer
+    // puts its light out early, and letting go then is an ordinary press.
+    pre = setTimeout(() => { pre = null; prepare(t, id, mine) }, PREVIEW_PREP_MS)
     timer = setTimeout(() => {
       timer = null
       if (mine !== seq) return
@@ -1243,13 +1317,40 @@ function tilePreviews() {
       pop(t)
       try { navigator.vibrate?.(15) } catch { /* not offered */ }
       commit?.()
-      open(t, id, mine)
+      arm?.() // not ready yet: prepare arms itself when it is, since `opened` is set
     }, PREVIEW_HOLD_MS)
     return true
   }
+  /* -- the hint: a show the highlight has rested on for a few seconds says how to play its trailer, in a pill at the foot
+     of its poster, until the highlight moves on (or the hold begins). Only for a highlight the remote or the keyboard
+     moved: a finger or a mouse has nothing that rests on a show. */
+  let hint = null, hintT = null
+  const hideHint = () => {
+    clearTimeout(hintT); hintT = null
+    const h = hint; hint = null
+    if (h) { h.classList.remove('on'); setTimeout(() => h.remove(), 300) }
+  }
+  const hintFor = (t) => {
+    hideHint()
+    hintT = setTimeout(() => {
+      hintT = null
+      const id = idOf(t), poster = $('.poster', t)
+      if (!poster || document.activeElement !== t || press || opened || stage || !id || !onHome() || noTrailer.has(id) || blocked()) return
+      const h = hint = document.createElement('span')
+      h.className = 'pv-hint'; h.setAttribute('aria-hidden', 'true')
+      h.textContent = 'Hold OK for the trailer'
+      poster.append(h)
+      requestAnimationFrame(() => requestAnimationFrame(() => h.classList.add('on')))
+    }, PREVIEW_HINT_MS)
+  }
+  document.addEventListener('focusin', (e) => {
+    const t = e.target?.closest?.('#app .tile')
+    if (t && e.target === t && (isTv || t.matches(':focus-visible'))) hintFor(t); else hideHint()
+  })
+  document.addEventListener('focusout', (e) => { if (e.target?.closest?.('#app .tile')) hideHint() })
   /** Pressed again while its trailer is open (or opening): the show's own page. */
   const toShow = (t) => { const id = idOf(t); close(); if (id) go(`#/series/${id}`) }
-  async function open(t, id, mine) {
+  async function prepare(t, id, mine) {
     const quit = () => { if (mine === seq) close() }
     if (!t.isConnected || !allowed(id)) return quit()
     let ids
@@ -1260,9 +1361,9 @@ function tilePreviews() {
     if (mine !== seq || !t.isConnected) return
     const poster = $('.poster', t)
     if (!poster) return quit()
-    // The player is made inside the poster, invisible, and the card stays a poster until YouTube says the picture is
-    // moving: a trailer that never starts (refused, blocked, a codec the set cannot play) leaves nothing but the light
-    // going out -- never a card blown up to 16:9 around a still.
+    // The player is made inside the poster while the show is still held, invisible, and the card stays a poster until the
+    // hold has completed and YouTube says the picture is moving: a trailer that never starts (refused, blocked, a codec the
+    // set cannot play) leaves nothing but the light going out -- never a card blown up to 16:9 around a still.
     stage = document.createElement('span'); stage.className = 'pv-stage'; stage.setAttribute('aria-hidden', 'true')
     // The player itself is never invisible: a WebView can leave a video that started playing inside an opacity-0 frame with no
     // picture layer at all, so YouTube's clock runs and reports "playing" while its cover image is all that is ever drawn --
@@ -1279,21 +1380,31 @@ function tilePreviews() {
     if (float) {
       // Its own layer on the page, not inside the poster: a transformed ancestor would pin a fixed box to the tile, not the screen.
       const wrap = document.createElement('div'); wrap.className = 'pv-float'; wrap.setAttribute('aria-hidden', 'true')
+      // Waiting, unseen and untouchable (pv-pre), until the hold completes.
+      wrap.classList.add('pv-pre')
       wrap.append(stage); stage._wrap = wrap; document.body.append(wrap)
-      // It leaps out of the poster: the card starts exactly over the poster, small, and springs to the middle of the screen
-      // (and snaps back into it on the way out). Measured once it is laid out where it will end up.
-      const from = poster.getBoundingClientRect(), to = stage.getBoundingClientRect()
-      if (to.width && from.width) {
-        stage.style.setProperty('--fx', `${Math.round(from.left + from.width / 2 - (to.left + to.width / 2))}px`)
-        stage.style.setProperty('--fy', `${Math.round(from.top + from.height / 2 - (to.top + to.height / 2))}px`)
-        stage.style.setProperty('--fs', String(Math.max(0.15, Math.min(1, from.width / to.width)).toFixed(3)))
-      }
-      wrap.classList.add('pv-in')
       // A tap on the trailer opens the show; a tap on the dimmed page around it puts it away.
       wrap.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (stage === myStage && myStage.contains(e.target)) toShow(t); else if (stage === myStage) close() })
     } else poster.append(stage)
     const myStage = stage
     let n = 0, cur = ids[0], last = null, said = false, grownAt = 0
+    /** moving: YouTube has said it is playing. ready: it has played long enough to be shown. committed: the hold completed. */
+    let moving = false, ready = false, committed = false
+    /** The card opens out: once the hold has completed and the picture is moving, whichever comes last. */
+    const growNow = () => { if (grownAt || !committed || !moving) return; grownAt = Date.now(); if (!float) grow(t) }
+    /** It leaps out of the poster: the card starts exactly over the poster, small, and springs to the middle of the screen
+        (and snaps back into it on the way out). Measured where it already lies, waiting. */
+    const leap = () => {
+      const wrap = myStage._wrap
+      if (!wrap) return
+      const from = poster.getBoundingClientRect(), to = myStage.getBoundingClientRect()
+      if (to.width && from.width) {
+        myStage.style.setProperty('--fx', `${Math.round(from.left + from.width / 2 - (to.left + to.width / 2))}px`)
+        myStage.style.setProperty('--fy', `${Math.round(from.top + from.height / 2 - (to.top + to.height / 2))}px`)
+        myStage.style.setProperty('--fs', String(Math.max(0.15, Math.min(1, from.width / to.width)).toFixed(3)))
+      }
+      wrap.classList.remove('pv-pre'); wrap.classList.add('pv-in')
+    }
     /** The player's own answer to "what were you doing", else the last state it reported. */
     const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else close() }
@@ -1302,9 +1413,9 @@ function tilePreviews() {
     /** It plays until it is pressed or left: near its end it goes back to the start rather than stopping. */
     const again = () => { try { player?.seekTo?.(0, true); player?.playVideo?.() } catch { close() } }
     /** Shown once it has played for a moment AND the card has finished opening out, so the picture fades into a still box. */
-    const live = () => {
-      settling = null
-      if (mine !== seq || playing) return
+    const live = () => { settling = null; ready = true; reveal() }
+    const reveal = () => {
+      if (mine !== seq || playing || showT || !ready || !committed || !grownAt) return
       clearTimeout(giveUp); giveUp = null
       showT = setTimeout(() => {
         showT = null
@@ -1326,7 +1437,17 @@ function tilePreviews() {
         }, 250)
       }, float ? 0 : Math.max(0, grownAt + PREVIEW_GROW_MS - Date.now()))
     }
-    giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
+    /** The hold has completed: the card opens now if the picture is already moving (the usual case: it has been loading
+        through the hold), else the moment it is. */
+    const commitNow = () => {
+      if (mine !== seq || committed) return
+      committed = true; arm = null
+      giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
+      if (float) leap()
+      growNow(); reveal()
+    }
+    arm = commitNow
+    if (opened === t) commitNow() // the hold completed while this was still loading
     player = new YT.Player('pvt', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
       events: {
@@ -1338,7 +1459,7 @@ function tilePreviews() {
           last = e.data
           if (mine !== seq) return
           if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
-          if (e.data === 1) { if (!grownAt) { grownAt = Date.now(); if (!float) grow(t) } if (!playing) settling ??= ytSettled(player, () => last, live) }
+          if (e.data === 1) { moving = true; growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live) }
           else if (e.data === 0) { if (playing) again(); else close() }
           else if (e.data === 2 && playing) close()
         },
@@ -1355,7 +1476,7 @@ function tilePreviews() {
   /** The tile whose hold has completed under a finger or the mouse: the click that letting go makes is not a press of it. */
   let held = null
   const endPress = () => { press = null }
-  /** Let go (or moved) before two seconds: no trailer. The click that follows, if any, opens the show as usual. */
+  /** Let go (or moved) before the hold completes: no trailer. The click that follows, if any, opens the show as usual. */
   const abandon = () => { if (press && !opened) close(); endPress() }
   const startPress = (t, x, y, via) => {
     held = null
@@ -1397,7 +1518,7 @@ function tilePreviews() {
   document.addEventListener('contextmenu', (e) => { if (held || press || opened || (e.pointerType !== 'mouse' && tileOf(e))) e.preventDefault() })
 
   // The remote: OK held on a show. Its press would open the show on the way down, so that is held back, and given back on
-  // the way up if it was let go before two seconds. OK on the open trailer opens the show's page.
+  // the way up if it was let go before the hold completed. OK on the open trailer opens the show's page.
   const isOk = (e) => e.key === 'Enter' || e.key === 'Select' || e.keyCode === 23
   document.addEventListener('keydown', (e) => {
     const t = isOk(e) && !e.altKey && !e.ctrlKey && !e.metaKey ? e.target?.closest?.('#app .tile') : null
@@ -1426,7 +1547,7 @@ function tilePreviews() {
   addEventListener('wheel', () => { if (opened || stage) close() }, { passive: true })
   // Only once there is a player: moving the remote's highlight to another row scrolls the page.
   addEventListener('scroll', () => { if (stage && !stage._wrap) close() }, { passive: true })
-  addEventListener('hashchange', () => { endPress(); close() })
+  addEventListener('hashchange', () => { endPress(); close(); hideHint() })
   document.addEventListener('visibilitychange', () => { if (document.hidden) { endPress(); close() } })
 }
 tilePreviews()
@@ -1973,6 +2094,22 @@ function carPicture(getV) {
   }
 }
 
+/**
+ * The opening every episode gets: the Flix logo pops in and streaks of light fly out from behind it. An episode already on
+ * the box keeps it until the picture starts; one still to fetch drops it as soon as /api/watch says so, uncovering the
+ * framed wait screen underneath. A television gets fewer streaks and no blending: its WebView has the decoder to start.
+ */
+function warpIntro() {
+  if (rmq.matches) return `<div class="p-intro still" id="pintro" aria-hidden="true"><i class="pi-glow"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
+  const warm = ['rgba(255,61,113,.9)', 'rgba(255,107,74,.9)', 'rgba(255,150,90,.85)', 'rgba(255,90,140,.85)', 'rgba(255,220,200,.9)']
+  const n = isTv ? 56 : 140
+  let fx = ''
+  for (let i = 0; i < n; i++) {
+    const t = 1 + Math.random() * 1.2, first = i < n / 2
+    fx += `<i style="--a:${(Math.random() * 360).toFixed(1)}deg;--h:${(1.5 + Math.random() * 4.5).toFixed(1)}px;--w:${(14 + Math.random() * 34).toFixed(1)}vmax;--c:${warm[i % warm.length]};--t:${t.toFixed(2)}s;--d:${(first ? .45 + Math.random() * .25 : .45 + Math.random() * t).toFixed(2)}s"></i>`
+  }
+  return `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
+}
 function playView(seriesId, season, label) {
   label = decodeURIComponent(label)
   return () => {
@@ -2002,7 +2139,7 @@ function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait" id="wait"><div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i><svg class="tracer" viewBox="0 0 112 112"><rect x="1" y="1" width="110" height="110" rx="26" ry="26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" pathLength="100" stroke-dasharray="18 82"/></svg></span></div><div class="p-under"><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     const INTRO_MS = 4000, introAt = Date.now()
     let holding = false, holdT = null
@@ -2054,13 +2191,56 @@ function playView(seriesId, season, label) {
     // An element whose source is taken away on purpose reports an error for it: that one is ours, not playback's.
     let ignoreError = false
     // While the TV has the show the phone must stay silent: no local player, no local play keys.
+    /**
+     * The warp opening hands over to the wait screen (a first fetch, a slow start): the streaks die away while the big logo
+     * glides up and shrinks onto the wait screen's own logo, and only then does the rest of the screen come in under it.
+     * `now` (an error, a stall after the picture ran) drops it on the spot.
+     */
+    function introOff(now = false) {
+      const x = $('#pintro'), w = $('#wait')
+      if (!x || x.classList.contains('off')) return
+      x.classList.add('off')
+      const done = () => { w?.classList.remove('intro'); x.remove() }
+      const lg = $('.pi-logo', x), mk = w && [...w.children].find((c) => c.classList.contains('mark'))
+      if (now || !lg || !mk || rmq.matches) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => x.remove(), 650) } return }
+      const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect()
+      if (!a.width || !b.width) { done(); return }
+      const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
+      lg.style.animation = 'none'; lg.style.opacity = '1'
+      x.classList.add('morph')
+      requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(${b.width / a.width})` }))
+      // Landed: the wait screen's own logo takes over in the same spot (its glow fading up), and the rest of the screen
+      // comes in -- its entrances run from here, as nothing under the opening was drawn before.
+      setTimeout(() => {
+        if (!x.isConnected) return
+        mk.classList.add('from-intro'); w.classList.remove('intro')
+        x.classList.add('landed'); setTimeout(() => x.remove(), 450)
+      }, 820)
+    }
+    // A file on the box that has still not started after this long has something to say: the wait screen says it.
+    const introT = setTimeout(() => introOff(), 9000)
+    let frameTr = null // stops the first download's trailer (startWhileYouWait)
     function revealWait(settled = false) {
       const layer = $('#wait')
+      clearTimeout(introT)
+      frameTr?.(settled || isTv)
+      // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
+      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, 1300)
+      // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
+      // Measured from where the logo rests in the layout (offsetTop), not from its drawn box: a large screen draws it a
+      // little bigger while it waits, and that box put the landing below the middle.
+      const mk = [...layer.children].find((c) => c.classList.contains('mark')), W = layer.clientWidth, H = layer.clientHeight
+      if (mk?.offsetWidth && mk.offsetParent === layer) {
+        mk.style.setProperty('--drop', Math.round(H / 2 - (mk.offsetTop + mk.offsetHeight / 2)) + 'px')
+        mk.style.setProperty('--grow', (Math.min(240, Math.max(120, Math.min(W, H) * .19)) / mk.offsetWidth).toFixed(2))
+      }
       layer.classList.add('gone')
-      // On a television the logo is taken away at once rather than playing its bloom-and-dissolve over the first second of
-      // the picture: that second is when the TV's chip is starting the video decoder, so the animation stuttered and the
-      // mark hung over a show that was already playing. The black still lifts with it in the same frame.
+      // On a television the logo is taken away at once rather than playing its drop over the first second of the picture:
+      // that second is when the TV's chip is starting the video decoder, so an animation there stuttered and the mark
+      // hung over a show that was already playing. The black still lifts with it in the same frame. A layer with no logo
+      // left (an error took it) simply goes.
       if (settled || isTv) layer.classList.add('settled')
+      else if (!mk) layer.classList.add('settled')
       pl.classList.add('live') // the logo leaves the top bar with the wait screen
       // The fade-out hands the layer over to `visibility: hidden` by a delayed transition, and a TV's WebView sometimes never
       // finishes one -- the mark and the black were left up over the picture. So the layer is settled by the clock as well.
@@ -2725,7 +2905,7 @@ function playView(seriesId, season, label) {
       // Where the viewer stopped, written now rather than at the next ten-second tick that will never come. Left in the
       // credits, the episode is finished, and the show moves on to the next one.
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
-      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
+      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); clearTimeout(introT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
     }
@@ -2744,7 +2924,7 @@ function playView(seriesId, season, label) {
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
       clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null
-      $('.mark')?.remove(); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
+      $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
       $('#msg').innerHTML = `<div style="max-width:34ch;line-height:1.5">${esc(said)}</div>${me?.is_admin && said !== msg && !/^Something went wrong playing this\.( Go back and try again\.)?$/i.test(msg) ? `<div class="dim" style="font-size:12px;margin-top:8px;color:rgba(255,255,255,.55)">${esc(msg)}</div>` : ''}
         <div style="display:flex;gap:10px;justify-content:center;margin-top:18px"><button class="btn primary" id="again">Try again</button><button class="btn" id="fback">Back</button></div>`
@@ -2816,30 +2996,82 @@ function playView(seriesId, season, label) {
       $('#pstats').hidden = !detOpen
     }
     /**
-     * Something to look at while a first download runs: the artwork of the show behind the logo, the episode's own summary in a
-     * glass card, and a line of tips that turns over every eight seconds. Everything here is a still picture and text; only
-     * opacity changes, so it costs a television nothing.
+     * The facts under the trailer turn over every eleven seconds (showFacts).
      */
-    const TIPS = ['Hold ← or → on the picture to scrub with thumbnails.', 'Open a show and tap the arrow on an episode to have it ready before you sit down.', 'Captions are on by default. Turn them off from the player.', 'The next episode is queued up while this one plays.', 'Flix keeps what you have watched, so you can pick up on any screen.']
     let tipT = null
+    /**
+     * The show's own picture, shown twice from one download: sharp in the frame on the wait screen, and blurred behind
+     * everything as the light that frame casts. The banner if there is one, else the poster; nothing if neither loads.
+     * Asked for once, as soon as the screen is up, so it is usually there by the time the status line is.
+     */
+    function paintArt() {
+      const frame = $('#pframe'), glow = $('#part')
+      if (!frame || !glow || frame.firstChild) return
+      const im = new Image(); im.alt = ''; im.decoding = 'async'
+      im.onload = () => {
+        const sharp = im.cloneNode(); sharp.className = 'in'
+        frame.appendChild(sharp); glow.appendChild(im); glow.classList.add('in')
+        requestAnimationFrame(() => sharp.classList.add('in'))
+      }
+      im.onerror = () => { if (!im.dataset.f) { im.dataset.f = 1; im.src = `/api/art/${seriesId}/poster` } }
+      im.src = `/api/art/${seriesId}/banner`
+    }
+    /**
+     * The first download's screen is three things: the show's trailer in the frame, a few facts about the show under it, and the
+     * bar. The trailer comes in over the banner once it is really moving (its sound swelling in, as on Home), loops through the
+     * show's checked trailers, and goes the moment the episode does. With trailers switched off in Profile, or none found, the
+     * banner simply stays. The facts card is only shown when there are facts.
+     */
+    let wyw = false
     function startWhileYouWait() {
-      const w = $('#pwhile'); if (!w || !play) return
-      $('#pwt').textContent = `${play.seriesName || ''}${play.episodeTitle ? ' · ' + play.episodeTitle : ''}`.replace(/^ · /, '')
-      $('#pwo').textContent = play.overview || ''
-      $('#pwo').hidden = !play.overview
-      const art = $('#part'); if (art && !art.firstChild) { const im = new Image(); im.alt = ''; im.decoding = 'async'; im.onload = () => art.classList.add('in'); im.onerror = () => { if (!im.dataset.f) { im.dataset.f = 1; im.src = `/api/art/${seriesId}/poster` } else im.remove() }; im.src = `/api/art/${seriesId}/banner`; art.appendChild(im) }
-      const tip = $('#phint'); let n = Math.floor(Math.random() * TIPS.length)
-      const show = () => { tip.classList.remove('in'); setTimeout(() => { tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in') }, 350) }
-      tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in')
-      tipT = setInterval(() => { if (!alive || started) { clearInterval(tipT); return } show() }, 8000)
-      w.hidden = false
-      // Real "did you know" facts about the show, read from Wikipedia by the server, replace the summary and tips when there are any.
+      if (wyw || !$('#pwhile') || !play) return
+      wyw = true
+      $('#wait').classList.add('first')
       api(`/api/series/${seriesId}/facts`).then((r) => { if (alive && !started && r?.facts?.length) showFacts(r) }).catch(() => {})
+      if (previewsOn() && navigator.onLine) frameTrailer()
+    }
+    function frameTrailer() {
+      const frame = $('#pframe'); if (!frame) return
+      let dead = false, player = null, sound = null, settling = null, last = -1, box = null, ok = [], n = 0
+      const fade = (on) => box?.classList.toggle('on', on)
+      // now: a television takes it away at once, as it is about to start the episode's own decoder.
+      frameTr = (now = false) => {
+        if (dead) return
+        dead = true; frameTr = null; settling?.(); settling = null; fade(false)
+        const p = player, b = box; player = null
+        const end = () => { sound?.cancel(); try { p?.destroy?.() } catch { /* already gone */ } b?.remove() }
+        if (now || !sound) end(); else sound.down(TRAILER_SOUND_OUT_MS, end)
+      }
+      const play1 = () => { last = -1; settling?.(); settling = null; fade(false); try { player.loadVideoById({ videoId: ok[n % ok.length] }) } catch { /* gone */ } }
+      ;(async () => {
+        let ids; try { ids = await trailerIdsOf(seriesId) } catch { return }
+        if (dead || !ids?.length) return
+        try { await ytApi() } catch { return }
+        if (dead || !frame.isConnected) return
+        ok = [...ids]
+        box = document.createElement('div'); box.className = 'pf-tr'; box.innerHTML = '<div id="pftp"></div>'
+        frame.appendChild(box)
+        player = new YT.Player('pftp', { videoId: ok[0], host: 'https://www.youtube-nocookie.com',
+          playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+          events: {
+            onReady: (e) => { if (dead) return; e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
+            // Shown only once it has played for a moment, so YouTube's own play mark is never seen (see ytSettled).
+            onStateChange: (e) => {
+              if (dead) return
+              last = e.data
+              if (e.data === 2 && sound?.refused()) return
+              if (e.data === 1 && !box.classList.contains('on')) settling ??= ytSettled(player, () => last, () => { settling = null; if (dead) return; fade(true); sound?.up() })
+              else if (e.data === 0) { n++; play1() } // the next trailer, round and round until the episode is ready
+            },
+            // Private, removed or not embeddable: dropped, and the next one tried; with none left the banner stays.
+            onError: () => { if (dead) return; ok.splice(n % ok.length, 1); if (ok.length) play1(); else frameTr?.(true) },
+          } })
+      })()
     }
     function showFacts(r) {
       const w = $('#pwhile'); if (!w) return
       const f = r.facts; let n = 0
-      clearInterval(tipT)
+      w.hidden = false
       w.classList.add('facts'); $('#phint').classList.add('src')
       const put = () => {
         const x = f[n % f.length]
@@ -2869,7 +3101,7 @@ function playView(seriesId, season, label) {
       // Said once, in plain words, under the headline: why this takes a moment, and that it only happens the first time.
       const sub = play?.firstTime && frac < 1 ? 'Nobody has watched this one yet, so Flix is fetching it for you. It is kept on the server, so next time it starts right away.' : ''
       if ($('#psub').textContent !== sub) { $('#psub').textContent = sub; $('#psub').hidden = !sub }
-      if (play?.firstTime && frac < 1 && $('#pwhile').hidden) startWhileYouWait()
+      if (play?.firstTime && frac < 1) startWhileYouWait()
       $('#pnow').hidden = false
       $('#pbar').classList.toggle('wait', frac <= 0)
       $('#pfill').style.width = pct + '%'
@@ -2886,11 +3118,13 @@ function playView(seriesId, season, label) {
     $('#cnc').onclick = () => { clearInterval(timer); leavePlayer() }
 
     async function begin() {
+      paintArt()
       try {
         const askedAt = Date.now()
         play = await api('/api/watch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label, avoid, play: true })
         clog('watch', {}, { ms: Date.now() - askedAt, position: Math.round(Number(play.position) || 0), playQuality: play.quality ?? null, next: play.next?.label ?? null, avoid })
         if (!alive) return
+        if (play.firstTime) introOff()
         // A different episode: the position kept for the last one says nothing about this one.
         held = 0
         // What the server holds for this file, read fresh as the episode is opened: the resume condition that outranks
@@ -2899,6 +3133,7 @@ function playView(seriesId, season, label) {
         startOverAsked = false
         if (savedPos > 30) offerResume(savedPos)
         $('#pt').textContent = play.seriesName || label; $('#pe').textContent = label + (play.episodeTitle ? ' · ' + play.episodeTitle : '')
+        if ($('#ptb')) { $('#ptb').textContent = play.seriesName || ''; $('#pts').textContent = label + (play.episodeTitle ? ' · ' + play.episodeTitle : '') }
         $('#rep').hidden = false
         fillEpisodeButtons()
         const qc = $('#q'); qc.textContent = play.quality; qc.hidden = false
@@ -2914,8 +3149,27 @@ function playView(seriesId, season, label) {
         }, 1000)
         await loadInfo(0, play.position)
       } catch (e) {
+        // No room for this episode: offer to make some ("running low" when it was the next episode starting on its own), then try again.
+        if (e.space && !play && alive) { if (await spaceModal({ need: e.need, auto: autoRun > 0 }) && alive) return begin() }
         fail(e.message)
       }
+    }
+
+    /**
+     * The next episode can't be fetched ahead of time for want of space: stop the show and ask, once per episode. Yes gets it
+     * now (past the pre-download pause, never past the hard floor); either way the episode carries on where it was.
+     */
+    let askedRoom = false
+    async function noRoomNext(where, need) {
+      if (askedRoom || !alive || document.querySelector('.pin-modal')) return
+      askedRoom = true
+      const wasPlaying = !v.paused
+      try { v.pause() } catch { /* fine */ }
+      clog('noroom', {}, { need, next: true })
+      const yes = await spaceModal({ need, auto: true, interrupt: true })
+      if (!alive) return
+      if (yes) await api('/api/space/next', where).then((r) => { if (r?.ok) flashNote('The next episode is on its way') }).catch((e) => flashNote(e.message))
+      if (wasPlaying && alive) v.play()?.catch?.(() => {})
     }
 
     async function loadInfo(a, startAt) {
@@ -3156,7 +3410,8 @@ function playView(seriesId, season, label) {
           const dur = knownDuration(info, v)
           if (!prefetched && dur && v.currentTime / dur >= 0.6) {
             prefetched = true // watched past 60%: line up the next episode, so "Up next" is instant
-            api('/api/prefetch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label }).catch(() => {})
+            const where = { seriesId: +seriesId, season: season === 'x' ? null : +season, label, torrentId: play.torrentId, fileIndex: play.fileIndex }
+            api('/api/prefetch', where).then((r) => { if (r?.noRoom && alive) noRoomNext(where, r.noRoom.need) }).catch(() => {})
           }
         }
         v.onpause = report
@@ -4465,7 +4720,7 @@ function downloadsPanel(data, root) {
     const hid = d.hidden ?? []
     $('#thidden').innerHTML = hid.length ? `<div class="sub-h">Hidden shows</div>
       <p class="dim sm" style="margin:0 0 8px;max-width:66ch">Deleted on purpose, so they are kept off the home screen, search and Discover. One comes back on its own when a new episode of it turns up, with its watch history intact; <b>Restore</b> brings it back now.</p>
-      <ul class="trows">${hid.map((x) => `<li class="trow tgrp"><div class="tgrp-body">${tposter(x.seriesId)}<span class="tgrp-txt"><b>${esc(x.series)}</b><span class="dim sm">Hidden ${ago(x.hiddenAt)}</span></span></div><span class="size"></span><span class="tacts"><button class="btn sm-btn" data-resh="${x.seriesId}" data-name="${esc(x.series)}">Restore</button></span></li>`).join('')}</ul>` : ''
+      <ul class="trows">${hid.map((x) => `<li class="trow tgrp"><div class="tgrp-body">${tposter(x.seriesId)}<span class="tgrp-txt"><b>${esc(x.series)}</b><span class="dim sm">Hidden ${ago(x.hiddenAt)}</span></span></div><span class="size"></span><span class="tacts"><button class="btn sm-btn" data-resh="${(x.seriesIds ?? [x.seriesId]).join(',')}" data-name="${esc(x.series)}">Restore</button></span></li>`).join('')}</ul>` : ''
     wire($('#thidden'))
   }
   let chartData = null, lastHealth = data.health
@@ -4593,7 +4848,7 @@ function downloadsPanel(data, root) {
     el.querySelectorAll('[data-gdel]').forEach((b) => { b.onclick = () => onGroupRemove(b) })
     el.querySelectorAll('[data-gall]').forEach((b) => { b.onclick = () => onShowDelete(b) })
     el.querySelectorAll('[data-resh]').forEach((b) => { b.onclick = async () => {
-      try { await api('/api/admin/hidden/restore', { seriesId: Number(b.dataset.resh) }); flashNote(`${b.dataset.name} is back`); draw(await api('/api/admin/downloads')); loadChart() } catch (e) { flashNote(e.message) }
+      try { await api('/api/admin/hidden/restore', { seriesIds: b.dataset.resh.split(',').map(Number) }); flashNote(`${b.dataset.name} is back`); draw(await api('/api/admin/downloads')); loadChart() } catch (e) { flashNote(e.message) }
     } })
     el.querySelectorAll('[data-gexp]').forEach((b) => { b.onclick = () => onToggle(b) })
     el.querySelectorAll('[data-sf]').forEach((b) => { b.onclick = () => {
@@ -5061,7 +5316,7 @@ function profileView() {
       <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${AV_TONES[id][0]}" title="${AV_TONES[id][0]}">${avMark(id, me.name)}</button>`).join('')}</div>
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Your initial, in the colour you pick, is how you appear beside your name and on “Who’s watching?”.</p>
       <h2 class="sec">On this device</h2>
-      <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you press and hold a show for two seconds. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you press and hold a show. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       ${(() => { const n = Object.values(store.get('autoskip', {})).filter((x) => x === 1).length; return n ? `<div class="prefrow" id="pautoskip"><span><b>Skipping intros</b><span class="dim"> automatically for ${n} show${n === 1 ? '' : 's'} on this device.</span></span><button class="btn" id="pautostop" type="button">Stop</button></div>` : '' })()}
       <h2 class="sec">Name</h2>
