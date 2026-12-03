@@ -14,6 +14,7 @@ process.env.DB_PATH = join(tmp, 'flix.db')
 process.env.DATA_DIR = join(tmp, 'data')
 process.env.DOWNLOAD_DIR = join(tmp, 'downloads')
 process.env.LOG_LEVEL = 'silent'
+process.env.AUTO_PAUSE_FREE_PCT = '100' // nothing is fetched ahead of time: the next episode is always held back for space
 
 const state: Record<string, any> = {}
 const deleted: string[] = []
@@ -111,4 +112,22 @@ test('removing a pick takes its episodes, and it is no longer suggested', async 
 test('a refused download says it is about space, and how much it wanted', async () => {
   const { assertSpace } = await import('../src/health.ts')
   try { assertSpace(1e18); assert.fail('a download that cannot fit is refused') } catch (e: any) { assert.equal(e.statusCode, 507); assert.equal(e.space, true); assert.equal(e.need, 1e18) }
+})
+
+test('the next episode held back for space is said back to the player, so it can stop and ask', async () => {
+  const sid = 9, T = now()
+  db.prepare('INSERT OR REPLACE INTO series_sync (series_id, synced_at) VALUES (?,?)').run(sid, T)
+  db.prepare('INSERT OR REPLACE INTO series_net (series_id, fetched_at, lang) VALUES (?,?,?)').run(sid, T, 'en')
+  const ep = db.prepare(`INSERT INTO releases (torrent_id, series_id, series, group_name, season, episode, episode_end, is_pack, info_hash, time, seeders, fetched_at, resolution, codec, label, size)
+    VALUES (?,?,'Next Show','G',1,?,?,0,?,?,5,?,'1080p','H.264',?,?)`)
+  ep.run(901, sid, 1, 1, 'h901', T - 86400, T, 'S01E01', 2 * GB)
+  ep.run(902, sid, 2, 2, 'h902', T - 86400, T, 'S01E02', 3 * GB)
+  ;(await import('../src/seasons.ts')).catalogChanged()
+  down.run(901, 'h901', T)
+  const ask = { seriesId: sid, season: 1, label: 'S01E01', torrentId: 901, fileIndex: 0 }
+  const r = (await post('/api/prefetch', ask)).json()
+  assert.deepEqual(r.noRoom, { need: 3 * GB, label: 'S01E02' })
+  // Once it is here (or on its way) there is nothing to ask about.
+  down.run(902, 'h902', T)
+  assert.equal((await post('/api/prefetch', ask)).json().noRoom, undefined)
 })

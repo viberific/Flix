@@ -16,7 +16,7 @@ import { btnKeyStatus, clearQb, omdbKeyStatus, openSubtitlesKeyStatus, qbStatus,
 import { tvmazeGet, tvmazeStatus } from './tvmaze.ts'
 import { encoderInfo, encoderStatus, gpuPresent } from './encode.ts'
 import { bufferStatus, fileInfo, readRange, startPlayback, StreamTimeout } from './streaming.ts'
-import { enableNextFile } from './ahead.ts'
+import { enableNextFile, forceNextFile, nextFileNoRoom } from './ahead.ts'
 import { recoverPace, setWatching, tick as paceTick } from './pace.ts'
 import { manualOffset, needsMeasure, offsetAsk, setManualOffset, shiftFor, shiftVtt, startSync, syncRow } from './subsync.ts'
 import { wantedBytes, withFileProgress } from './wanted.ts'
@@ -43,7 +43,7 @@ import { diskInfo, freeFloor, health, lastBackup, startBackups } from './health.
 import { ROW_SIZE, curateHome } from './home.ts'
 import { finishedShows, returningShows } from './finished.ts'
 import { fullInDays, storageHistory } from './storage.ts'
-import { autoFetch, autoNext, NEXT_EPISODE_AT, startAutoDownloads } from './autodl.ts'
+import { autoFetch, autoNext, fetchNextNow, nextEpisodeNoRoom, NEXT_EPISODE_AT, startAutoDownloads } from './autodl.ts'
 import { ensureNet, isBrowsableService, isHiddenService, netInfo, startNetworkCrawler } from './networks.ts'
 import { tasteOf, tasteSort } from './taste.ts'
 import { diag, diagAll, diagCounts, diagFiles, diagTail, errInfo, hitch, redact } from './diag.ts'
@@ -690,7 +690,20 @@ app.post('/api/prefetch', auth, async (req) => {
   if (!canViewSeries(req.user, Number(seriesId))) return { ok: false }
   const uid = req.user!.id
   void autoNext(uid, Number(seriesId), season ?? null, String(label ?? '')).then(() => headOfNext(uid, Number(seriesId), season ?? null, String(label ?? ''))).catch(() => {})
-  return { ok: true }
+  // No room for it: said back, so the player can stop and ask ("Sorry for the interruption") rather than leave the next
+  // episode quietly not coming. The file after this one in a pack, else the next single episode.
+  const { torrentId, fileIndex } = fileRef(req.body)
+  const noRoom = (torrentId > 0 ? await nextFileNoRoom(torrentId, fileIndex).catch(() => null) : null)
+    ?? nextEpisodeNoRoom(uid, Number(seriesId), season ?? null, String(label ?? ''))
+  return { ok: true, ...(noRoom ? { noRoom } : {}) }
+})
+/** Yes, get the next episode now: room was made, or the person is happy to go below the pre-download pause. */
+app.post('/api/space/next', auth, async (req) => {
+  const { seriesId, season, label } = req.body as any
+  if (!canViewSeries(req.user, Number(seriesId))) throw notFound()
+  const { torrentId, fileIndex } = fileRef(req.body)
+  const ok = (torrentId > 0 && await forceNextFile(torrentId, fileIndex)) || await fetchNextNow(req.user!.id, Number(seriesId), season ?? null, String(label ?? ''))
+  return { ok }
 })
 
 /**

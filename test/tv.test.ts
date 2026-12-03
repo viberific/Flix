@@ -138,6 +138,13 @@ test('no room: a person pressing Download hears "Whoa there, tiger!", the next e
   assert.match(app, /space: !!data\.space, need: Number\(data\.need\) \|\| 0/, 'a refusal for space is told apart from any other')
 })
 
+test('the next episode held back for space pauses the show and asks, once per episode', () => {
+  assert.match(app, /const title = interrupt \? 'Sorry for the interruption'/)
+  assert.match(app, /api\('\/api\/prefetch', where\)\.then\(\(r\) => \{ if \(r\?\.noRoom && alive\) noRoomNext\(where, r\.noRoom\.need\) \}\)/)
+  assert.match(app, /if \(askedRoom \|\| !alive \|\| document\.querySelector\('\.pin-modal'\)\) return/, 'never twice, never over another box')
+  assert.match(app, /if \(wasPlaying && alive\) v\.play\(\)/, 'the show carries on afterwards')
+})
+
 test('Discover is a band of rows, one per genre in trending order, with nothing to pick', () => {
   assert.match(app, /fetch\('\/api\/discover\?rows=1'\)/, 'one request fills every row')
   assert.match(app, /<section id="disc" class="disc-band">/, 'on a band of its own')

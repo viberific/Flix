@@ -604,17 +604,19 @@ function downloadSheet({ seriesId, name, season }) {
  * watched first, then shows done seeding that Flix can fetch (and seed) again later -- and a grown-up can remove them here.
  * Resolves true when the person asks to try again with room made, false when they leave it.
  */
-function spaceModal({ need = 0, auto = false } = {}) {
+function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
   return new Promise((done) => {
     const m = document.createElement('div'); m.className = 'pin-modal'
-    const title = auto ? 'We’re running low on space' : 'Whoa there, tiger!'
-    const lead = auto ? 'The next episode can’t download: the server is nearly full.' : 'There isn’t room on the server for that right now.'
+    // interrupt: the episode playing was paused for this, because the next one could not be fetched ahead of time.
+    const title = interrupt ? 'Sorry for the interruption' : auto ? 'We’re running low on space' : 'Whoa there, tiger!'
+    const lead = interrupt ? 'There’s no room to download your next episode. Make some and it can be ready when this one ends.'
+      : auto ? 'The next episode can’t download: the server is nearly full.' : 'There isn’t room on the server for that right now.'
     m.innerHTML = `<div class="pin-box space-box" role="alertdialog" aria-modal="true" aria-labelledby="spt">
       <div class="sp-icon" aria-hidden="true">${auto ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M11 10v4"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/></svg>'}</div>
       <b id="spt">${esc(title)}</b><p class="sp-lead">${esc(lead)}</p>
       <div class="sp-meter" id="spm"></div>
       <div class="sp-list" id="spl"><div class="dl-load">Looking for what can go…</div></div>
-      <div class="row-form"><button type="button" class="btn" id="pc">Not now</button><button type="button" class="btn primary" id="pok" disabled>${auto ? 'Try again' : 'Download it'}</button></div></div>`
+      <div class="row-form"><button type="button" class="btn" id="pc">Not now</button><button type="button" class="btn primary" id="pok" disabled>${interrupt ? 'Get the next episode' : auto ? 'Try again' : 'Download it'}</button></div></div>`
     document.body.appendChild(m)
     const end = (v) => { m.remove(); done(v) }
     $('#pc', m).onclick = () => end(false)
@@ -3135,6 +3137,23 @@ function playView(seriesId, season, label) {
       }
     }
 
+    /**
+     * The next episode can't be fetched ahead of time for want of space: stop the show and ask, once per episode. Yes gets it
+     * now (past the pre-download pause, never past the hard floor); either way the episode carries on where it was.
+     */
+    let askedRoom = false
+    async function noRoomNext(where, need) {
+      if (askedRoom || !alive || document.querySelector('.pin-modal')) return
+      askedRoom = true
+      const wasPlaying = !v.paused
+      try { v.pause() } catch { /* fine */ }
+      clog('noroom', {}, { need, next: true })
+      const yes = await spaceModal({ need, auto: true, interrupt: true })
+      if (!alive) return
+      if (yes) await api('/api/space/next', where).then((r) => { if (r?.ok) flashNote('The next episode is on its way') }).catch((e) => flashNote(e.message))
+      if (wasPlaying && alive) v.play()?.catch?.(() => {})
+    }
+
     async function loadInfo(a, startAt) {
       // Answers can come back out of order: a step-down, then a second one before the first had landed, and the older
       // answer -- the size just left -- replaced the newer one. That is a picture flapping 1080 <-> 720 for one episode
@@ -3373,7 +3392,8 @@ function playView(seriesId, season, label) {
           const dur = knownDuration(info, v)
           if (!prefetched && dur && v.currentTime / dur >= 0.6) {
             prefetched = true // watched past 60%: line up the next episode, so "Up next" is instant
-            api('/api/prefetch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label }).catch(() => {})
+            const where = { seriesId: +seriesId, season: season === 'x' ? null : +season, label, torrentId: play.torrentId, fileIndex: play.fileIndex }
+            api('/api/prefetch', where).then((r) => { if (r?.noRoom && alive) noRoomNext(where, r.noRoom.need) }).catch(() => {})
           }
         }
         v.onpause = report

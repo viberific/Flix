@@ -70,6 +70,31 @@ export async function autoFetch(userId: number, ep: Pick<Episode, 'torrentId' | 
   }
 }
 
+/** The episode after this one, when it is a single episode file that is not on the box yet. */
+function nextSingle(userId: number, seriesId: number, season: number | null, label: string) {
+  const eps = buildEpisodes(seriesId, userId)
+  const i = eps.findIndex((e) => e.season === season && e.label === label)
+  const next = i < 0 ? undefined : eps.slice(i + 1).find((e) => e.available)
+  if (!next) return null
+  const rel = getRelease(next.torrentId)
+  if (!rel || (rel.is_pack && next.episode === null)) return null
+  if (db.prepare(`SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'`).get(next.torrentId)) return null // here, or on its way
+  return { next, rel, need: episodeBytes(rel, next) }
+}
+/** The next episode will not be fetched ahead of time for want of space: how much it needs, or null. */
+export function nextEpisodeNoRoom(userId: number, seriesId: number, season: number | null, label: string): { need: number; label: string } | null {
+  if (!config.auto.enabled) return null
+  const n = nextSingle(userId, seriesId, season, label)
+  return n && prefetchBlocked(diskInfo(), n.need) ? { need: n.need, label: n.next.label } : null
+}
+/** The person said yes: fetch the next episode now. Held only to the hard floor, like a pressed Play (streaming.ts). */
+export async function fetchNextNow(userId: number, seriesId: number, season: number | null, label: string): Promise<boolean> {
+  const n = nextSingle(userId, seriesId, season, label)
+  if (!n) return false
+  await startPlayback(userId, n.next.torrentId, undefined, { episodeLabel: n.next.isPack && n.next.episode === null ? undefined : n.next.label, auto: true })
+  return true
+}
+
 /** After a person is partway through an episode: line up the one after it. */
 export async function autoNext(userId: number, seriesId: number, season: number | null, label: string, why = 'next episode') {
   const eps = buildEpisodes(seriesId, userId)
