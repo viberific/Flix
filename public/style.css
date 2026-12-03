@@ -1497,21 +1497,32 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
   box-shadow: 0 0 10px 1px color-mix(in srgb, var(--accent) 75%, transparent), 0 0 24px 3px color-mix(in srgb, var(--accent-2) 40%, transparent), inset 0 0 16px color-mix(in srgb, var(--accent) 30%, transparent);
   animation: pvRamp var(--pv-rest, 2s) cubic-bezier(.7,0,.8,.5) forwards; }
 /* The tracer: two comets chase round the poster's edge, quickening over the hold and landing together as the trailer opens. */
-@property --pv-t { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-.pv-glow > b { position: absolute; inset: -3px; border-radius: calc(var(--radius) + 3px); padding: 3px; pointer-events: none; opacity: 0;
-  background: conic-gradient(from var(--pv-t), rgba(255,255,255,0) 0deg, rgba(255,255,255,0) 228deg, var(--accent-2) 290deg, var(--accent) 335deg, #fff 359deg, rgba(255,255,255,0) 360deg),
-              conic-gradient(from calc(var(--pv-t) + 180deg), rgba(255,255,255,0) 0deg, rgba(255,255,255,0) 228deg, var(--accent) 290deg, var(--accent-2) 335deg, #fff 359deg, rgba(255,255,255,0) 360deg);
+/* The tracer is drawn by ROTATING a real element, not by animating a registered custom property through a conic-gradient.
+   A --pv-t angle animation repaints the whole ring every frame, which a television's WebView cannot keep up with (it
+   stutters or drops it outright); a rotate() on its own layer is composited by the GPU and runs at the panel's rate.
+   The ring is drawn far larger than the poster and rotated about its own centre, so the bright band sweeps the edge. */
+.pv-glow > b { position: absolute; inset: -3px; border-radius: calc(var(--radius) + 3px); padding: 3px; pointer-events: none; overflow: hidden;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   filter: drop-shadow(0 0 5px var(--accent)) drop-shadow(0 0 12px var(--accent-2));
   animation: pvTrace var(--pv-rest, 2s) cubic-bezier(.45,.05,.55,.95) forwards; will-change: opacity; }
+/* Two comets, opposite each other, in one square twice the poster's diagonal so the corners are always covered. */
+.pv-glow > b::before { content: ""; position: absolute; left: 50%; top: 50%; width: 220%; aspect-ratio: 1; margin: -110% 0 0 -110%;
+  background: conic-gradient(rgba(255,255,255,0) 0deg, rgba(255,255,255,0) 228deg, var(--accent-2) 290deg, var(--accent) 335deg, #fff 359deg, rgba(255,255,255,0) 360deg),
+              conic-gradient(from 180deg, rgba(255,255,255,0) 0deg, rgba(255,255,255,0) 228deg, var(--accent) 290deg, var(--accent-2) 335deg, #fff 359deg, rgba(255,255,255,0) 360deg);
+  animation: pvSpin 2.4s linear infinite; will-change: transform; }
+/* Up to full in the first fifth of the hold, so the tracer is actually seen for the two seconds it is meant to run
+   (it used to reach full only at the instant the card popped), and a little quicker at the end as the card opens. */
 @keyframes pvTrace {
-  0% { --pv-t: 0deg; opacity: 0; }
-  12% { opacity: 1; }
-  100% { --pv-t: 900deg; opacity: 1; }
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  100% { opacity: 1; }
 }
-.pv-glow.pop > b { animation: pvTracePop .6s ease-out forwards; --pv-t: 180deg; }
+@keyframes pvSpin { to { transform: rotate(900deg); } }
+.pv-glow.pop > b { animation: pvTracePop .6s ease-out forwards; }
 @keyframes pvTracePop { to { opacity: 0; transform: scale(1.04); } }
 @keyframes pvTurn { to { --pv-a: 360deg; } }
+/* With reduced motion the card still opens: the tracer holds still and simply glows. */
+@media (prefers-reduced-motion: reduce) { .pv-glow > b::before { animation: none; } }
 @keyframes pvRamp { to { opacity: 1; } }
 /* One slow, unbroken swell: faint at first, gathering pace and brightness towards the moment the trailer opens. */
 @keyframes pvCharge {
