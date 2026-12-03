@@ -943,8 +943,15 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: 0 0 0 3px var(--fg
 /* The picture is ready: what is under the logo goes, the logo drops to the middle of the screen, growing as it falls,
    lands, and blinks out like an old set switching off -- flat to a line, then to nothing. --drop and --grow are measured
    by revealWait. A television never plays it: its layer is settled at once (see revealWait). */
-.p-wait.gone .mark { animation: markDrop .95s cubic-bezier(.45,0,.3,1) forwards; }
-.p-wait:has(> .mark).gone { transition: background .45s ease .6s, opacity .9s ease, visibility 0s linear 1.25s; }
+.p-wait.gone .mark { animation: markDrop 1.1s linear forwards; }
+/* Switching off: the glow goes, the tile flattens to a bright line, the line draws in to a point, and the point fades. */
+.p-wait.gone .mark .mark-lift { animation: markCollapse 1.1s linear forwards; }
+.p-wait.gone .mark .aura { animation: markAuraOff 1.1s linear forwards; }
+.p-wait.gone .mark .ripple, .p-wait.gone .mark .sweep { display: none; }
+.p-wait.gone .mark::after { content: ""; position: absolute; left: 50%; top: 50%; width: 108%; height: 1px; transform: translate(-50%, -50%); border-radius: 1px; pointer-events: none;
+  background: #fff; box-shadow: 0 0 3px 1px #fff, 0 0 10px 3px rgba(255,150,120,.95), 0 0 22px 6px rgba(255,61,113,.6); opacity: 0;
+  animation: markLine 1.1s linear forwards; }
+.p-wait:has(> .mark).gone { transition: background .3s ease .9s, opacity .9s ease, visibility 0s linear 1.25s; }
 /* One float for the whole mark: the tile and its sheen share this one wrapper, so they cannot drift apart the way two
    copies of the same keyframes can on a television's WebView. The aura and the ripples stay behind it -- they are light in
    the room rather than part of the mark. No light runs round the tile while an episode loads: the bar under it says that. */
@@ -962,12 +969,24 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: 0 0 0 3px var(--fg
    is loading, on the same chip that is starting the video. 382% of its own 55% width is the 210% of the tile it crosses. */
 @keyframes sweep { 0% { transform: translateX(0) skewX(-20deg); } 42% { transform: translateX(240%) skewX(-20deg); } 100% { transform: translateX(240%) skewX(-20deg); } }
 @keyframes markDrop {
-  0% { opacity: 1; transform: none; }
-  52% { opacity: 1; transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); }
-  60% { transform: translateY(calc(var(--drop, 0px) - 6px)) scale(var(--grow, 1)); }
-  68% { transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); }
-  80% { opacity: 1; transform: translateY(var(--drop, 0px)) scale(calc(var(--grow, 1) * 1.25), calc(var(--grow, 1) * .05)); }
-  100% { opacity: 0; transform: translateY(var(--drop, 0px)) scale(0, calc(var(--grow, 1) * .03)); }
+  0% { transform: none; animation-timing-function: cubic-bezier(.55,0,.75,.4); }
+  42% { transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); animation-timing-function: cubic-bezier(.2,.7,.3,1); }
+  50% { transform: translateY(calc(var(--drop, 0px) - 10px)) scale(var(--grow, 1)); animation-timing-function: cubic-bezier(.6,0,.8,.4); }
+  57%, 100% { transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); }
+}
+@keyframes markCollapse {
+  0%, 62% { transform: none; opacity: 1; filter: none; animation-timing-function: cubic-bezier(.7,0,.9,.5); }
+  73% { transform: scale(1.08, .02); opacity: 1; filter: brightness(2.4); }
+  75%, 100% { transform: scale(1.08, .02); opacity: 0; }
+}
+@keyframes markAuraOff { 0%, 55% { opacity: 1; } 70%, 100% { opacity: 0; } }
+/* Drawn in by its width, not by a scale: a scaled line squeezes its glow into a streak instead of leaving a round point. */
+@keyframes markLine {
+  0%, 70% { opacity: 0; width: 108%; height: 1px; }
+  74% { opacity: 1; width: 108%; height: 1px; animation-timing-function: cubic-bezier(.75,0,.25,1); }
+  88% { opacity: 1; width: 2px; height: 2px; border-radius: 50%; }
+  93% { opacity: 1; width: 3px; height: 3px; border-radius: 50%; }
+  100% { opacity: 0; width: 1px; height: 1px; border-radius: 50%; }
 }
 @keyframes markOut {
   0% { opacity: 1; transform: none; filter: none; }
@@ -1943,14 +1962,14 @@ html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
 /* The logo sits up in the top bar's row, out of the way, and never moves whatever arrives under it; everything else has
    the rest of the screen, centred in it. The top bar's own small logo steps aside while this one is up. */
 .p-wait:has(> .mark) { grid-template-rows: auto minmax(0, 1fr); }
-.p-wait:has(> .mark) > .mark { grid-row: 1; width: 48px; height: 48px; margin: -10px 0 0; }
+.p-wait:has(> .mark) > .mark { grid-row: 1; width: 48px; height: 48px; margin: clamp(10px, 3.2vh, 34px) 0 6px; }
 .player:has(#wait:not(.gone) > .mark) .p-mark { opacity: 0; }
 /* ...and its shade, which would sit over the logo: the wait screen is black up there already. */
 .player:has(#wait:not(.gone) > .mark) .p-top { background: none; }
 .p-wait:has(> .mark) .mark svg, .p-wait:has(> .mark) .mark .sweep { border-radius: 14px; }
 .p-wait:has(> .mark) .mark .ripple { border-radius: 15px; }
 .p-wait:has(> .mark) > .p-under { grid-row: 2; align-self: center; width: min(1120px, 92vw); padding-top: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; row-gap: 0; align-items: center; justify-items: stretch; text-align: left; }
-@media (max-height: 520px) { .p-wait:has(> .mark) > .mark { width: 36px; height: 36px; margin-top: -14px; } }
+@media (max-height: 520px) { .p-wait:has(> .mark) > .mark { width: 36px; height: 36px; margin: 2px 0 4px; } }
 /* the light the frame casts */
 .p-wait:has(> .mark) .p-art img { opacity: .5; filter: blur(46px) saturate(1.5); transform: scale(1.3); }
 .p-wait:has(> .mark) .p-art::after { background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 20%, rgba(0,0,0,.82) 85%); }
@@ -2031,3 +2050,4 @@ html.tv .p-intro .pi-fx i, html.tv .p-intro .pi-flash { mix-blend-mode: normal; 
 html.tv .p-intro .pi-logo svg { filter: none; }
 .p-intro.still .pi-glow { animation: none; opacity: 1; }
 .p-intro.still .pi-logo { animation: piFade .5s ease forwards; transform: translate(-50%, -50%); }
+@media (prefers-reduced-motion: reduce) { .p-wait.gone .mark::after { display: none; } }
