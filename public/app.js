@@ -2158,10 +2158,12 @@ function playView(seriesId, season, label) {
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
       setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, 1300)
       // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
-      const mk = [...layer.children].find((c) => c.classList.contains('mark')), r = mk?.getBoundingClientRect(), box = layer.getBoundingClientRect()
-      if (r?.width) {
-        mk.style.setProperty('--drop', Math.round(box.top + box.height / 2 - (r.top + r.height / 2)) + 'px')
-        mk.style.setProperty('--grow', (Math.min(240, Math.max(120, Math.min(box.width, box.height) * .19)) / r.width).toFixed(2))
+      // Measured from where the logo rests in the layout (offsetTop), not from its drawn box: a large screen draws it a
+      // little bigger while it waits, and that box put the landing below the middle.
+      const mk = [...layer.children].find((c) => c.classList.contains('mark')), W = layer.clientWidth, H = layer.clientHeight
+      if (mk?.offsetWidth && mk.offsetParent === layer) {
+        mk.style.setProperty('--drop', Math.round(H / 2 - (mk.offsetTop + mk.offsetHeight / 2)) + 'px')
+        mk.style.setProperty('--grow', (Math.min(240, Math.max(120, Math.min(W, H) * .19)) / mk.offsetWidth).toFixed(2))
       }
       layer.classList.add('gone')
       // On a television the logo is taken away at once rather than playing its drop over the first second of the picture:
