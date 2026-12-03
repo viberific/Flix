@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { qb, type QbTorrent } from './qb.ts'
-import { engineFiles } from './wanted.ts'
+import { engineFiles, engineFailure, type EngineFile } from './wanted.ts'
 import { canView, getRating, parseAllowed } from './ratings.ts'
 import { inside } from './folder.ts'
 import { seedStatus, PRUNE_BUSY_SEC } from './retention.ts'
@@ -56,6 +56,29 @@ function fileLabel(torrentId: number, idx: number, season: number | null): strin
   return `S${two(s)}E${two(f.episode)}${f.episode_end != null && f.episode_end > f.episode ? `E${two(f.episode_end)}` : ''}`
 }
 
+/**
+ * The engine's file for one episode, when the stored index does not match. A pack's indexes are qBittorrent's own and are
+ * stable, but a re-added or re-checked torrent can come back with different ones, and then every episode looks missing.
+ * The file name is the reliable key: the episode number is in it. Only an unambiguous single hit is taken.
+ */
+function matchByName(torrentId: number, idx: number, engine: EngineFile[]): EngineFile | undefined {
+  const f = db.prepare('SELECT season, episode FROM pack_files WHERE torrent_id = ? AND idx = ?').get(torrentId, idx) as { season: number | null; episode: number | null } | undefined
+  if (!f?.episode) return undefined
+  const rel = db.prepare('SELECT season FROM releases WHERE torrent_id = ?').get(torrentId) as { season: number | null } | undefined
+  const season = f.season ?? rel?.season ?? null
+  const ep = `E${two(f.episode)}`
+  const hits = engine.filter((e) => {
+    const n = e.name.toUpperCase()
+    if (!n.includes(ep)) return false
+    // Guard against E01 matching E010/E011: the episode number must not be followed by another digit.
+    if (/E\d{2}\d/.test(n.slice(n.indexOf(ep), n.indexOf(ep) + 6))) return false
+    if (season == null) return true
+    const s = `S${two(season)}`
+    return n.includes(s)
+  })
+  return hits.length === 1 ? hits[0] : undefined
+}
+
 /** What can be trimmed from this pack right now, given the engine's state of it. `t` is the engine's view of the torrent. */
 export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time' | 'downloaded' | 'progress'>): Promise<TrimPlan> {
   const episodes = (db.prepare('SELECT COUNT(*) AS n FROM pack_files WHERE torrent_id = ?').get(torrentId) as { n: number }).n
@@ -87,14 +110,20 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
   const windowPassed = d.leaving_at != null && d.leaving_at <= now()
   const already = new Set(trimmedIdx)
   const engine = await engineFiles(t.hash)
+  // The engine could not be asked at all: every episode would otherwise be blamed on the file not being in the pack.
+  const engineDown = engineFailure(t.hash)
   const files: TrimFile[] = [], skipped: TrimPlan['skipped'] = []
   const idxs = (db.prepare('SELECT DISTINCT file_index AS i FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').all(torrentId) as { i: number }[]).map((r) => r.i)
   for (const i of idxs) {
     if (already.has(i)) continue
     const label = fileLabel(torrentId, i, rel.season)
     const skip = (why: string) => { skipped.push({ label, why }) }
-    const ef = engine.find((f) => f.index === i)
-    if (!ef || ef.size <= 0) { skip('the download engine does not list this file'); continue }
+    const ef = engine.find((f) => f.index === i) ?? matchByName(torrentId, i, engine)
+    if (!ef || ef.size <= 0) {
+      // Distinguish a dead engine from a pack that genuinely lacks the file: the first is a retry, the second is not.
+      skip(engineDown ? `the download engine could not be asked (${engineDown})` : 'the download engine does not list this file')
+      continue
+    }
     if (ef.progress < 0.999) { skip('the file is not all on disk'); continue }
     if (db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND updated_at > ?').get(torrentId, i, since)) { skip('watched in the last half hour'); continue }
     if (held.get(torrentId, i, autoCutoff, cutoff)) { skip('somebody has it lined up to watch'); continue }
@@ -102,7 +131,7 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
     const done = db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)')
     const missing = windowPassed ? [] : users.filter((u) => !done.get(u.id, torrentId, i)).map((u) => u.name)
     if (missing.length) { skip(`not watched yet by ${missing.join(', ')}`); continue }
-    files.push({ index: i, label: fileLabel(torrentId, i, rel.season), bytes: ef.size })
+    files.push({ index: ef.index, label: fileLabel(torrentId, i, rel.season), bytes: ef.size })
   }
   files.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
   skipped.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))

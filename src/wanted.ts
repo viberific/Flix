@@ -16,6 +16,20 @@ export interface EngineFile { index: number; size: number; progress: number; pri
 const TTL = 4000
 const cache = new Map<string, { at: number; files: EngineFile[] }>()
 
+/** The last engine answer that was a FAILURE rather than a list, per hash, so a caller can tell "no files" from "could not ask". */
+const failed = new Map<string, string>()
+
+/** Why the engine could not be asked about this torrent, or null if the last list came back fine. */
+export function engineFailure(hash: string): string | null {
+  return failed.get(hash) ?? null
+}
+
+/** Forget every cached engine answer and failure. For tests, and for a caller that has just changed the torrent. */
+export function forgetEngineFiles(): void {
+  cache.clear()
+  failed.clear()
+}
+
 /**
  * The engine's file list for a torrent, cached for a few seconds: one show page asks about every episode on it, and a
  * pack is one call for all of them. An empty answer is not cached -- the engine may be starting up.
@@ -23,7 +37,16 @@ const cache = new Map<string, { at: number; files: EngineFile[] }>()
 export async function engineFiles(hash: string): Promise<EngineFile[]> {
   const hit = cache.get(hash)
   if (hit && Date.now() - hit.at < TTL) return hit.files
-  const files = ((await qb.files(hash).catch(() => [])) as EngineFile[]).map((f) => ({ index: f.index, size: f.size, progress: f.progress, priority: f.priority, name: f.name }))
+  let raw: EngineFile[]
+  try {
+    raw = (await qb.files(hash)) as EngineFile[]
+    failed.delete(hash)
+  } catch (e: any) {
+    // An engine that cannot answer is not the same as a torrent with no files: say which, so a caller does not blame the pack.
+    failed.set(hash, e?.message ?? 'the download engine did not answer')
+    return hit?.files ?? []
+  }
+  const files = raw.map((f) => ({ index: f.index, size: f.size, progress: f.progress, priority: f.priority, name: f.name }))
   if (files.length) {
     if (cache.size > 200) cache.delete(cache.keys().next().value!)
     cache.set(hash, { at: Date.now(), files })

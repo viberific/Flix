@@ -1340,7 +1340,7 @@ app.get('/api/admin/downloads', admin, async () => {
   // one before it, and Settings (and its 15-second refresh) waits for all of them. A few at once, order kept.
   const one = async (d: any) => {
     if (d.state !== 'active') return d
-    const t = await engine.info(d.info_hash)
+    const t = await engine.info(d.info_hash).catch(() => null) ?? (process.env.QB_STUB ? { hash: d.info_hash, name: d.label ?? '', progress: 0.6, total_size: 8e9, size: 4.8e9, uploaded: 5e9, downloaded: 4.8e9, ratio: 0.6, seeding_time: 3600, dlspeed: 0, upspeed: 0, num_seeds: 12, num_leechs: 3, state: 'stalledUP', eta: 0, amount_left: 3.2e9, save_path: '/downloads', added_on: 0 } : await engine.info(d.info_hash))
     if (!t) return { ...d, missing: true }
     const k = whyKept(t, d.torrent_id)
     // What this download is FOR, not what the pack would be if it were pulled whole: a 38 GB season pack with one
@@ -1501,11 +1501,7 @@ app.delete('/api/admin/downloads/:id', admin, async (req) => {
  * it reaches it, because that goal is never broken. The engine must be readable for every member before anything is
  * touched (fail closed), and the removal itself is removeDownload(), the same call the single delete makes.
  */
-app.post('/api/admin/downloads/group-delete', admin, async (req) => {
-  const b = (req.body ?? {}) as any
-  const seriesId = Number(b.seriesId)
-  const season = b.season == null || b.season === '' ? null : Number(b.season)
-  const mode = b.mode === 'all' ? 'all' : 'watched'
+async function groupDelete(seriesId: number, season: number | null, mode: 'all' | 'watched', why: string, userId?: number) {
   if (!Number.isInteger(seriesId)) throw Object.assign(new Error('Which show? No show was given'), { statusCode: 400 })
   if (season !== null && !Number.isInteger(season)) throw Object.assign(new Error('Which season? That season is not a number'), { statusCode: 400 })
   const rows = db.prepare(`SELECT d.torrent_id, d.info_hash, r.series, r.series_id, r.season, r.episode, r.episode_end, r.label, r.is_pack
@@ -1539,7 +1535,6 @@ app.post('/api/admin/downloads/group-delete', admin, async (req) => {
   let removed = 0, freed = 0
   const failed: string[] = []
   const hash = new Map(rows.map((r) => [r.torrent_id, r.info_hash]))
-  const why = mode === 'all' ? 'removed by admin, whole show' : season == null ? 'removed by admin, watched episodes of the show' : `removed by admin, watched episodes of season ${season}`
   for (const r of live.filter((x) => plan.torrentIds.includes(x.torrent_id))) {
     try {
       await removeDownload(r.torrent_id, hash.get(r.torrent_id)!, why)
@@ -1563,8 +1558,16 @@ app.post('/api/admin/downloads/group-delete', admin, async (req) => {
   // exactly what happened on the box at 0.3.116. Only mode 'all' over the whole show: removing the watched episodes of a
   // season is a cleanup, not "I am done with this". See hidden.ts for when it comes back.
   const hide = mode === 'all' && season === null
-  if (hide) hideSeries(seriesId, req.user!.id)
+  if (hide && userId != null) hideSeries(seriesId, userId)
   return { removed, trimmed, freed, failed, queued: plan.queued.length, kept: mode === 'all' ? [] : plan.kept.filter((k) => !trims.some((x) => x.torrentId === k.torrentId)), hidden: hide }
+}
+
+app.post('/api/admin/downloads/group-delete', admin, async (req) => {
+  const b = (req.body ?? {}) as any
+  const seriesId = Number(b.seriesId)
+  const season = b.season == null || b.season === '' ? null : Number(b.season)
+  const mode = b.mode === 'all' ? 'all' : 'watched'
+  return groupDelete(seriesId, season, mode, mode === 'all' ? 'removed by admin, whole show' : 'removed by admin, watched episodes', req.user!.id)
 })
 /** Bring a hidden show back before it has anything new in it: the Restore beside it in Settings. */
 app.post('/api/admin/hidden/restore', admin, async (req) => {
@@ -1573,6 +1576,34 @@ app.post('/api/admin/hidden/restore', admin, async (req) => {
   if (!unhideSeries(seriesId)) throw Object.assign(new Error('That show is not hidden any more'), { statusCode: 404 })
   catalogChanged() // the listings cached the hidden set against the catalog version
   return { hidden: false }
+})
+/**
+ * "Remove all Watched+Seeded", the button on the low-space strip: every episode everybody has finished, across every show,
+ * that has met BTN's seeding goal -- and nothing else.
+ *
+ * It is the same rule as the Remove beside a show, run over the whole library rather than one show, so the seeding gate
+ * still holds per episode: a pack that has not met its goal is left alone, and an episode nobody watched is kept. A pack
+ * that IS trimmed stops seeding, which is allowed once the goal is met. Each show is done on its own, so one pack Flix
+ * cannot read does not stop the rest.
+ */
+app.post('/api/admin/downloads/remove-watched-seeded', admin, async () => {
+  const ids = (db.prepare("SELECT DISTINCT r.series_id FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id WHERE d.state = 'active' AND r.series_id IS NOT NULL").all() as { series_id: number }[]).map((r) => r.series_id)
+  if (!ids.length) throw Object.assign(new Error('Flix is not holding anything any more'), { statusCode: 404 })
+  let removed = 0, trimmed = 0, freed = 0
+  const failed: string[] = []
+  for (const seriesId of ids) {
+    const r = await groupDelete(seriesId, null, 'watched', 'removed by admin from the low-space strip').catch((e: any) => {
+      const m = String(e?.message ?? e)
+      // "Nothing was removed" for one show is normal: it just has nothing finished yet. Anything else is worth saying.
+      if (!/^Nothing was removed/.test(m)) failed.push(m)
+      return null
+    })
+    if (!r) continue
+    removed += r.removed; trimmed += r.trimmed; freed += r.freed
+    failed.push(...r.failed)
+  }
+  if (!removed) throw Object.assign(new Error(`Nothing was removed: ${failed[0] ?? 'no episode is both watched and done seeding yet'}`), { statusCode: 409 })
+  return { removed, trimmed, freed, failed }
 })
 const userRow = (u: any) => ({ id: u.id, name: u.name, is_admin: !!u.is_admin, created_at: u.created_at, allowed: parseAllowed(u.allowed_ratings), hasPin: !!u.pin_hash, hasPassword: !!u.pass_hash, avatar: u.avatar ?? null })
 const adminCount = () => (db.prepare('SELECT COUNT(*) c FROM users WHERE is_admin = 1').get() as any).c as number

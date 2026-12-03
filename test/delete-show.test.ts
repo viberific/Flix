@@ -72,7 +72,14 @@ test('Delete show in Settings asks first, then deletes the show', { skip }, asyn
   page.on('pageerror', (e) => errors.push(e.message + ' @ ' + (e.stack ?? '').split('\n')[1]))
   try {
     await page.goto(`${base}/#/settings/torrents`)
-    const btn = await page.waitForSelector('[data-gall="301"]', { timeout: 15_000 })
+    // One trash per show now opens a menu (Remove watched / Delete all), so Delete all is behind the menu button.
+    const open = async () => {
+      await page.waitForSelector('[data-tmb="301"]', { timeout: 15_000 })
+      // The toggle opens AND closes, so only press it when the menu is shut.
+      if (await page.locator('.tmenu').first().getAttribute('hidden') !== null) await page.click('[data-tmb="301"]')
+      return page.waitForSelector('[data-gall="301"]', { timeout: 3000 })
+    }
+    const btn = await open()
     errors.length = 0 // the other Settings panels get thin stubs; only what the button does is under test
     await btn.click()
     await page.waitForSelector('.confirm-box', { timeout: 3000 })
@@ -82,7 +89,7 @@ test('Delete show in Settings asks first, then deletes the show', { skip }, asyn
     await page.click('#pc')
     await page.waitForTimeout(200)
     assert.equal(posted.filter((x) => x.path.endsWith('group-delete')).length, 0, 'cancel leaves the show alone')
-    await page.click('[data-gall="301"]')
+    await (await open()).click()
     await page.waitForSelector('.confirm-box')
     await page.click('#pok')
     await page.waitForFunction(() => !document.querySelector('.confirm-box'))

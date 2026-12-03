@@ -4376,6 +4376,8 @@ function downloadsPanel(data, root) {
     const shownSize = (g) => filt === 'all' ? g.items.reduce((n, i) => n + (i.pk ? 0 : i.held), 0) : filt === 'both' ? g.size.both + g.size.packEp : g.size[filt]
     const list = all.filter((g) => filt === 'all' || inF(g) > 0).sort((a, b) => shownSize(b) - shownSize(a) || a.name.localeCompare(b.name)) // biggest first
     const chip = (id, label, n) => `<button type="button" class="fchip${filt === id ? ' on' : ''}" data-sf="${id}" aria-pressed="${filt === id}">${label}<span class="fc-n">${n}</span></button>`
+    // Only the three that mean something on their own: the two ends of the watched/not-watched axis, and everything. "Watched,
+    // still seeding" and "Other" are what a show becomes once it is neither, so they are counted in All and named by its badge.
     // Under a season pack: how far through it the house is, what already went, and -- when a watched episode is not offered for
     // removal -- exactly why, so an empty Seeded & watched list never leaves anyone guessing.
     const packNote = (x) => {
@@ -4397,9 +4399,16 @@ function downloadsPanel(data, root) {
         <span class="badge ${CATS[c].cls}">${CATS[c].badge}</span><span class="fg-size">${gb(held)}</span>
         ${can ? `<button class="rm-btn icon" data-rm="${x.torrent_id}" title="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}" aria-label="${c === 'snotW' ? 'Remove anyway' : 'Remove'} ${esc(epLabel(x))}">${trash}</button>` : '<span class="fg-gap"></span>'}</li>`
     }
-    const delShow = (g) => {
+    /** One trash per show, opening a menu: the safe removal first, the one that also takes unwatched episodes second and only
+        when there is something unwatched left to take. Two trash icons side by side said nothing about which was which. */
+    const delMenu = (g) => {
       const own = g.items.filter((i) => !i.pk), done = own.filter((i) => (i.x.left ?? 0) === 0 && i.x.seedMet), total = own.reduce((n, i) => n + i.held, 0)
-      return `<button class="rm-btn danger-o" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${own.length - done.length}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete every episode of ${esc(g.name)}" aria-label="Delete show ${esc(g.name)}">${trash}<span>Delete show</span></button>`
+      const watched = g.n.both + g.n.packEp, unwatched = own.length - done.length
+      return `<span class="trash" data-tm="${g.seriesId}"><button class="rm-btn icon" data-tmb="${g.seriesId}" aria-haspopup="menu" aria-expanded="false" title="Remove episodes of ${esc(g.name)}" aria-label="Remove episodes of ${esc(g.name)}">${trash}</button>
+        <span class="menu tmenu" role="menu" hidden>
+          ${watched ? `<button role="menuitem" data-gdel="${g.seriesId}" data-season="" data-count="${watched}" data-packs="${g.n.packEp}" data-size="${gb(g.size.both + g.size.packEp)}" title="Remove watched: ${eps(watched)}">${tick}Remove watched <span class="dim">${watched}</span></button>` : ''}
+          ${`<button role="menuitem" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${unwatched}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete all of ${esc(g.name)}, watched or not">${trash}Delete all <span class="dim">${own.length}</span></button>`}
+        </span></span>`
     }
     const stRow = (g) => {
       const k = 'st|' + g.key, open = openStatus.has(k)
@@ -4409,7 +4418,7 @@ function downloadsPanel(data, root) {
       return `<li class="fg-show${open ? ' open' : ''}"><div class="fg-head fg-show-head">
           <button class="fg-toggle" data-gexp="${esc(k)}" data-level="status" aria-expanded="${open}">${chev}${tposter(g.seriesId)}<span class="fg-txt"><b>${esc(g.name)}</b><span class="st-badges">${badges}<span class="fg-size fg-size-in">${gb(size)}</span></span></span></button>
           <span class="fg-size">${gb(size)}</span>
-          <span class="fg-act">${g.n.both + g.n.packEp && g.seriesId != null ? gdel({ seriesId: g.seriesId }, null, g.n.both + g.n.packEp, g.size.both + g.size.packEp, 'Remove watched', g.n.packEp) : ''}${g.seriesId != null ? delShow(g) : ''}</span></div>
+          <span class="fg-act">${delMenu(g)}</span></div>
         ${open ? `<ul class="fg-eps">${sorted.map(rowOf).join('')}</ul>` : ''}</li>`
     }
     const canGo = total('both') + total('packEp'), packGo = total('packEp')
@@ -4419,7 +4428,7 @@ function downloadsPanel(data, root) {
         <button class="rm-btn" id="bulk-rm" data-count="${canGo}" data-packs="${packGo}" data-size="${gb(reclaim)}">${trash}<span>Remove all watched</span></button></div>` : ''
     const empty = filt === 'both' ? (all.length ? 'Nothing is both seeded and watched yet. Shows move here once everyone has watched them and BTN’s seeding goal is met.' : 'Nothing downloaded yet. Press play on an episode and it shows up here.')
       : filt === 'all' ? 'Nothing downloaded yet.' : 'Nothing here.'
-    $('#tstatus').innerHTML = `${bulk}<div class="fchips" role="group" aria-label="Filter shows">${chip('both', CATS.both.chip, canGo)}${chip('wnotS', CATS.wnotS.chip, total('wnotS'))}${chip('snotW', CATS.snotW.chip, total('snotW'))}${chip('all', 'All', all.length)}</div>
+    $('#tstatus').innerHTML = `${bulk}<div class="fchips" role="group" aria-label="Filter shows">${chip('both', 'Watched & seeded', canGo)}${chip('snotW', 'Not watched, seeded', total('snotW'))}${chip('all', 'All', all.length)}</div>
       ${filt !== 'all' ? `<p class="dim sm st-hint">${CATS[filt].hint}</p>` : ''}
       ${list.length ? `<ul class="fg">${list.map(stRow).join('')}</ul>` : `<p class="dim sm">${empty}</p>`}`
     wire($('#tstatus'))
@@ -4464,6 +4473,7 @@ function downloadsPanel(data, root) {
   // Deleting, and the second press that confirms it, in one place. Every render makes new buttons -- this area is rebuilt
   // when the chart arrives, and again on every 15-second refresh -- so wire() attaches the handlers after each render
   // rather than once, which is why the buttons here used to go dead after the chart loaded.
+  const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>'
   const trash = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>'
   const openShows = new Set(), openSeasons = new Set(), openStatus = new Set()
   /** Take a row out with a short collapse, so the list closes up instead of jumping. */
@@ -4568,6 +4578,14 @@ function downloadsPanel(data, root) {
     const again = [...root.querySelectorAll('[data-gexp]')].find((el) => el.dataset.gexp === k)
     if (again) again.focus({ preventScroll: true })
   }
+  /** Puts away any open trash menu (a click elsewhere, or another trash opening). */
+  // Defensive: a row re-rendered under a press can leave a .trash without its menu or its button.
+  const closeTrash = () => root.querySelectorAll('.trash').forEach((w) => {
+    const m = w.querySelector('.tmenu'), b = w.querySelector('[data-tmb]')
+    if (m) m.hidden = true
+    if (b) b.setAttribute('aria-expanded', 'false')
+  })
+  document.addEventListener('click', (e) => { if (!e.target.closest?.('.trash')) closeTrash() })
   function wire(el) {
     if (!el) return
     el.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => onRemove(b) })
@@ -4581,6 +4599,16 @@ function downloadsPanel(data, root) {
     el.querySelectorAll('[data-sf]').forEach((b) => { b.onclick = () => {
       statusFilter = b.dataset.sf; draw(lastData)
       root.querySelector(`[data-sf="${statusFilter}"]`)?.focus({ preventScroll: true })
+    } })
+    // Read the row from the event, not from the captured button: the panel is re-rendered between presses, so the element
+    // this handler closed over can already be detached and its parentElement null.
+    el.querySelectorAll('[data-tmb]').forEach((b) => { b.onclick = (e) => {
+      e.stopPropagation()
+      const btn = e.currentTarget, w = btn.closest('.trash'), menu = w?.querySelector('.tmenu')
+      if (!w || !menu) return
+      const was = !menu.hidden
+      closeTrash()
+      if (!was) { menu.hidden = false; btn.setAttribute('aria-expanded', 'true') }
     } })
     el.querySelectorAll('#bulk-rm').forEach((b) => { b.onclick = () => onBulkRemove(b) })
     el.querySelectorAll('[data-ws]').forEach((b) => { b.onclick = async () => {
@@ -5228,7 +5256,22 @@ async function healthBanner() {
   const first = bad[0]
   const el = document.createElement('div')
   el.id = 'hb'; el.className = 'hbanner ' + first.level + (location.hash.startsWith('#/settings') ? ' static' : '')
-  el.innerHTML = `<a class="hbmain" href="${esc(first.link || '#/settings')}"><b>${esc(first.title)}</b> ${esc(first.detail)}${bad.length > 1 ? ` <span>(+${bad.length - 1} more)</span>` : ''}</a><button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
+  el.innerHTML = `<a class="hbmain" href="${esc(first.link || '#/settings')}"><b>${esc(first.title)}</b> ${esc(first.detail)}${bad.length > 1 ? ` <span>(+${bad.length - 1} more)</span>` : ''}</a>${first.title === 'Storage almost full' ? '<button type="button" class="hbfree">Remove all Watched+Seeded</button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
+  // The low-space strip can clear itself: every episode everybody has finished and that has done its seeding, across every
+  // show. The seeding gate is the server's (the same rule as Remove beside a show), so this button never deletes more.
+  el.querySelector('.hbfree')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget
+    b.disabled = true; b.textContent = 'Removing…'
+    try {
+      const r = await api('/api/admin/downloads/remove-watched-seeded', {})
+      flashNote(`Removed ${r.removed} watched episode${r.removed === 1 ? '' : 's'}, ${gb(r.freed)} freed${r.failed.length ? `; ${r.failed.length} could not go` : ''}`)
+      el.remove()
+      healthBanner().catch(() => {})
+    } catch (err) {
+      b.disabled = false; b.textContent = 'Remove all Watched+Seeded'
+      flashNote(err.message)
+    }
+  })
   el.querySelector('.hbx').addEventListener('click', () => {
     const s = hbDismissed()
     for (const i of bad) s.add(hbKey(i))

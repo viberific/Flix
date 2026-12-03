@@ -49,6 +49,7 @@ test('trim: unreadable disk deletes nothing; a refused trim moves on; unreflecte
 const { db, now } = await import('../src/db.ts')
 const { qb } = await import('../src/qb.ts')
 const { trimPlan } = await import('../src/packtrim.ts')
+const { forgetEngineFiles } = await import('../src/wanted.ts')
 
 const T = 7001, HASH = 'p'.repeat(40)
 const { createUser } = await import('../src/auth.ts')
@@ -125,4 +126,41 @@ test('pack: with a second person, only episodes both have watched (or let go of)
   assert.deepEqual(p.skipped.map((k) => k.label), ['S01E02', 'S01E03'])
   assert.match(p.skipped.find((k) => k.label === 'S01E02')!.why, /not watched yet by kid/)
   assert.match(p.skipped.find((k) => k.label === 'S01E03')!.why, /half hour/)
+})
+
+// ---- an engine that cannot answer, and a re-indexed pack ----------------------------------------------------------------
+test('pack: an engine that cannot be asked says so, not "does not list this file"', async () => {
+  const before = (qb as any).files
+  forgetEngineFiles()
+  ;(qb as any).files = async () => { throw new Error('ECONNREFUSED') }
+  try {
+    const p = await trimPlan(T, engine)
+    assert.equal(p.ok, false)
+    // The pack is fine, the engine is not: the reason must not blame the file.
+    assert.ok(p.skipped.length > 0, 'watched episodes are still listed')
+    for (const s of p.skipped) assert.match(s.why, /could not be asked/)
+    assert.doesNotMatch(p.skipped[0].why, /does not list this file/)
+  } finally { (qb as any).files = before }
+})
+
+test('pack: a file found by name when the engine index does not match', async () => {
+  const before = (qb as any).files
+  forgetEngineFiles()
+  // Own clean state: the tests above leave episodes held.
+  db.prepare('DELETE FROM interests WHERE torrent_id = ?').run(T)
+  // Every other user allowed to see it must have watched too, or the gate holds the episode.
+  const others = db.prepare('SELECT id FROM users WHERE id != ?').all(me) as { id: number }[]
+  for (const i of [0, 1, 2]) {
+    interest(i, { watched: true })
+    for (const u of others) db.prepare(`INSERT OR REPLACE INTO interests (user_id, torrent_id, file_index, created_at, updated_at, position, duration, watched_at, auto) VALUES (?,?,?,?,?,?,?,?,?)`).run(u.id, T, i, old, old, 0, 2700, old, 0)
+  }
+  // Every index shifted by 10, as a re-added torrent comes back: the stored index misses for all of them.
+  ;(qb as any).files = async () => Array.from({ length: 6 }, (_, i) => ({ index: i + 10, name: `Show/S01E0${i + 1}.mkv`, size: GB, progress: 1, priority: 1 }))
+  try {
+    const p = await trimPlan(T, engine)
+    assert.equal(p.ok, true, `${p.why} :: ${JSON.stringify(p.skipped)}`)
+    assert.deepEqual(p.files.map((f) => f.label), ['S01E01', 'S01E02', 'S01E03'])
+    // The engine's own index is what gets switched off and deleted, not the stale stored one.
+    assert.deepEqual(p.files.map((f) => f.index), [10, 11, 12])
+  } finally { (qb as any).files = before }
 })
