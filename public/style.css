@@ -156,7 +156,8 @@ img.fade.in { opacity: 1; }
 .tile.wide .poster::after { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(to top, rgba(0,0,0,.5), transparent 50%); pointer-events: none; }
 .wide-play { position: absolute; z-index: 2; left: 50%; top: 46%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; display: grid; place-items: center; color: #fff;
   background: rgba(10,12,16,.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.5); transition: transform .3s var(--spring), background .3s; }
-.wide-play svg { width: 20px; height: 20px; margin-left: 3px; }
+/* The triangle in I.play sits right of its 24-unit box (x 7 to 21.5): shifted back so it is centred in the circle. */
+.wide-play svg { width: 20px; height: 20px; transform: translateX(-1.9px); }
 .wide-pill { position: absolute; z-index: 2; right: 10px; top: 10px; font-size: 12px; font-weight: 700; color: #fff; padding: 3px 9px; border-radius: 99px; background: rgba(10,12,16,.6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 @media (hover: hover) { .tile.wide:hover .wide-play { transform: scale(1.12); background: color-mix(in srgb, var(--accent) 75%, #000); } }
 .tile.wide:focus-visible .wide-play, html.tv .tile.wide:focus .wide-play { transform: scale(1.12); background: color-mix(in srgb, var(--accent) 75%, #000); }
@@ -742,7 +743,7 @@ html.tv .tile { outline: none !important; }
 /* Only the transform is animated, and only the highlighted poster is promoted to its own layer: a blurred shadow repainted
    on every frame, or a layer for each of two hundred posters, is what a TV's GPU cannot spare. The ring arrives with the lift. */
 html.tv .poster { transition: transform .2s var(--ease); }
-html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { transform: scale(1.07); will-change: transform; box-shadow: 0 0 0 3px var(--fg), 0 18px 38px rgba(0,0,0,.6); }
+html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { transform: scale(1.07); will-change: transform; box-shadow: 0 0 0 3px var(--accent), 0 18px 38px rgba(0,0,0,.6); }
 /* A television's scrolling glides by transform (easeScroll, public/app.js): the native smooth scroll would fight it. */
 html.tv, html.tv .row-scroll { scroll-behavior: auto; }
 html.tv .tile:focus .tt { color: var(--fg); }
@@ -1629,7 +1630,7 @@ html.tv .p-glass { background: linear-gradient(155deg, rgba(40,44,56,.92), rgba(
 html.tv .wide-play, html.tv .qact, html.tv .wide-pill, html.tv .ep .thumb .play { background-color: rgba(10,12,16,.8); }
 
 html.tv .poster { box-shadow: none; will-change: auto; }
-html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { box-shadow: 0 0 0 3px var(--fg); }
+html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { box-shadow: 0 0 0 3px var(--accent); }
 html.tv .qcard.sugg .poster { filter: none; }
 html.tv .ep:focus:not(:disabled) { box-shadow: 0 0 0 3px var(--fg); }
 html.tv .who-tile:focus .who-av { box-shadow: 0 0 0 4px var(--fg); }
