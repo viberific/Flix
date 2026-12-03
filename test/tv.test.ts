@@ -131,6 +131,14 @@ test('the loading logo never moves when the line and the bar arrive: they hang f
   assert.match(css, /\.p-under \{ grid-row: 3; align-self: start;/)
 })
 
+test('every episode opens on the warp logo; only an episode still to fetch swaps it for the framed wait screen', () => {
+  assert.match(app, /<div class="p-wait" id="wait">\$\{warpIntro\(\)\}<div class="p-art"/, 'the opening sits inside the wait layer, so it leaves with it')
+  assert.match(app, /if \(play\.firstTime\) introOff\(\)/, 'a first fetch uncovers the wait screen as soon as /api/watch says so')
+  assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); restoreWait\(\)/, 'an error never shows under the opening')
+  assert.match(app, /const introT = setTimeout\(\(\) => introOff\(\), 9000\)/, 'a file on the box that is slow to start gets the wait screen and its numbers')
+  assert.match(css, /html\.tv \.p-intro \.pi-fx i, html\.tv \.p-intro \.pi-flash \{ mix-blend-mode: normal; \}/, 'no blending on a television')
+})
+
 test('a remote reaches the logo: Left and Right leave a text field at the edge of its text', () => {
   assert.match(app, /const leaves = typing && isTv && dir && el\.tagName === 'INPUT' && \(dir\[0\] === 0 \|\| atEdge\(\)\)/)
 })
