@@ -106,7 +106,10 @@ img.fade.in { opacity: 1; }
   .tile:hover .poster { transform: translateY(-6px) scale(1.035); box-shadow: 0 20px 40px rgba(0,0,0,.55); }
   .tile:hover img.fade.in { transform: scale(1.06); }
 }
-.tile:focus-visible .poster { transform: translateY(-4px) scale(1.03); box-shadow: 0 16px 34px rgba(0,0,0,.5); }
+/* The ring goes round the picture only, not the title and the line under it: the tile drops the page's own outline and its
+   poster draws the ring, hugging its rounded corners. */
+.tile:focus-visible { outline: none; }
+.tile:focus-visible .poster { transform: translateY(-4px) scale(1.03); box-shadow: 0 0 0 2px var(--accent), 0 16px 34px rgba(0,0,0,.5); }
 .tile:active .poster { transform: scale(.97); transition-duration: .12s; }
 .tile .tt { transition: color .25s; }
 .tile .tt { margin-top: 10px; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -270,7 +273,7 @@ html.tv .disc-lb { font-size: 13px; }
 .p-wait.gone #msg, .p-wait.gone #pnow, .p-wait.gone #cnc { visibility: hidden; }
 /* A TV WebView may not finish the visibility transition; once playback advances, JS settles the layer immediately. */
 .p-wait.gone { visibility: hidden; transition: opacity .9s ease, visibility 0s linear 1.25s; }
-/* Settled is out of the page altogether, not just invisible: a hidden layer keeps its looping aura, sheen and tracer running,
+/* Settled is out of the page altogether, not just invisible: a hidden layer keeps its looping aura and sheen running,
    and a TV or phone WebView can keep compositing those layers over the picture after the parent is hidden. */
 .p-wait.settled { visibility: hidden; transition: none; display: none; }
 /* What a wait looks like on the picture: a bar, a plain line and how long it is. The how-fast and how-many numbers are real
@@ -937,25 +940,10 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: 0 0 0 3px var(--fg
   background: linear-gradient(100deg, transparent 0%, rgba(255,255,255,.015) 14%, rgba(255,255,255,.05) 28%, rgba(255,255,255,.11) 42%, rgba(255,255,255,.17) 50%, rgba(255,255,255,.11) 58%, rgba(255,255,255,.05) 72%, rgba(255,255,255,.015) 86%, transparent 100%);
   animation: sweep 3.4s cubic-bezier(.45,0,.2,1) .95s infinite; }
 .p-wait.gone .mark { animation: markOut 1.15s cubic-bezier(.4,0,.2,1) forwards; }
-/* A light running around the tile while the episode is still being fetched: without it a slow start reads as a freeze.
-   It is the tile's own squircle drawn as one stroke, not a conic gradient on a rotating box -- the gradient's bright spot
-   orbited the middle of the box, so it swept across the corners instead of running along the edge. The rect sits 1px
-   outside the 112px tile whose radius is 26, and pathLength=100 makes the dash travel exactly one lap and turn each
-   corner with it. It comes in after the intro has played and goes with the overlay when playback starts. */
-/* One float for the whole mark. The tile, the sheen and the stroke share this one wrapper, so the stroke cannot drift off
-   the tile the way two copies of the same keyframes can: the earlier attempt gave the tracer its own markFloat, and two
-   independent animations of the same property on two elements is exactly what comes apart on a television's WebView. The
-   aura and the ripples stay behind it -- they are light in the room rather than part of the mark. */
+/* One float for the whole mark: the tile and its sheen share this one wrapper, so they cannot drift apart the way two
+   copies of the same keyframes can on a television's WebView. The aura and the ripples stay behind it -- they are light in
+   the room rather than part of the mark. No light runs round the tile while an episode loads: the bar under it says that. */
 .mark-lift { position: absolute; inset: 0; animation: markFloat 5s ease-in-out 1.5s infinite; }
-.mark .tracer { position: absolute; inset: 0; width: 112px; height: 112px; overflow: visible; border-radius: 0; box-shadow: none;
-  pointer-events: none; opacity: 0;
-  animation: tracerIn .6s ease 1.5s forwards; }
-.mark .tracer rect { animation: tracerRun 1.9s linear infinite; stroke-width: 3; }
-/* The running light is frosted too: a soft glow along the edge, not a drawn line. */
-.mark .tracer { filter: blur(1.8px); opacity: .7; }
-html.tv .mark .tracer { filter: none; opacity: .55; }
-@keyframes tracerRun { to { stroke-dashoffset: -100; } }
-@keyframes tracerIn { to { opacity: 1; } }
 @keyframes markIn { 0% { opacity: 0; transform: translateY(18px) scale(.8) rotateX(22deg); filter: blur(14px); } 55% { opacity: 1; filter: blur(0); } 100% { opacity: 1; transform: none; filter: none; } }
 @keyframes markFloat { 0%, 100% { transform: none; } 50% { transform: translateY(-5px); } }
 @keyframes glyphIn { 0% { opacity: 0; transform: scale(.72) translateY(4%); } 100% { opacity: 1; transform: none; } }
@@ -974,7 +962,7 @@ html.tv .mark .tracer { filter: none; opacity: .55; }
   100% { opacity: 0; transform: scale(1.16); filter: brightness(1.7) blur(12px); }
 }
 #msg:empty { display: none; }
-@media (prefers-reduced-motion: reduce) { .mark svg { animation: markFade .5s forwards; } .mark svg g { animation: none; opacity: 1; } .mark .ripple, .mark .sweep, .mark .tracer { display: none; } .mark .aura, .mark .aura::before, .mark .aura::after { animation: none; opacity: 1; } .p-wait.gone .mark { animation: none; opacity: 0; transition: opacity .4s ease; } @keyframes markFade { to { opacity: 1; } } }
+@media (prefers-reduced-motion: reduce) { .mark svg { animation: markFade .5s forwards; } .mark svg g { animation: none; opacity: 1; } .mark .ripple, .mark .sweep { display: none; } .mark .aura, .mark .aura::before, .mark .aura::after { animation: none; opacity: 1; } .p-wait.gone .mark { animation: none; opacity: 0; transition: opacity .4s ease; } @keyframes markFade { to { opacity: 1; } } }
 
 /* ---------- downloads ---------- */
 .eside { display: flex; align-items: center; gap: 10px; }
@@ -1471,6 +1459,8 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    pvFloatMq). Grown in place it was wider than a grid's line and wrapped onto a line of its own, or ran off the side. The
    veil holds the trailer's still until the picture moves; the box only ever scales, the player inside is never made invisible. */
 .pv-float { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,0); -webkit-tap-highlight-color: transparent; transition: background .35s ease; }
+/* Loading, unseen, while the show is still held: nothing of it shows or takes a tap until the hold completes. */
+.pv-float.pv-pre { opacity: 0; pointer-events: none; }
 .pv-float.pv-in { background: rgba(0,0,0,.6); }
 .pv-float.pv-live { background: rgba(0,0,0,.78); }
 .pv-float.pv-gone { background: rgba(0,0,0,0); transition: background .26s ease-in; pointer-events: none; }
@@ -1492,7 +1482,7 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 @media (prefers-reduced-motion: reduce) { .pv-float.pv-in > .pv-stage, .pv-float.pv-gone > .pv-stage { animation: none; } .pv-float.pv-gone > .pv-stage { opacity: 0; } }
 /* ---------- the lead-up to a trailer ----------
    No numbers: a light gathers round the poster's edge, a ring of colour turning slowly with a soft halo behind it. It
-   starts barely there and grows steadily brighter while the show is held (--pv-rest, set from app.js: the two-second hold),
+   starts barely there and grows steadily brighter while the show is held (--pv-rest, set from app.js: the hold),
    breathes at full while the trailer loads, then bursts outward and vanishes
    as the picture fades in. Opacity and transform only, so a television's compositor runs it by itself. */
 @property --pv-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
@@ -1522,7 +1512,7 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
   background: conic-gradient(rgba(255,255,255,0) 0deg, rgba(255,255,255,0) 228deg, var(--accent-2) 290deg, var(--accent) 335deg, #fff 359deg, rgba(255,255,255,0) 360deg),
               conic-gradient(from 180deg, rgba(255,255,255,0) 0deg, rgba(255,255,255,0) 228deg, var(--accent) 290deg, var(--accent-2) 335deg, #fff 359deg, rgba(255,255,255,0) 360deg);
   animation: pvSpin 2.4s linear infinite; will-change: transform; }
-/* Up to full in the first fifth of the hold, so the tracer is actually seen for the two seconds it is meant to run
+/* Up to full in the first fifth of the hold, so the tracer is actually seen for the whole hold
    (it used to reach full only at the instant the card popped), and a little quicker at the end as the card opens. */
 @keyframes pvTrace {
   0% { opacity: 0; }
@@ -1918,3 +1908,14 @@ html.native-video, html.native-video body, html.native-video main#app, html.nati
 html .reveal.in .tile.rise, html.tv .reveal.in .tile.rise { transition: opacity .6s var(--ease-out), transform .7s var(--ease-out), var(--pv-t); transition-delay: calc(var(--i, 0) * 50ms), calc(var(--i, 0) * 50ms), 0s; }
 html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
 @media (prefers-reduced-motion: reduce) { .tile, .qcard, html .reveal.in .tile.rise, html.tv .tile { transition: none; } .pv-glow { display: none; } }
+
+/* The hint: a show the remote's highlight has rested on says how to play its trailer, in a small pill at the foot of its
+   poster (app.js, tilePreviews). Opacity and transform only, so a television's compositor runs it by itself. */
+.pv-hint { position: absolute; left: 50%; bottom: 10px; z-index: 4; max-width: calc(100% - 14px); padding: 5px 11px;
+  border-radius: 999px; background: rgba(10,12,18,.82); border: 1px solid rgba(255,255,255,.16); color: #fff;
+  font-size: 12px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(0,0,0,.45); pointer-events: none; opacity: 0; transform: translate(-50%, 6px);
+  transition: opacity .3s ease, transform .3s var(--ease); }
+.pv-hint.on { opacity: 1; transform: translate(-50%, 0); }
+.poster:has(.prog) .pv-hint { bottom: 22px; } /* above a Continue Watching card's progress bar */
+.tile.pv-grow .pv-hint { display: none; }

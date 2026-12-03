@@ -156,12 +156,12 @@ const snap = (p: Page) => p.evaluate(() => {
   }
 })
 
-test('holding OK for two seconds pops the card open in its own row to a 16:9 box as tall as the poster', { skip }, async () => {
+test('holding OK pops the card open in its own row to a 16:9 box as tall as the poster', { skip }, async () => {
   const p = await page()
   try {
     assert.ok(await firstTile(p), 'a tile of the first row')
-    await p.waitForTimeout(1400)
-    assert.equal((await snap(p)).grown, false, 'nothing before the two seconds are up')
+    await p.waitForTimeout(900)
+    assert.equal((await snap(p)).grown, false, 'nothing before the hold is up')
     const before = await snap(p)
     assert.equal(before.width, 168, 'a poster is 168 wide')
     assert.equal(before.posterH, 252, 'and its picture 252 tall (2/3)')
@@ -540,7 +540,7 @@ test('a trailer that reaches its end starts again rather than closing: it plays 
   } finally { await p.close() }
 })
 
-test('OK let go before two seconds is an ordinary press: the show opens, no trailer', { skip }, async () => {
+test('OK let go before the hold completes is an ordinary press: the show opens, no trailer', { skip }, async () => {
   const p = await page(1)
   try {
     await firstTile(p)
@@ -548,7 +548,8 @@ test('OK let go before two seconds is an ordinary press: the show opens, no trai
     await p.evaluate(() => (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true })))
     await p.waitForTimeout(400)
     assert.match(await p.evaluate(() => location.hash), /series\/501/)
-    assert.equal(await p.evaluate(() => ((window as any).__ytLog || []).filter((x: any) => x.id === 'pvt').length), 0, 'no player')
+    // A player may have started loading under the poster during the hold; letting go puts it away unseen.
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-stage, .pv-grow, .pv-live')), false, 'no trailer left')
   } finally { await p.close() }
 })
 
