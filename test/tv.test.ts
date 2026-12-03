@@ -131,11 +131,20 @@ test('the loading logo never moves when the line and the bar arrive: they hang f
   assert.match(css, /\.p-under \{ grid-row: 3; align-self: start;/)
 })
 
+test('a first download shows the trailer in the frame, facts under it and the bar, and nothing else', () => {
+  assert.match(app, /if \(previewsOn\(\) && navigator\.onLine\) frameTrailer\(\)/, 'the Profile trailer switch is honoured here too')
+  assert.match(app, /frameTr\?\.\(settled \|\| isTv\)/, 'the trailer goes the moment the episode does; at once on a television, whose decoder is starting')
+  assert.match(app, /clearTimeout\(introT\); frameTr\?\.\(true\);/, 'leaving the player stops it')
+  assert.match(app, /introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\)/, 'an error stops it and gets its message back')
+  assert.doesNotMatch(app, /TIPS\[/, 'no tips')
+  assert.match(css, /\.p-wait\.first:has\(> \.mark\) #msg, \.p-wait\.first:has\(> \.mark\) \.p-why \{ display: none; \}/, 'no status line or explanation')
+})
+
 test('every episode opens on the warp logo; only an episode still to fetch swaps it for the framed wait screen', () => {
   assert.match(app, /<div class="p-wait intro" id="wait">\$\{warpIntro\(\)\}<div class="p-art"/, 'the opening sits inside the wait layer, so it leaves with it')
   assert.match(app, /if \(play\.firstTime\) introOff\(\)/, 'a first fetch hands over to the wait screen as soon as /api/watch says so')
   assert.match(css, /\.p-wait\.intro > \.p-under, \.p-wait\.intro > \.p-art \{ display: none; \}/, 'the wait screen comes in after the logo lands, not behind the opening')
-  assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); restoreWait\(\)/, 'an error never shows under the opening')
+  assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\); restoreWait\(\)/, 'an error never shows under the opening')
   assert.match(app, /const introT = setTimeout\(\(\) => introOff\(\), 9000\)/, 'a file on the box that is slow to start gets the wait screen and its numbers')
   assert.match(css, /html\.tv \.p-intro \.pi-fx i, html\.tv \.p-intro \.pi-flash \{ mix-blend-mode: normal; \}/, 'no blending on a television')
 })

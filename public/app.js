@@ -2152,9 +2152,11 @@ function playView(seriesId, season, label) {
     }
     // A file on the box that has still not started after this long has something to say: the wait screen says it.
     const introT = setTimeout(() => introOff(), 9000)
+    let frameTr = null // stops the first download's trailer (startWhileYouWait)
     function revealWait(settled = false) {
       const layer = $('#wait')
       clearTimeout(introT)
+      frameTr?.(settled || isTv)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
       setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, 1300)
       // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
@@ -2836,7 +2838,7 @@ function playView(seriesId, season, label) {
       // Where the viewer stopped, written now rather than at the next ten-second tick that will never come. Left in the
       // credits, the episode is finished, and the show moves on to the next one.
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
-      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); clearTimeout(introT); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
+      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); clearTimeout(introT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
     }
@@ -2855,7 +2857,7 @@ function playView(seriesId, season, label) {
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
       clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null
-      $('.mark')?.remove(); introOff(true); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
+      $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
       $('#msg').innerHTML = `<div style="max-width:34ch;line-height:1.5">${esc(said)}</div>${me?.is_admin && said !== msg && !/^Something went wrong playing this\.( Go back and try again\.)?$/i.test(msg) ? `<div class="dim" style="font-size:12px;margin-top:8px;color:rgba(255,255,255,.55)">${esc(msg)}</div>` : ''}
         <div style="display:flex;gap:10px;justify-content:center;margin-top:18px"><button class="btn primary" id="again">Try again</button><button class="btn" id="fback">Back</button></div>`
@@ -2927,11 +2929,8 @@ function playView(seriesId, season, label) {
       $('#pstats').hidden = !detOpen
     }
     /**
-     * Something to look at while a first download runs: the artwork of the show behind the logo, the episode's own summary in a
-     * glass card, and a line of tips that turns over every eight seconds. Everything here is a still picture and text; only
-     * opacity changes, so it costs a television nothing.
+     * The facts under the trailer turn over every eleven seconds (showFacts).
      */
-    const TIPS = ['Hold ← or → on the picture to scrub with thumbnails.', 'Open a show and tap the arrow on an episode to have it ready before you sit down.', 'Captions are on by default. Turn them off from the player.', 'The next episode is queued up while this one plays.', 'Flix keeps what you have watched, so you can pick up on any screen.']
     let tipT = null
     /**
      * The show's own picture, shown twice from one download: sharp in the frame on the wait screen, and blurred behind
@@ -2950,23 +2949,62 @@ function playView(seriesId, season, label) {
       im.onerror = () => { if (!im.dataset.f) { im.dataset.f = 1; im.src = `/api/art/${seriesId}/poster` } }
       im.src = `/api/art/${seriesId}/banner`
     }
+    /**
+     * The first download's screen is three things: the show's trailer in the frame, a few facts about the show under it, and the
+     * bar. The trailer comes in over the banner once it is really moving (its sound swelling in, as on Home), loops through the
+     * show's checked trailers, and goes the moment the episode does. With trailers switched off in Profile, or none found, the
+     * banner simply stays. The facts card is only shown when there are facts.
+     */
+    let wyw = false
     function startWhileYouWait() {
-      const w = $('#pwhile'); if (!w || !play) return
-      $('#pwt').textContent = `${play.seriesName || ''}${play.episodeTitle ? ' · ' + play.episodeTitle : ''}`.replace(/^ · /, '')
-      $('#pwo').textContent = play.overview || ''
-      $('#pwo').hidden = !play.overview
-      const tip = $('#phint'); let n = Math.floor(Math.random() * TIPS.length)
-      const show = () => { tip.classList.remove('in'); setTimeout(() => { tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in') }, 350) }
-      tip.textContent = TIPS[n++ % TIPS.length]; tip.classList.add('in')
-      tipT = setInterval(() => { if (!alive || started) { clearInterval(tipT); return } show() }, 8000)
-      w.hidden = false
-      // Real "did you know" facts about the show, read from Wikipedia by the server, replace the summary and tips when there are any.
+      if (wyw || !$('#pwhile') || !play) return
+      wyw = true
+      $('#wait').classList.add('first')
       api(`/api/series/${seriesId}/facts`).then((r) => { if (alive && !started && r?.facts?.length) showFacts(r) }).catch(() => {})
+      if (previewsOn() && navigator.onLine) frameTrailer()
+    }
+    function frameTrailer() {
+      const frame = $('#pframe'); if (!frame) return
+      let dead = false, player = null, sound = null, settling = null, last = -1, box = null, ok = [], n = 0
+      const fade = (on) => box?.classList.toggle('on', on)
+      // now: a television takes it away at once, as it is about to start the episode's own decoder.
+      frameTr = (now = false) => {
+        if (dead) return
+        dead = true; frameTr = null; settling?.(); settling = null; fade(false)
+        const p = player, b = box; player = null
+        const end = () => { sound?.cancel(); try { p?.destroy?.() } catch { /* already gone */ } b?.remove() }
+        if (now || !sound) end(); else sound.down(TRAILER_SOUND_OUT_MS, end)
+      }
+      const play1 = () => { last = -1; settling?.(); settling = null; fade(false); try { player.loadVideoById({ videoId: ok[n % ok.length] }) } catch { /* gone */ } }
+      ;(async () => {
+        let ids; try { ids = await trailerIdsOf(seriesId) } catch { return }
+        if (dead || !ids?.length) return
+        try { await ytApi() } catch { return }
+        if (dead || !frame.isConnected) return
+        ok = [...ids]
+        box = document.createElement('div'); box.className = 'pf-tr'; box.innerHTML = '<div id="pftp"></div>'
+        frame.appendChild(box)
+        player = new YT.Player('pftp', { videoId: ok[0], host: 'https://www.youtube-nocookie.com',
+          playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+          events: {
+            onReady: (e) => { if (dead) return; e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
+            // Shown only once it has played for a moment, so YouTube's own play mark is never seen (see ytSettled).
+            onStateChange: (e) => {
+              if (dead) return
+              last = e.data
+              if (e.data === 2 && sound?.refused()) return
+              if (e.data === 1 && !box.classList.contains('on')) settling ??= ytSettled(player, () => last, () => { settling = null; if (dead) return; fade(true); sound?.up() })
+              else if (e.data === 0) { n++; play1() } // the next trailer, round and round until the episode is ready
+            },
+            // Private, removed or not embeddable: dropped, and the next one tried; with none left the banner stays.
+            onError: () => { if (dead) return; ok.splice(n % ok.length, 1); if (ok.length) play1(); else frameTr?.(true) },
+          } })
+      })()
     }
     function showFacts(r) {
       const w = $('#pwhile'); if (!w) return
       const f = r.facts; let n = 0
-      clearInterval(tipT)
+      w.hidden = false
       w.classList.add('facts'); $('#phint').classList.add('src')
       const put = () => {
         const x = f[n % f.length]
@@ -2996,7 +3034,7 @@ function playView(seriesId, season, label) {
       // Said once, in plain words, under the headline: why this takes a moment, and that it only happens the first time.
       const sub = play?.firstTime && frac < 1 ? 'Nobody has watched this one yet, so Flix is fetching it for you. It is kept on the server, so next time it starts right away.' : ''
       if ($('#psub').textContent !== sub) { $('#psub').textContent = sub; $('#psub').hidden = !sub }
-      if (play?.firstTime && frac < 1 && $('#pwhile').hidden) startWhileYouWait()
+      if (play?.firstTime && frac < 1) startWhileYouWait()
       $('#pnow').hidden = false
       $('#pbar').classList.toggle('wait', frac <= 0)
       $('#pfill').style.width = pct + '%'
