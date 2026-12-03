@@ -131,6 +131,13 @@ test('the loading logo never moves when the line and the bar arrive: they hang f
   assert.match(css, /\.p-under \{ grid-row: 3; align-self: start;/)
 })
 
+test('no room: a person pressing Download hears "Whoa there, tiger!", the next episode starting on its own hears "running low"', () => {
+  assert.match(app, /auto \? 'We’re running low on space' : 'Whoa there, tiger!'/)
+  assert.match(app, /if \(e\.space && !play && alive\) \{ if \(await spaceModal\(\{ need: e\.need, auto: autoRun > 0 \}\) && alive\) return begin\(\) \}/, 'the player offers to make room, then tries again')
+  assert.match(app, /if \(space && need > 0 && need > space\.room && !\(await makeRoom\(need\)\)\) return/, 'the Download sheet opens it instead of refusing')
+  assert.match(app, /space: !!data\.space, need: Number\(data\.need\) \|\| 0/, 'a refusal for space is told apart from any other')
+})
+
 test('Discover is a band of rows, one per genre in trending order, with nothing to pick', () => {
   assert.match(app, /fetch\('\/api\/discover\?rows=1'\)/, 'one request fills every row')
   assert.match(app, /<section id="disc" class="disc-band">/, 'on a band of its own')

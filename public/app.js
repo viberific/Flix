@@ -97,7 +97,7 @@ async function api(path, body, method, timeoutMs) {
   const took = Date.now() - apiT0
   if (res.status >= 500) clog('apierror', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took, said: String(data.error ?? '').slice(0, 200) })
   else if (took > 5000 && !path.startsWith('/api/diag')) clog('slowapi', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took })
-  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, pin: !!data.pin, gated: !!data.gated, after: data.after ?? null })
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, pin: !!data.pin, gated: !!data.gated, after: data.after ?? null, space: !!data.space, need: Number(data.need) || 0 })
   return data
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -522,7 +522,7 @@ function downloadSheet({ seriesId, name, season }) {
     const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>'
     Promise.all([api(`/api/series/${seriesId}`), api(`/api/series/${seriesId}/download-plan`).catch(() => null)]).then(([d, plan]) => {
       if (!m.isConnected) return
-      const space = plan?.space ?? null                                   // what the server has to spare, or null when it cannot say
+      let space = plan?.space ?? null                                     // what the server has to spare, or null when it cannot say
       const bytesOf = (k) => (plan?.seasons ?? []).find((x) => String(x.season ?? 'x') === String(k))?.bytes ?? 0
       const size = (b) => (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
       const by = new Map()
@@ -540,12 +540,13 @@ function downloadSheet({ seriesId, name, season }) {
         : [eps(r.total), r.ready ? `${r.ready} ready` : '', r.going ? `${r.going} on the way` : '', `${r.todo} to download`, bytesOf(r.k) > 0 ? `~${size(bytesOf(r.k))}` : ''].filter(Boolean).join(' · ')
       const multi = rows.length > 1
       const opt = (k, title, sub, on, off) => `<button type="button" class="dl-opt${on ? ' on' : ''}" data-k="${k}" aria-pressed="${on}"${off ? ' disabled' : ''}><span class="dl-ck">${tick}</span><span class="dl-t"><b>${title}</b><small>${sub}</small></span></button>`
+      const needNow = () => pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + bytesOf(r.k), 0)
       const draw = () => {
         const all = pickable.length > 0 && pickable.every((r) => sel.has(r.k))
         $('#dopts', m).innerHTML = (multi ? opt('all', 'Whole show', pickable.length ? `${rows.length} seasons · ${eps(pickable.reduce((n, r) => n + r.todo, 0))} to download${plan?.bytes > 0 ? ` · ~${size(plan.bytes)}` : ''}` : 'Everything is already here', all, !pickable.length) : '')
           + rows.map((r) => opt(r.k, r.name, note(r), sel.has(r.k), !r.todo)).join('')
         const n = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + r.todo, 0)
-        const need = pickable.filter((r) => sel.has(r.k)).reduce((x, r) => x + bytesOf(r.k), 0)
+        const need = needNow()
         // The room the server has: the choice is held to it here, and the server holds the request to it again.
         const out = space && need > 0 && need > space.room
         const tight = space && need > 0 && !out && need > space.room * 0.6
@@ -555,8 +556,9 @@ function downloadSheet({ seriesId, name, season }) {
         $('#dwarn', m).className = 'dl-warn' + (out ? ' bad' : tight ? ' warn' : '')
         $('#dwarn', m).hidden = !(out || tight)
         const ok = $('#pok', m)
-        ok.disabled = !n || out
-        ok.textContent = out ? (space.room <= 0 ? 'No space left' : 'Not enough space') : !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
+        // Too big for the room there is: the button stays, and pressing it offers to make room (spaceModal).
+        ok.disabled = !n
+        ok.textContent = !pickable.length ? 'Nothing to download' : !n ? 'Choose what to download'
           : `Download ${eps(n)}`
         $('#dopts', m).querySelectorAll('.dl-opt').forEach((b) => b.onclick = () => {
           if (b.dataset.k === 'all') { if (all) sel.clear(); else pickable.forEach((r) => sel.add(r.k)) }
@@ -565,17 +567,95 @@ function downloadSheet({ seriesId, name, season }) {
         })
       }
       draw()
+      /** Whoa there: no room for this. Offer to make some; true when there now is. */
+      const makeRoom = async (need) => {
+        m.hidden = true
+        const again = await spaceModal({ need })
+        m.hidden = false
+        if (!again || !m.isConnected) { draw(); return false }
+        space = (await api(`/api/series/${seriesId}/download-plan`).catch(() => null))?.space ?? space
+        draw()
+        return !space || need <= space.room
+      }
       $('#pok', m).onclick = async () => {
+        const need = needNow()
+        if (space && need > 0 && need > space.room && !(await makeRoom(need))) return
         const b = $('#pok', m); b.disabled = true; b.textContent = 'Starting…'
         let n = 0
         try {
           if (pickable.every((r) => sel.has(r.k))) n = (await api(`/api/series/${seriesId}/download-all`, {})).episodes
           else for (const k of sel) n += (await api(`/api/series/${seriesId}/download-all`, { season: k === 'x' ? null : k })).episodes
-        } catch (e) { flashNote(e.message); draw(); return }
+        } catch (e) {
+          if (e.space) { if (await makeRoom(e.need || needNow())) return $('#pok', m).click() }
+          else flashNote(e.message)
+          draw(); return
+        }
         end({ n: n || 1, all: pickable.every((r) => sel.has(r.k)), keys: [...sel] })
       }
       ;($('.dl-opt:not([disabled])', m) || $('#pc', m)).focus({ preventScroll: true })
     }).catch((e) => { if (m.isConnected) $('#dopts', m).innerHTML = `<div class="dl-load">${esc(e.message || 'Could not read this show right now.')}</div>` })
+    $('#pc', m).focus({ preventScroll: true })
+  })
+}
+
+/**
+ * Out of room. Opened when a download is refused for space: by a person ("Whoa there, tiger!") or by the next episode starting
+ * on its own ("We're running low on space"). It shows how full the server is and its best picks to remove -- shows everyone has
+ * watched first, then shows done seeding that Flix can fetch (and seed) again later -- and a grown-up can remove them here.
+ * Resolves true when the person asks to try again with room made, false when they leave it.
+ */
+function spaceModal({ need = 0, auto = false } = {}) {
+  return new Promise((done) => {
+    const m = document.createElement('div'); m.className = 'pin-modal'
+    const title = auto ? 'We’re running low on space' : 'Whoa there, tiger!'
+    const lead = auto ? 'The next episode can’t download: the server is nearly full.' : 'There isn’t room on the server for that right now.'
+    m.innerHTML = `<div class="pin-box space-box" role="alertdialog" aria-modal="true" aria-labelledby="spt">
+      <div class="sp-icon" aria-hidden="true">${auto ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M11 10v4"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/></svg>'}</div>
+      <b id="spt">${esc(title)}</b><p class="sp-lead">${esc(lead)}</p>
+      <div class="sp-meter" id="spm"></div>
+      <div class="sp-list" id="spl"><div class="dl-load">Looking for what can go…</div></div>
+      <div class="row-form"><button type="button" class="btn" id="pc">Not now</button><button type="button" class="btn primary" id="pok" disabled>${auto ? 'Try again' : 'Download it'}</button></div></div>`
+    document.body.appendChild(m)
+    const end = (v) => { m.remove(); done(v) }
+    $('#pc', m).onclick = () => end(false)
+    $('#pok', m).onclick = () => end(true)
+    m.addEventListener('click', (e) => { if (e.target === m) end(false) })
+    m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(false) } })
+    const size = (b) => b >= 1e12 ? (b / 1e12).toFixed(b >= 1e13 ? 0 : 1).replace(/\.0$/, '') + ' TB' : (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
+    const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
+    const meter = (sp) => {
+      if (!sp) { $('#spm', m).hidden = true; return }
+      const used = Math.max(0, sp.total - sp.free), pctUsed = Math.min(100, (used / sp.total) * 100), needPct = Math.min(100 - pctUsed, (need / sp.total) * 100)
+      const fits = need > 0 ? sp.room >= need : sp.room > 0
+      $('#spm', m).innerHTML = `<div class="sp-bar"><i style="width:${pctUsed.toFixed(1)}%"></i>${need ? `<em style="left:${pctUsed.toFixed(1)}%;width:${needPct.toFixed(1)}%"></em>` : ''}</div>
+        <div class="sp-nums"><span>${size(sp.free)} free of ${size(sp.total)}</span>${need ? `<span class="${fits ? 'ok' : 'bad'}">${fits ? 'Room enough now' : `Needs ${size(need)}`}</span>` : ''}</div>`
+      $('#pok', m).disabled = !fits
+      return fits
+    }
+    const draw = (r) => {
+      const fits = meter(r.space)
+      const list = $('#spl', m)
+      if (!r.shows.length) { list.innerHTML = `<div class="sp-none">Nothing can safely go yet: everything here is still seeding, or someone is partway through it.</div>`; ((fits && $('#pok', m)) || $('#pc', m)).focus({ preventScroll: true }); return }
+      list.innerHTML = `<div class="sp-h">${fits ? 'Room made. More you could clear' : 'Top picks to remove'}</div>` + r.shows.map((x, i) => `<div class="sp-item" data-i="${i}">
+          <span class="sp-pic"><img src="/api/art/${x.seriesId}/poster" alt="" onerror="this.remove()"></span>
+          <span class="sp-t"><b>${esc(x.name)}</b><small>${x.tier === 'watched' ? 'Everyone has watched it' : `Done seeding · Flix can fetch it again${x.waiting.length ? ` · not watched yet by ${esc(x.waiting.join(', '))}` : ''}`}</small><small class="sp-sz">${size(x.bytes)} · ${eps(x.episodes)}</small></span>
+          ${r.canFree ? `<button type="button" class="btn sm" data-rm="${i}">Remove</button>` : ''}</div>`).join('')
+        + (r.canFree ? '' : '<div class="sp-none">Ask a grown-up to remove one of these.</div>')
+      list.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => {
+        const x = r.shows[+b.dataset.rm], row = b.closest('.sp-item')
+        b.disabled = true; b.textContent = 'Removing…'
+        try {
+          const res = await api('/api/space/free', { seriesId: x.seriesId, tier: x.tier })
+          row.classList.add('gone')
+          flashNote(`${x.name} removed · ${size(res.freed)} freed`)
+          setTimeout(() => load(), 320)
+        } catch (e) { b.disabled = false; b.textContent = 'Remove'; flashNote(e.message) }
+      })
+      ;((fits && $('#pok', m)) || $('[data-rm]', m) || $('#pc', m)).focus({ preventScroll: true })
+    }
+    const load = () => api('/api/space/advice?need=' + Math.round(need)).then((r) => { if (m.isConnected) draw(r) })
+      .catch((e) => { if (m.isConnected) $('#spl', m).innerHTML = `<div class="sp-none">${esc(e.message)}</div>` })
+    load()
     $('#pc', m).focus({ preventScroll: true })
   })
 }
@@ -3049,6 +3129,8 @@ function playView(seriesId, season, label) {
         }, 1000)
         await loadInfo(0, play.position)
       } catch (e) {
+        // No room for this episode: offer to make some ("running low" when it was the next episode starting on its own), then try again.
+        if (e.space && !play && alive) { if (await spaceModal({ need: e.need, auto: autoRun > 0 }) && alive) return begin() }
         fail(e.message)
       }
     }
