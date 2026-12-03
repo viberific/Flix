@@ -125,7 +125,7 @@ test('Downloads lists only what is saved on this device, and the phone download 
 
 test('the loading logo never moves when the line and the bar arrive: they hang from a row of their own', () => {
   assert.doesNotMatch(app, /glideWait/, 'no script chases the layout any more')
-  assert.match(app, /<div class="p-under"><div id="msg" role="status"><\/div>.*id="cnc" hidden>Cancel<\/button><\/div><\/div><\/div>`/)
+  assert.match(app, /<div class="p-under">(<div class="p-frame"[^>]*><\/div><div class="p-title".*?<\/span><\/div>)?<div id="msg" role="status"><\/div>.*id="cnc" hidden>Cancel<\/button><\/div><\/div><\/div>`/)
   assert.match(css, /\.p-wait \{[^}]*display: grid; grid-template-rows: minmax\(0, 1fr\) auto minmax\(0, 1fr\);/)
   assert.match(css, /\.p-wait > \.mark \{ grid-row: 2; \}/)
   assert.match(css, /\.p-under \{ grid-row: 3; align-self: start;/)

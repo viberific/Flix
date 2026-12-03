@@ -1928,11 +1928,12 @@ html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
    what is happening sit beneath. The logo is a small mark above. It only applies while the logo is up: an error, which
    takes the logo away, is a plain message in the middle of the screen as before. */
 .p-frame, .p-title { display: none; }
-.p-wait:has(> .mark) { grid-template-rows: auto auto; align-content: center; }
-.p-wait:has(> .mark) > .mark { grid-row: 1; width: 56px; height: 56px; margin: 0 0 4px; }
+/* Fixed rows, as before: the logo sits at the same height whatever arrives under it, and the window hangs from the row below. */
+.p-wait:has(> .mark) { grid-template-rows: minmax(0, 1fr) auto minmax(0, 2.2fr); }
+.p-wait:has(> .mark) > .mark { width: 56px; height: 56px; margin: 0 0 4px; }
 .p-wait:has(> .mark) .mark svg, .p-wait:has(> .mark) .mark .sweep { border-radius: 14px; }
 .p-wait:has(> .mark) .mark .ripple { border-radius: 15px; }
-.p-wait:has(> .mark) > .p-under { grid-row: 2; align-self: start; width: min(880px, 90vw); padding-top: 24px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; row-gap: 0; align-items: center; justify-items: stretch; text-align: left; }
+.p-wait:has(> .mark) > .p-under { grid-row: 3; align-self: start; width: min(880px, 90vw); padding-top: 24px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; row-gap: 0; align-items: center; justify-items: stretch; text-align: left; }
 @media (max-height: 520px) { .p-wait:has(> .mark) > .p-under { padding-top: 10px; } .p-wait:has(> .mark) > .mark { width: 40px; height: 40px; } }
 /* the light the frame casts */
 .p-wait:has(> .mark) .p-art img { opacity: .5; filter: blur(46px) saturate(1.5); transform: scale(1.3); }
