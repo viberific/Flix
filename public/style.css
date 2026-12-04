@@ -1583,8 +1583,9 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 .pv-glow.pop > b { animation: pvTracePop .6s ease-out forwards; }
 @keyframes pvTracePop { to { opacity: 0; transform: scale(1.04); } }
 @keyframes pvTurn { to { --pv-a: 360deg; } }
-/* With reduced motion the card still opens: the tracer holds still and simply glows. */
-@media (prefers-reduced-motion: reduce) { .pv-glow > b::before { animation: none; } }
+/* With reduced motion the card still opens: the tracer holds still and simply glows. Not on a television: its "remove
+   animations" setting reports reduced motion, and there the light round the poster is the only sign that a hold is working. */
+@media (prefers-reduced-motion: reduce) { html:not(.tv) .pv-glow > b::before { animation: none; } }
 @keyframes pvRamp { to { opacity: 1; } }
 /* One slow, unbroken swell: faint at first, gathering pace and brightness towards the moment the trailer opens. */
 @keyframes pvCharge {
@@ -1967,7 +1968,7 @@ html.native-video, html.native-video body, html.native-video main#app, html.nati
    width one: the card then snapped to size, and after the cascade's per-tile delay. Width is listed again, with no delay. */
 html .reveal.in .tile.rise, html.tv .reveal.in .tile.rise { transition: opacity .6s var(--ease-out), transform .7s var(--ease-out), var(--pv-t); transition-delay: calc(var(--i, 0) * 50ms), calc(var(--i, 0) * 50ms), 0s; }
 html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
-@media (prefers-reduced-motion: reduce) { .tile, .qcard, html .reveal.in .tile.rise, html.tv .tile { transition: none; } .pv-glow { display: none; } }
+@media (prefers-reduced-motion: reduce) { .tile, .qcard, html .reveal.in .tile.rise, html.tv .tile { transition: none; } html:not(.tv) .pv-glow { display: none; } }
 
 /* The hint: a show the remote's highlight has rested on says how to play its trailer, in a small pill at the foot of its
    poster (app.js, tilePreviews). Opacity and transform only, so a television's compositor runs it by itself. */
