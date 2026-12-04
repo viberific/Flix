@@ -62,10 +62,13 @@ refused and slow requests, with stack), `play` → `chose how to play` (codec an
 - [x] The warning banner's "(+1 more)" does not say what the other issue is: it now names them ("+2 more: …"), and on a
       phone the banner is the headline only (two lines at most).
 - [x] A show page has no on-screen Back on desktop: it has one now (not on the TV, which has its remote's Back).
-- [ ] Discover's "Show more": load more on scroll, or say "Showing 60 of 340".
+- [x] Discover's "Show more": each genre row has a "See all 169" (an end card on the TV) that opens the genre's own page,
+      which says "Showing 60 of 169", loads the next 60 as you scroll (or press Down on the TV) and keeps the button as a
+      fallback.
 - [x] The Downloads empty state says "tap **Download**", and there is no button by that name: it shows the icon itself.
-- [ ] Up next has not been checked against the centred phone controls (play/skips in the middle of the picture since
-      0.3.119).
+- [x] Up next against the centred phone controls: checked, and it did overlap. Upright, the card with its still covered
+      the play/skip buttons; in both directions it sat on the "Next episode" pill. On a narrow phone the card now drops its
+      still and synopsis (as on a short screen) and stays below the buttons, and the pill hides while Up next is up.
 
 ## Polish pass (to check on the real box)
 

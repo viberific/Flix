@@ -368,7 +368,8 @@ app.get('/api/discover', auth, async (req) => {
   // Home's Discover band: a row per genre, each in this order (trending, unless asked otherwise), in one answer rather than
   // a request per row. A show sits in every genre it has; a genre with only a couple of shows makes no row.
   if (q.rows) {
-    const rows = genres.map((g) => ({ genre: g, series: list.filter((r) => inDiscoverGenre(r.genres, g)).slice(0, 30) })).filter((r) => r.series.length >= 3)
+    // `total` is the whole genre, not the 30 a row holds: the row's "See all" says how many its own page (?genre=) has.
+    const rows = genres.map((g) => { const all = list.filter((r) => inDiscoverGenre(r.genres, g)); return { genre: g, total: all.length, series: all.slice(0, 30) } }).filter((r) => r.series.length >= 3)
     const asked = new Set<number>()
     for (const r of rows) for (const x of r.series.slice(0, 10)) if (!asked.has(x.id) && (x.rating === 'Unrated' || x.score == null)) { asked.add(x.id); queueRating(x.id) }
     return { total: list.length, sort, rows }

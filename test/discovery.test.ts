@@ -101,6 +101,10 @@ test('Discover as rows: a row per genre, each from the same list and long enough
     assert.ok(plain.genres.includes(r.genre), `${r.genre} is one of Discover's genres`)
     assert.ok(r.series.length >= 3, `${r.genre} has enough shows to be a row`)
     for (const x of r.series) assert.ok(allowed.has(x.id), `${x.id} in ${r.genre} is a show Discover lists`)
+    // The row's "See all" names the whole genre: the same count its own page (?genre=) reports.
+    const page = await get(`/api/discover?genre=${encodeURIComponent(r.genre)}`)
+    assert.equal(r.total, page.total, `${r.genre}: the row's total is its page's`)
+    assert.ok(r.total >= r.series.length)
   }
 })
 

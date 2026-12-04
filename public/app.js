@@ -866,7 +866,14 @@ async function homeView(q, local = false) {
       const rows = (d.rows ?? []).map((r) => ({ ...r, series: r.series.filter((x) => !inQueue.has(x.id)) })).filter((r) => r.series.length >= 3)
       const disc = $('#disc')
       if (!rows.length) { if (disc && !disc.hidden) { disc.hidden = true; centerFills() } return }
-      drows.innerHTML = rows.map((r) => `<h2 class="sec">${esc(r.genre)}</h2>${rowOf(r.series, tile)}`).join('')
+      // A row holds the genre's first 30; when the genre has more, its heading leads to all of them (genreView).
+      // On a television it is the row's last card instead: a remote moving down the rows would otherwise stop on a link at the
+      // far right of each heading before reaching the row under it.
+      drows.innerHTML = rows.map((r) => {
+        const more = (r.total ?? 0) > r.series.length, href = `#/genre/${encodeURIComponent(r.genre)}`, label = `See all ${r.total} ${esc(r.genre)} shows`
+        return `<h2 class="sec sec-row">${esc(r.genre)}${more && !isTv ? `<a class="sec-more" href="${href}" aria-label="${label}">See all ${r.total}${I.next}</a>` : ''}</h2>` +
+          rowShell(r.series.map(tile).join('') + (more && isTv ? `<a class="see-all" href="${href}" aria-label="${label}"><b>See all</b><span>${r.total} ${esc(r.genre)} shows</span>${I.next}</a>` : ''))
+      }).join('')
       wireRows(drows)
     })
     wireLeavingPrompt()
@@ -1968,6 +1975,55 @@ function addressHint() {
  * A real keyboard (a TV with a keyboard remote) types into it as well, and "TV keyboard" brings up the system one for anyone
  * who prefers it (or wants to talk, where it has a microphone).
  */
+/**
+ * Every show in one Discover genre, as a grid that loads the next page as it is scrolled to (or as a remote moves down to
+ * it), and says how far it has got: "Showing 60 of 340". A row on Home holds only the genre's first 30; this is the rest.
+ * The "Show more" button under the grid is the same thing for anything that never reports the scroll (and for a remote,
+ * which can land on it); it goes away once everything is there.
+ */
+async function genreView(genre) {
+  const ask = (page) => api(`/api/discover?genre=${encodeURIComponent(genre)}&page=${page}`)
+  const first = await ask(0)
+  return () => {
+    let shown = first.series.length, page = 0, busy = false
+    const total = first.total
+    app.innerHTML = `<div class="pad page-top genre-page">
+      <div class="genre-head">${isTv || isCar ? '' : `<button class="icon-btn" id="gback" aria-label="Back" title="Back">${I.back}</button>`}
+        <div><h1 class="genre-title">${esc(genre)}</h1><p class="dim genre-count" id="gcount" aria-live="polite"></p></div></div>
+      ${total ? `<div class="grid" id="gg">${first.series.map(tile).join('')}</div>` : `<div class="empty fill">Nothing in ${esc(genre)} right now.<div class="empty-acts"><a class="btn" href="#/">Back to Home</a></div></div>`}
+      <div class="genre-more"><button class="btn" id="gmore" hidden>Show more</button></div></div>`
+    const count = $('#gcount'), more = $('#gmore'), grid = $('#gg')
+    const paint = () => {
+      count.textContent = !total ? '' : shown >= total ? `${total} show${total === 1 ? '' : 's'}` : `Showing ${shown} of ${total}`
+      more.hidden = shown >= total
+    }
+    const next = async () => {
+      if (busy || shown >= total) return
+      busy = true; more.disabled = true
+      try {
+        const d = await ask(page + 1)
+        if (!grid.isConnected) return
+        page++
+        // Tiles already on the page are never drawn twice, in case the order moved between one page and the next.
+        const have = new Set([...grid.querySelectorAll('.tile')].map((t) => t.getAttribute('href')))
+        const fresh = d.series.filter((x) => !have.has(`#/series/${x.id}`))
+        grid.insertAdjacentHTML('beforeend', fresh.map((x, i) => tile(x, i)).join(''))
+        shown += fresh.length
+        if (!d.series.length) shown = total // the list got shorter while reading it: nothing more to fetch
+      } catch (e) { flashNote(e.message) } finally { busy = false; more.disabled = false; paint() }
+    }
+    more.onclick = next
+    const gb = $('#gback'); if (gb) gb.onclick = () => { if (cameFrom && cameFrom !== location.hash && !/^#\/(off)?play\//.test(cameFrom)) history.back(); else go('#/') }
+    // Start on the next page a screen before the end of this one, so scrolling never meets a blank.
+    const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) next() }, { rootMargin: '0px 0px 100% 0px' }) : null
+    io?.observe($('.genre-more'))
+    const prev = cleanup
+    cleanup = () => { prev?.(); io?.disconnect() }
+    paint()
+    if (isTv) grid?.querySelector('.tile')?.focus({ preventScroll: true })
+  }
+}
+
 function searchTvView() {
   return () => {
     const rows = ['abcdefghijklm', 'nopqrstuvwxyz', "0123456789'-."]
@@ -3483,6 +3539,7 @@ async function route() {
     if (parts[0] === 'series') render = await seriesView(parts[1])
     else if (parts[0] === 'play') render = playView(parts[1], parts[2], parts[3])
     else if (parts[0] === 'profile') render = profileView()
+    else if (parts[0] === 'genre' && parts[1]) render = await genreView(decodeURIComponent(parts[1]))
     else if (parts[0] === 'search' && isTv) render = searchTvView()
     else if ((parts[0] === 'downloads' || parts[0] === 'offplay') && !canDownload) { clearTimeout(slow); go('#/'); return }
     else if (parts[0] === 'downloads') render = await downloadsView()
