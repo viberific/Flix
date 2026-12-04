@@ -507,23 +507,45 @@ test('opening pops over .7s and coming back snaps in .32s, for a Queue card too'
   } finally { await p.close() }
 })
 
-test('a row trailer starting sends the billboard\'s trailer quiet and paused, and it comes back after', { skip }, async () => {
+test('on a television the billboard\'s player is put away while a row trailer plays, and started afresh after', { skip }, async () => {
+  // A television has one or two video decoders, and a paused billboard keeps its own: the row's trailer then never showed a picture.
   const p = await page(1, { hero: true })
   try {
     await p.waitForFunction(() => !!document.querySelector('.hero.tr-on'), null, { timeout: 15_000 })
-    await p.waitForTimeout(2000)
-    const heroSnd = () => p.evaluate(() => ((window as any).__ytPlayers as any[]).find((x) => x.el === 'htp')?.snd)
-    assert.equal((await heroSnd()).vol, 100, 'the billboard plays with its sound')
+    const players = () => p.evaluate(() => ((window as any).__ytPlayers as any[]).filter((x) => x.el === 'htp').length)
+    assert.equal(await players(), 1)
     await p.evaluate(() => document.dispatchEvent(new CustomEvent('flix:preview', { detail: { on: true } })))
-    await p.waitForTimeout(600)
-    const aside = await heroSnd()
-    assert.equal(aside.muted, true, 'quiet while a row trailer plays')
-    assert.deepEqual(aside.log.at(-1), ['pause'], 'and paused')
+    await p.waitForTimeout(300)
+    assert.equal(await p.evaluate(() => !!document.querySelector('.hero-tr')), false, 'its player is gone, not just paused')
     assert.equal(await p.evaluate(() => document.querySelector('.hero')!.classList.contains('tr-on')), false, 'its still is back')
     await p.evaluate(() => document.dispatchEvent(new CustomEvent('flix:preview', { detail: { on: false } })))
-    await p.waitForTimeout(2200)
-    const back = await heroSnd()
-    assert.equal(back.muted, false); assert.equal(back.vol, 100, 'its sound swells back in')
+    await p.waitForFunction(() => !!document.querySelector('.hero.tr-on'), null, { timeout: 8000 })
+    assert.equal(await players(), 2, 'a fresh player once the row trailer has gone')
+  } finally { await p.close() }
+})
+
+test('the billboard steps aside the moment a hold begins, before the row\'s player is made', { skip }, async () => {
+  const p = await page(1, { init: `window.__pv = []; document.addEventListener('flix:preview', (e) => window.__pv.push([e.detail.on, !!document.querySelector('.pv-stage')]))` })
+  try {
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    const ev = await p.evaluate(() => (window as any).__pv)
+    assert.deepEqual(ev[0], [true, false], 'asked before there is a row player: ' + JSON.stringify(ev))
+    assert.equal(ev.length, 1, 'once: ' + JSON.stringify(ev))
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(300)
+    assert.equal((await p.evaluate(() => (window as any).__pv)).at(-1)[0], false, 'and told when it is put away')
+  } finally { await p.close() }
+})
+
+test('a television set to remove animations still shows the light round the poster during a hold', { skip }, async () => {
+  const p = await page(1, { reducedMotion: 'reduce' })
+  try {
+    await firstTile(p)
+    await p.waitForSelector('.pv-glow', { timeout: 2000 })
+    const g = await p.evaluate(() => { const el = document.querySelector('.pv-glow') as HTMLElement; return { display: getComputedStyle(el).display, spin: getComputedStyle(el.querySelector('b') as Element, '::before').animationName } })
+    assert.notEqual(g.display, 'none', 'the light is drawn')
+    assert.equal(g.spin, 'pvSpin', 'and the tracer goes round')
   } finally { await p.close() }
 })
 

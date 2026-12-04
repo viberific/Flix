@@ -1069,7 +1069,14 @@ function heroTrailer(hero, seriesId) {
     else if (shown && sound) { fade(false); sound.down(TRAILER_SOUND_OUT_MS, () => { if (!wanted()) try { player?.pauseVideo?.() } catch { /* gone */ } }) }
     else try { player.pauseVideo?.() } catch { /* not ready */ }
   }
-  const onPreview = (e) => { aside = !!e.detail?.on; follow() }
+  const onPreview = (e) => {
+    aside = !!e.detail?.on
+    // A television decodes only one or two videos at a time, and a paused billboard keeps its decoder: the row's trailer then
+    // reported "playing" and never showed a picture. On a television the billboard's player is put away entirely while a
+    // show is held or its trailer plays, and started afresh a moment after it has gone.
+    if (isTv) { clearTimeout(timer); timer = null; if (aside) gone(); else if (!dead && !player) timer = setTimeout(start, 2500); return }
+    follow()
+  }
   document.addEventListener(PREVIEW_EVENT, onPreview)
   /** The player's own answer to "what were you doing", with the last state it reported as the fallback: a player that never
       got as far as reporting one has no getPlayerState to ask. */
@@ -1082,7 +1089,7 @@ function heroTrailer(hero, seriesId) {
     try { ids = (await api(`/api/trailer/${seriesId}`)).ids } catch { return }
     if (dead || !ids?.length) return
     try { await ytApi() } catch { return }
-    if (dead) return
+    if (dead || player || (isTv && aside)) return
     box = document.createElement('div'); box.className = 'hero-tr'; box.setAttribute('aria-hidden', 'true')
     box.innerHTML = '<div id="htp"></div>'
     // Under the backdrop, at full opacity: the backdrop is what fades away when the trailer is moving (style.css), because a
@@ -1109,6 +1116,7 @@ function heroTrailer(hero, seriesId) {
       } })
     // Off screen, its sound eases out and it stops: nothing plays under the rows, and it picks up (sound swelling back in)
     // when the billboard is back.
+    io?.disconnect(); document.removeEventListener('visibilitychange', onVis) // started again after a row's trailer (a television)
     io = new IntersectionObserver(([en]) => {
       const now = en.isIntersecting && en.intersectionRatio > 0.35
       if (now === visible) return
@@ -1182,6 +1190,10 @@ const trailerIdsOf = (id) => {
 }
 function tilePreviews() {
   let timer = null, pre = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null, showT = null, endWatch = null, sound = null
+  /** Whether the billboard has been asked to step aside (PREVIEW_EVENT): from the moment a hold begins until it is put away,
+      so on a television its player has let go of the video decoder before this one is made. */
+  let asideAsked = false
+  const stepAside = (on) => { if (asideAsked === on) return; asideAsked = on; document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on } })) }
   /** The show whose hold has completed: its trailer is opening or playing, and pressing it again opens its page. */
   let opened = null
   /** Set by prepare once its player exists: called when the hold completes, to open the card (see prepare). */
@@ -1225,7 +1237,8 @@ function tilePreviews() {
       oldStage._wrap?.classList.add('pv-gone')
       setTimeout(() => { oldSound?.cancel(); try { oldPlayer?.destroy?.() } catch { /* already gone */ } (oldStage._wrap ?? oldStage).remove() }, TRAILER_SOUND_OUT_MS + 80)
     } else try { oldPlayer?.destroy?.() } catch { /* already gone */ }
-    if (playing) { playing = false; trailerStopped(); document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: false } })) }
+    if (playing) { playing = false; trailerStopped() }
+    stepAside(false)
     const t = tile
     tile = null
     if (!t) return
@@ -1273,8 +1286,8 @@ function tilePreviews() {
   const dimGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('out'); setTimeout(() => g.remove(), 500) }
   const popGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('pop'); setTimeout(() => g.remove(), 900) }
   // Reduced motion is not a reason: the Profile switch is what turns trailers off, and with reduced motion the card simply
-  // opens without the spring and without the light (style.css). A television's own "remove animations" setting reports
-  // reduced motion, and was enough to stop every trailer on it without a word.
+  // opens without the spring (and, except on a television, without the light: style.css). A television's own "remove
+  // animations" setting reports reduced motion, and was enough to stop every trailer on it without a word.
   const blocked = () => !previewsOn() ? 'off' : !navigator.onLine ? 'offline' : document.hidden ? 'hidden' : $('.player') || document.querySelector('.pin-modal') ? 'busy' : null
   const allowed = (id) => { const why = blocked(); if (why) previewNote(why, id); return !why }
   /** Whether holding this show would play a trailer: it is on the home page and nothing stands in the way. */
@@ -1305,6 +1318,7 @@ function tilePreviews() {
     warm(t)
     tile = t
     const id = idOf(t), mine = ++seq
+    stepAside(true)
     sink(t)
     lightGlow(t, PREVIEW_HOLD_MS)
     // Once it is clearly a hold and not a tap, the trailer starts loading, unseen, under the poster. A show with no trailer
@@ -1423,7 +1437,7 @@ function tilePreviews() {
         playing = true; t.classList.add('pv-live'); myStage.classList.add('pv-live'); myStage._wrap?.classList.add('pv-live'); popGlow(); trailerStarted()
         // The sound swells in under the picture as it fades up, and the billboard's trailer steps aside meanwhile.
         sound?.up()
-        document.dispatchEvent(new CustomEvent(PREVIEW_EVENT, { detail: { on: true } }))
+        stepAside(true)
         // What YouTube says it is doing a few seconds in, the first time on this page: a trailer that "plays" without a
         // picture reads as the quality it chose, its clock and how much it has loaded, rather than as nothing at all.
         setTimeout(() => {
