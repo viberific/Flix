@@ -56,7 +56,7 @@ function logHello() {
   const c = navigator.connection
   clog('hello', {}, {
     ua: navigator.userAgent, tv: isTv, car: isCar, touch: matchMedia('(pointer: coarse)').matches, screen: `${screen.width}x${screen.height}`,
-    viewport: `${innerWidth}x${innerHeight}`, dpr: devicePixelRatio, lang: navigator.language, canPlay: CAN_PLAY, hls: !!window.Hls?.isSupported?.(),
+    viewport: `${innerWidth}x${innerHeight}`, dpr: devicePixelRatio, lang: navigator.language, canPlay: CAN_PLAY, hls: !!(window.MediaSource || window.ManagedMediaSource), // what hls.js needs; it is only loaded with the player now
     standalone: matchMedia('(display-mode: standalone)').matches, shell: typeof shell !== 'undefined' ? !!shell : null, online: navigator.onLine,
     net: c?.effectiveType ?? null, downMbps: c?.downlink ?? null, mem: navigator.deviceMemory ?? null, cores: navigator.hardwareConcurrency ?? null,
   })
@@ -152,9 +152,19 @@ const I = {
 
 /** On a television a poster tile is asked for at 342px (src/art.ts getPosterThumb): a hundred full-size posters were
     hundreds of megabytes of decoded pictures on a set with little memory to spare, and that is what made its menus drag. */
-const tvPoster = (url) => isTv && /^\/api\/art\/\d+\/poster$/.test(url) ? url + '?w=342' : url
+/**
+ * A tile's poster. The originals are 780px (TMDB's w780, or a larger TVmaze one) for tiles 134-200px wide, so a page of
+ * sixty tiles downloaded several times the picture it showed. Off the television the browser chooses from the cut-down
+ * copies the server keeps (POSTER_WIDTHS in art.ts) by the screen's pixel density, the original only when nothing smaller
+ * is sharp enough; the television, short on picture memory, always takes the 342px one, as before.
+ */
+const posterImg = (url) => {
+  if (!/^\/api\/art\/\d+\/poster$/.test(url)) return `src="${esc(url)}"`
+  if (isTv) return `src="${esc(url)}?w=342"`
+  return `src="${esc(url)}?w=342" srcset="${esc(url)}?w=342 342w, ${esc(url)}?w=500 500w, ${esc(url)} 780w" sizes="(max-width: 640px) 134px, 168px"`
+}
 /** A poster-shaped block: generated colour + title underneath, real artwork fades in over it once loaded. */
-const art = (url, name) => `<div class="poster ph" style="--h:${hue(name)}"><span class="ph-t">${esc(name)}</span>${url ? `<img class="fade" loading="lazy" decoding="async" src="${esc(tvPoster(url))}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</div>`
+const art = (url, name) => `<div class="poster ph" style="--h:${hue(name)}"><span class="ph-t">${esc(name)}</span>${url ? `<img class="fade" loading="lazy" decoding="async" ${posterImg(url)} alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</div>`
 
 /** Set a hero backdrop: banner if it exists, then the trailer's still frame, otherwise a blurred poster. */
 function backdrop(el, banner, poster, still, name) {

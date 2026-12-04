@@ -265,7 +265,26 @@ function warpIntro() {
   return `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
 }
 
+/**
+ * hls.js (about 150 KB compressed, 620 KB to parse), loaded the first time a player opens rather than on every page: Home,
+ * Discover and the show pages never use it, and it held up the app's start on every open. Never rejects -- a copy that
+ * does not arrive leaves window.Hls unset, which the player already handles by playing the stream natively. One that
+ * failed is asked for again by the next player, not remembered as missing.
+ */
+let hlsLoading = null
+function loadHls() {
+  if (window.Hls) return Promise.resolve()
+  return (hlsLoading ??= new Promise((done) => {
+    const s = document.createElement('script')
+    s.src = '/vendor/hls.min.js'
+    s.onload = () => done()
+    s.onerror = () => { s.remove(); hlsLoading = null; done() }
+    document.head.appendChild(s)
+  }))
+}
+
 export function playView(seriesId, season, label) {
+  loadHls() // starts now, alongside the episode's own lookups, so it has usually arrived before a source needs it
   label = decodeURIComponent(label)
   return () => {
     app.innerHTML = `<div class="player" id="pl">
@@ -1354,6 +1373,7 @@ export function playView(seriesId, season, label) {
         if (i > 0) return loadInfo(i, startAt)
       }
       if (!alive) return
+      if (info.mode === 'hls' && !window.Hls) { await loadHls(); if (seq !== infoSeq || !alive) return }
       attach(startAt)
       wireSubs(); wireSubMenu(); wireNudge(); wireAudio(); wireQuality()
     }
