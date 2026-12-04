@@ -9,8 +9,22 @@ export interface QbFile { index: number; name: string; size: number; progress: n
 
 let cookie = ''
 
+/**
+ * fetch() itself, with a failure to reach the engine said in words. Node's own text ("fetch failed", "The operation was
+ * aborted due to timeout") reached the player's error screen as it was, which told a viewer nothing.
+ */
+async function reach(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init)
+  } catch (e: any) {
+    if (e?.name === 'AbortError' && !/timeout/i.test(String(e?.message))) throw e // somebody cancelled on purpose
+    const why = e?.name === 'TimeoutError' || /timeout/i.test(String(e?.message)) ? 'did not answer in time' : 'is not answering'
+    throw Object.assign(new Error(`qBittorrent ${why} (${String(e?.cause?.code ?? e?.message ?? e)})`), { cause: e })
+  }
+}
+
 async function raw(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
-  const res = await fetch(config.qb.url + path, {
+  const res = await reach(config.qb.url + path, {
     ...init,
     headers: { ...(init.headers as any), ...(cookie ? { cookie } : {}), referer: config.qb.url },
     signal: init.signal ?? AbortSignal.timeout(20_000),
@@ -23,7 +37,7 @@ async function raw(path: string, init: RequestInit = {}, retry = true): Promise<
 }
 
 async function login() {
-  const res = await fetch(config.qb.url + '/api/v2/auth/login', {
+  const res = await reach(config.qb.url + '/api/v2/auth/login', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', referer: config.qb.url },
     body: new URLSearchParams({ username: config.qb.user, password: config.qb.pass }),

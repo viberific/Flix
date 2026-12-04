@@ -1,4 +1,3 @@
-import type { Episode } from './episodes.ts'
 
 /** How far into an episode counts as "they have started it".  */
 export const STARTED_AT = 30

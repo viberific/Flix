@@ -129,7 +129,7 @@ test('a marker that lands somewhere absurd is refused however it got stored', ()
 
 // public/app.js is served as it is, not compiled, so the shipped code is lifted out of the file by its markers and run.
 // That is deliberate: a copy of the function here would pass while the file the browser loads was still wrong.
-const appJs = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
+const appJs = ['app', 'player'].map((f) => readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8')).join('\n')
 const from = appJs.indexOf('/* credits-begin */'), to = appJs.indexOf('/* credits-end */')
 assert.ok(from > 0 && to > from, 'public/app.js still marks the credits block')
 type Moment = { at: number | null; dur: number; from: string | null }

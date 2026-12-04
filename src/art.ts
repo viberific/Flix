@@ -270,7 +270,8 @@ export const artPathSql = (_col: 'series_poster' | 'series_banner', alias: strin
   `'/api/art/' || series_id || '/${kind}' AS ${alias}`
 
 /** Widths a poster may be asked for in, so the cache holds a few known sizes rather than one per request. */
-export const POSTER_WIDTHS = [342] as const
+/** 342: a television's tile, and a tile on a computer or a 2x phone; 500: a tile on a 3x phone (134px wide). */
+export const POSTER_WIDTHS = [342, 500] as const
 const shrinking = new Map<string, Promise<string | null>>()
 const unshrinkable = new Set<string>() // ffmpeg could not read it: the original is served, without trying again
 

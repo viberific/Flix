@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
+const app = ['app', 'player'].map((f) => readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8')).join('\n')
 const cap = app.match(/const QUEUE_SUGGESTIONS = (\d+)/)
 const body = app.match(/function queueOf\(cont, home\) \{[\s\S]*?\n\}\n/)
 assert.ok(cap && body, 'queueOf is still in public/app.js')

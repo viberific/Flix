@@ -14,7 +14,7 @@ import { join } from 'node:path'
 
 // ---- 1. the position a rebuilt source opens at -------------------------------------------------------
 
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
+const app = ['app', 'player'].map((f) => readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8')).join('\n')
 const block = /\/\* resume-hold \*\/([\s\S]*?)\/\* end-resume-hold \*\//.exec(app)
 assert.ok(block, 'the resume-hold block is still marked in public/app.js')
 const resumePoint = new Function(`${block![1]}; return resumePoint`)()

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
+const app = ['app', 'player'].map((f) => readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8')).join('\n')
 const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8')
 const line = (re: RegExp) => app.split('\n').find((l) => re.test(l)) ?? ''
 

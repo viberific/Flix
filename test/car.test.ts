@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
-const app = read('public/app.js')
+const app = read('public/app.js') + '\n' + read('public/player.js')
 const css = read('public/style.css')
 const screen = read('android/app/src/main/java/com/viberific/flix/car/FlixScreen.java')
 
@@ -46,7 +46,7 @@ test('the car strip is Flix\'s header on pages and the Flix logo alone, as Back,
 test('the car picture shows a frame only once the sound delay has passed', async () => {
   const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH, '/usr/bin/chromium'].find((p) => p && existsSync(p))
   if (!executablePath) return
-  const fn = app.slice(app.indexOf('function carPicture('), app.indexOf('function playView('))
+  const fn = app.slice(app.indexOf('function carPicture('), app.search(/(export )?function playView\(/))
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox'] })
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 180 } })

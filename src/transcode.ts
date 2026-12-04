@@ -173,7 +173,6 @@ export async function probe(torrentId: number, fileIndex: number, opts: ProbeOpt
   const v = j.streams?.find((s: any) => s.codec_type === 'video')
   const a = j.streams?.find((s: any) => s.codec_type === 'audio')
   const fmt: string = j.format?.format_name ?? ''
-  const containerOk = /mp4|webm/.test(fmt)
   const pixOk = !v?.pix_fmt || v.pix_fmt === 'yuv420p'
   const height: number | undefined = v?.height
   // What a repack into MP4 can carry with the picture copied. The height cap belongs to that copy (a second full file on
