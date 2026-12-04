@@ -2231,12 +2231,12 @@ function playView(seriesId, season, label) {
         x.classList.add('landed'); setTimeout(() => x.remove(), 450)
       }, 820)
     }
-    // A file on the box that has still not started after this long has something to say: the wait screen says it.
-    const introT = setTimeout(() => introOff(), 9000)
+    // An episode already on the box keeps the opening (the logo and its rays) until the picture starts, however long that
+    // takes: the download screen is only for an episode that is really being fetched (see begin and showWaiting). An error
+    // still drops the opening for its message (fail).
     let frameTr = null // stops the first download's trailer (startWhileYouWait)
     function revealWait(settled = false) {
       const layer = $('#wait')
-      clearTimeout(introT)
       frameTr?.(settled || isTv)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
       setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, 1300)
@@ -2919,7 +2919,7 @@ function playView(seriesId, season, label) {
       // Where the viewer stopped, written now rather than at the next ten-second tick that will never come. Left in the
       // credits, the episode is finished, and the show moves on to the next one.
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
-      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); clearTimeout(introT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
+      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
     }
@@ -3112,6 +3112,9 @@ function playView(seriesId, season, label) {
       else if (frac === 0 && waited > 6000) head = 'Looking for a source'
       else head = play?.firstTime ? 'Downloading this episode for the first time' : 'Getting your episode ready'
       if (head !== msgNow) { $('#msg').textContent = head; msgNow = head }
+      // Not all of it on the box after all (the list said it was, but the file is still arriving): it is being fetched, so
+      // the download screen takes over from the opening.
+      if (frac < 0.999) introOff()
       // Said once, in plain words, under the headline: why this takes a moment, and that it only happens the first time.
       const sub = play?.firstTime && frac < 1 ? 'Nobody has watched this one yet, so Flix is fetching it for you. It is kept on the server, so next time it starts right away.' : ''
       if ($('#psub').textContent !== sub) { $('#psub').textContent = sub; $('#psub').hidden = !sub }

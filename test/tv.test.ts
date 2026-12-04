@@ -163,7 +163,7 @@ test('Discover is a band of rows, one per genre in trending order, with nothing 
 test('a first download shows the trailer in the frame, facts under it and the bar, and nothing else', () => {
   assert.match(app, /if \(previewsOn\(\) && navigator\.onLine\) frameTrailer\(\)/, 'the Profile trailer switch is honoured here too')
   assert.match(app, /frameTr\?\.\(settled \|\| isTv\)/, 'the trailer goes the moment the episode does; at once on a television, whose decoder is starting')
-  assert.match(app, /clearTimeout\(introT\); frameTr\?\.\(true\);/, 'leaving the player stops it')
+  assert.match(app, /clearTimeout\(stuckT\); frameTr\?\.\(true\);/, 'leaving the player stops it')
   assert.match(app, /introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\)/, 'an error stops it and gets its message back')
   assert.doesNotMatch(app, /TIPS\[/, 'no tips')
   assert.match(css, /\.p-wait\.first:has\(> \.mark\) #msg, \.p-wait\.first:has\(> \.mark\) \.p-why \{ display: none; \}/, 'no status line or explanation')
@@ -174,7 +174,8 @@ test('every episode opens on the warp logo; only an episode still to fetch swaps
   assert.match(app, /if \(play\.firstTime\) introOff\(\)/, 'a first fetch hands over to the wait screen as soon as /api/watch says so')
   assert.match(css, /\.p-wait\.intro > \.p-under, \.p-wait\.intro > \.p-art \{ display: none; \}/, 'the wait screen comes in after the logo lands, not behind the opening')
   assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\); restoreWait\(\)/, 'an error never shows under the opening')
-  assert.match(app, /const introT = setTimeout\(\(\) => introOff\(\), 9000\)/, 'a file on the box that is slow to start gets the wait screen and its numbers')
+  assert.doesNotMatch(app, /introOff\(\), 9000/, 'an episode already on the box keeps the logo however long it takes to start: no timer swaps in the download screen')
+  assert.match(app, /if \(frac < 0\.999\) introOff\(\)/, 'only a file the server says is still arriving gets the download screen')
   assert.match(css, /html\.tv \.p-intro \.pi-fx i, html\.tv \.p-intro \.pi-flash \{ mix-blend-mode: normal; \}/, 'no blending on a television')
 })
 
