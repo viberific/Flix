@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
+const src = ['app', 'player'].map((f) => readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8')).join('\n')
 const code = src.slice(src.indexOf('/* progress-begin */'), src.indexOf('/* progress-end */'))
 
 /** A fresh copy of the real code, with a server whose answers the test releases by hand. */

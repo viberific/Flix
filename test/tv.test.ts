@@ -12,7 +12,7 @@ import { chromium } from 'playwright-core'
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 const index = read('public/index.html')
 const css = read('public/style.css')
-const app = read('public/app.js')
+const app = read('public/app.js') + '\n' + read('public/player.js')
 const fg = read('android/app/src/main/res/drawable/ic_launcher_foreground.xml')
 
 test('a television lays the page out at 1280 CSS pixels and never with an initial-scale', () => {

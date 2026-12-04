@@ -1,5 +1,6 @@
 import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
+import { serveShellCompressed, shellFiles } from './shellzip.ts'
 import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,7 +8,7 @@ import { cpus, freemem, loadavg, totalmem, uptime } from 'node:os'
 import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
-import { createInvite, createUser, hasPin, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, isChild, hasPassword } from './auth.ts'
+import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, isChild, hasPassword } from './auth.ts'
 import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
@@ -15,13 +16,13 @@ import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
 import { btnKeyStatus, clearQb, omdbKeyStatus, openSubtitlesKeyStatus, qbStatus, setBtnApiKey, setOmdbApiKey, setOpenSubtitlesApiKey, setQb, setPace, setTmdbApiKey, setTranscodeHardware, setTranscodeMode, setTranscodeProfile, setTvmazeUrl, paceStatus, tmdbKeyStatus, transcodeStatus } from './settings.ts'
 import { tvmazeGet, tvmazeStatus } from './tvmaze.ts'
 import { encoderInfo, encoderStatus, gpuPresent } from './encode.ts'
-import { bufferStatus, fileInfo, readRange, startPlayback, StreamTimeout } from './streaming.ts'
+import { bufferStatus, fileInfo, readRange, startPlayback } from './streaming.ts'
 import { enableNextFile, forceNextFile, nextFileNoRoom } from './ahead.ts'
 import { recoverPace, setWatching, tick as paceTick } from './pace.ts'
 import { manualOffset, needsMeasure, offsetAsk, setManualOffset, shiftFor, shiftVtt, startSync, syncRow } from './subsync.ts'
 import { wantedBytes, withFileProgress } from './wanted.ts'
 import { bestOnlineSubVtt, findOnlineSubs, forgetOnlineSubs } from './onlinesubs.ts'
-import { MP4_CARRY, SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt, type Probe } from './transcode.ts'
+import { SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt } from './transcode.ts'
 import { offlineCopy, offlineReadyPath, startOfflineSweeper } from './offline.ts'
 import { noteStall, prebuildHead, startPrebuild } from './prebuild.ts'
 import { copyPictureFor, ensureHls, hlsBuild, hlsLateness, jobDir, keyframes, notePlayOpen, QUALITIES, qualityOf, subtitleCachePath, touchHls, vodPlaylist, vodSegment, warming } from './transcode.ts'
@@ -35,7 +36,7 @@ import { artPathSql, getArt, getCastPhoto, getPosterThumb, getStill, POSTER_WIDT
 import { episodeInfoFor, queueEpisodeInfo } from './episodeinfo.ts'
 import { buildEpisodes, continueWatching, currentEpisode, episodeOfFile } from './episodes.ts'
 import { catalogChanged, listable, releasesVersion, seasonsOf, unsyncedCount } from './seasons.ts'
-import { unplayableSeries, unavailableSeries } from './candidates.ts'
+import { unavailableSeries } from './candidates.ts'
 import { hiddenList, hiddenSeries, hiddenShows, hideSeries, unhideSeries } from './hidden.ts'
 import { discoverGenres, inDiscoverGenre } from './genres.ts'
 import { ensurePackFiles } from './packs.ts'
@@ -46,12 +47,12 @@ import { fullInDays, storageHistory } from './storage.ts'
 import { autoFetch, autoNext, fetchNextNow, nextEpisodeNoRoom, NEXT_EPISODE_AT, startAutoDownloads } from './autodl.ts'
 import { ensureNet, isBrowsableService, isHiddenService, netInfo, startNetworkCrawler } from './networks.ts'
 import { tasteOf, tasteSort } from './taste.ts'
-import { diag, diagAll, diagCounts, diagFiles, diagTail, errInfo, hitch, redact } from './diag.ts'
+import { diag, diagAll, diagCounts, diagFiles, diagTail, errInfo, redact } from './diag.ts'
 import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMissingFiles, relocateDownloads, removeDownload, seedStatus, startSweeper, whyKept } from './retention.ts'
 import { trimPlan, trimPack } from './packtrim.ts'
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
-import { getDetails, queueDetails, youtubeId } from './details.ts'
+import { getDetails, queueDetails } from './details.ts'
 import { factsFor } from './facts.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -150,6 +151,8 @@ if (config.publicUrl) {
   })
 }
 
+// The app's own files go out brotli/gzip-compressed when the device takes it (see shellzip.ts); anything else, as before.
+serveShellCompressed(app, shellFiles(root))
 await app.register(fastifyStatic, { root: join(root, 'public') })
 await app.register(fastifyStatic, { root: join(root, 'node_modules/hls.js/dist'), prefix: '/vendor/', decorateReply: false })
 
@@ -935,9 +938,6 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   // What the player says it can decode ("cv", from canPlayType in the browser) and no guess from the box: only the device
   // knows whether the screen behind it has an HEVC or AV1 decoder. Absent, the box's own list decides.
   const can = new Set(String((req.query as any).cv ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
-  // A remux this call starts may hold the play for a moment; a viewer who has closed the page must not hold it at all.
-  let closed = false
-  reply.raw.on('close', () => { closed = true })
   const fi = await fileInfo(+t, +f)
   const complete = (fi?.file.progress ?? 0) >= 1
   const source = fi ? join(fi.layout.savePath, fi.file.name) : undefined
@@ -1147,40 +1147,6 @@ app.post('/api/sub/offset', guarded, async (req, reply) => {
 })
 
 // ---- downloads to a device ----------------------------------------------------
-/** How long /info waits for a remux before letting the play start on HLS instead. It carries on in the background. */
-const REMUX_WAIT_MS = Number(process.env.REMUX_WAIT_MS ?? 12_000)
-
-/**
- * One MP4 of a fully downloaded episode, the picture copied rather than re-encoded, so the whole episode can be seeked
- * to at once. Null means play it as HLS instead: still downloading, an audio track other than the first, HDR, or a
- * remux that has not finished yet.
- */
-/** The codecs an MP4 can hold with the picture copied. MP4 cannot carry VP8, and a browser will not play VP9 inside one,
- *  so those stay on HLS however well the file is downloaded. */
-const REMUX_VIDEO = MP4_CARRY
-
-async function remuxPlayback(t: number, f: number, p: Probe, closed: () => boolean, waitMs = REMUX_WAIT_MS): Promise<boolean> {
-  // The same picture rule probe() uses (4K is re-encoded down to 1080p), minus the codecs MP4 cannot hold.
-  if (!REMUX_VIDEO.has(String(p.videoCodec ?? '')) || (p.height ?? 0) > 1080) return false
-  const fi = await fileInfo(t, f)
-  if (!fi || fi.file.progress < 1) return false
-  const source = join(fi.layout.savePath, fi.file.name)
-  const first = await offlineCopy(t, f, p, source)
-  if (first.state === 'ready') return true
-  // Only a job this call started is worth waiting for. One already in flight was started by an earlier /info, and the
-  // 12 s spent waiting on it again is 12 s on every later play of the same episode, for a picture that is coming anyway.
-  if (first.state !== 'working') return false
-  if (!first.started && waitMs <= REMUX_WAIT_MS) return false
-  const deadline = Date.now() + waitMs
-  for (;;) {
-    await new Promise((done) => setTimeout(done, 250))
-    if (closed()) return false // the viewer closed the page: nothing left to wait for
-    const r = await offlineCopy(t, f, p, source)
-    if (r.state === 'ready') return true
-    if (r.state === 'error' || Date.now() >= deadline) return false
-  }
-}
-
 /**
  * The pictures above the seek bar: one still sheet per finished episode, cut in the background, cropped by the player.
  * Both answer 404 when there is no sheet -- content that is still arriving, or a file that finished a moment ago and whose

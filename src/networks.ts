@@ -1,6 +1,6 @@
 import { db, now } from './db.ts'
 import { config } from './config.ts'
-import { NET_VER, catalogChanged, releasesChanged, releasesVersion } from './seasons.ts'
+import { NET_VER, catalogChanged, releasesVersion } from './seasons.ts'
 import { tvmazeGet } from './tvmaze.ts'
 
 /**

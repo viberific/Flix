@@ -76,7 +76,7 @@ before(async () => {
     }
     const files: Record<string, [string, string]> = {
       '/': ['public/index.html', 'text/html'],
-      '/app.js': ['public/app.js', 'text/javascript'],
+      '/app.js': ['public/app.js', 'text/javascript'], '/player.js': ['public/player.js', 'text/javascript'],
       '/style.css': ['public/style.css', 'text/css'],
       '/downloads.js': ['public/downloads.js', 'text/javascript'],
       '/playclock.js': ['public/playclock.js', 'text/javascript'], '/nativevideo.js': ['public/nativevideo.js', 'text/javascript'],

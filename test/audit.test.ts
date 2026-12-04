@@ -105,7 +105,7 @@ test('a TMDB that is down is not asked for the trending shows again on every tic
 test('the app shell the service worker keeps holds every module the app imports', () => {
   const read = (f: string) => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8')
   const shell = /const SHELL = \[([^\]]*)\]/.exec(read('sw.js'))![1]
-  const modules = ['app.js', 'downloads.js', 'playclock.js'].flatMap((f) => [...read(f).matchAll(/^import .* from '(\/[^']+)'/gm)].map((m) => m[1]))
+  const modules = ['app.js', 'player.js', 'downloads.js', 'playclock.js'].flatMap((f) => [...read(f).matchAll(/^import .* from '(\/[^']+)'/gm)].map((m) => m[1]))
   assert.ok(modules.includes('/playclock.js'))
   for (const m of modules) assert.ok(shell.includes(`'${m}'`), `${m} is imported by the app and must be in SHELL, or the app cannot start offline`)
 })

@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
+const app = ['app', 'player'].map((f) => readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8')).join('\n')
 const from = app.indexOf('/* stall-begin */'), to = app.indexOf('/* stall-end */')
 assert.ok(from > 0 && to > from, 'public/app.js still marks the stall block')
 const stallBlamesLine = new Function(`${app.slice(from, to)}\nreturn stallBlamesLine`)() as (stallMs: number, lateMs: number) => boolean

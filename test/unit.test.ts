@@ -1058,7 +1058,7 @@ test('a file that needs converting is converted, never refused with a line to re
   assert.doesNotMatch(server, /mode: 'convert'/)
   assert.match(server, /const encode = !copyFor/)
   assert.match(server, /hls-x\/:a\/:file/, 'the converted cut has a route of its own')
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
+  const app = ['app', 'player'].map((f) => readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8')).join('\n')
   assert.doesNotMatch(app, /info\.mode === 'convert'/)
 })
 

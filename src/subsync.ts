@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs'
 import { db, now } from './db.ts'
 import { parseSilencedetect, stderrOf, type Run } from './credits.ts'
-import { lowPriority } from './sprites.ts'
 
 /**
  * Subtitles that line up with the sound without anybody touching a control.

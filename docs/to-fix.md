@@ -59,13 +59,23 @@ refused and slow requests, with stack), `play` → `chose how to play` (codec an
 
 ## UI
 
-- [ ] The warning banner's "(+1 more)" does not say what the other issue is: cycle through them, or link to Health.
-- [ ] A show page has no on-screen Back on desktop; only the browser's own works.
+- [x] The warning banner's "(+1 more)" does not say what the other issue is: it now names them ("+2 more: …"), and on a
+      phone the banner is the headline only (two lines at most).
+- [x] A show page has no on-screen Back on desktop: it has one now (not on the TV, which has its remote's Back).
 - [ ] Discover's "Show more": load more on scroll, or say "Showing 60 of 340".
-- [ ] The Downloads empty state says "tap **Download**", and there is no button by that name (only the ⬇ beside each
-      episode).
+- [x] The Downloads empty state says "tap **Download**", and there is no button by that name: it shows the icon itself.
 - [ ] Up next has not been checked against the centred phone controls (play/skips in the middle of the picture since
       0.3.119).
+
+## Polish pass (to check on the real box)
+
+- [ ] **The player is its own file** (`public/player.js`, imported by `app.js`). Nothing in it changed, but it is loaded as a
+      second module now: open an episode on the TV app, a phone and a computer, and once with the server unreachable after a
+      first visit (the service worker must have `player.js` cached, or the offline downloads page cannot open a saved episode).
+- [ ] **The app's files are sent compressed** (`src/shellzip.ts`). The first open after an update should be noticeably
+      quicker on the TV and over the tailnet; the browser's network panel shows `content-encoding: br` for `app.js`.
+- [ ] **Errors in the player are always a sentence**: a raw "fetch failed" or decoder code is never shown to the family
+      (admins still see it underneath). A 404 ("That episode is not available.") offers only Back.
 
 ## Decisions left open
 
