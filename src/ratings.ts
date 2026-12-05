@@ -36,6 +36,9 @@ try { db.exec('ALTER TABLE series_meta ADD COLUMN imdb_id TEXT') } catch { /* al
 try { db.exec('ALTER TABLE series_meta ADD COLUMN score_src TEXT') } catch { /* already present */ }
 // Ratings are always automatic now: a rating an admin once set by hand is dropped and looked up again.
 db.exec(`DELETE FROM series_meta WHERE source = 'admin'`)
+// OMDb's refusals (HTTP 401: the daily limit, or a bad key) were once recorded against the show itself and pushed it back
+// by up to sixteen days. They were never the show's fault: forget them, so those shows are asked again now.
+db.exec(`DELETE FROM rating_tries WHERE last_error LIKE '%HTTP 401%' OR last_error LIKE '%HTTP 429%' OR last_error LIKE '%limit%' OR last_error LIKE '%Invalid API key%'`)
 
 export function getRating(seriesId: number): { rating: Rating; source: string; score: number | null; scoreSource: string | null } {
   const r = db.prepare('SELECT rating, source, imdb_score, score_src FROM series_meta WHERE series_id = ?').get(seriesId) as any
@@ -100,16 +103,39 @@ async function omdbGet(query: string, at = now()): Promise<any | null> {
   const { apiKey, apiUrl } = config.omdb
   if (!apiKey) throw pausedError('no key')
   if (Date.now() / 1000 < omdbPausedUntil) throw pausedError('paused after a refusal')
-  if (omdbBudgetLeft(at) <= 0) { omdbPausedUntil = tomorrow(at); throw pausedError(`the ${config.ratings.omdbDailyCap} a day are used up`) }
+  if (omdbBudgetLeft(at) <= 0) { pauseOmdb(tomorrow(at), 'the day\'s lookups are used up'); throw pausedError(`the ${config.ratings.omdbDailyCap} a day are used up`) }
   db.prepare('INSERT INTO rating_calls (day, calls) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET calls = calls + 1').run(utcDay(at))
-  const j = await getJson(`${apiUrl}/?${query}&apikey=${encodeURIComponent(apiKey)}`)
-  if (j?.Response === 'False') {
-    // A refused key or the plan's own limit: nothing else will answer today either.
-    if (/invalid api key|limit reached|request limit|exceeded/i.test(String(j.Error))) { omdbPausedUntil = tomorrow(at); throw pausedError(String(j.Error)) }
-    return null
+  // OMDb answers its refusals ("Request limit reached!", "Invalid API key!") with HTTP 401 and the reason in the body. Read
+  // as a plain HTTP error, a refusal used to be charged to the show itself: it went to the back of the queue for a day,
+  // then two, four ... sixteen, and that is why shows sat with no stars long after the limit had lifted.
+  const res = await fetch(`${apiUrl}/?${query}&apikey=${encodeURIComponent(apiKey)}`, { signal: AbortSignal.timeout(15_000) })
+  let j: any = null
+  try { j = await res.json() } catch { /* not JSON */ }
+  const why = String(j?.Error ?? (res.ok ? '' : `HTTP ${res.status}`))
+  if (res.status === 401 || res.status === 429 || /invalid api key|limit reached|request limit|exceeded|too many/i.test(why)) {
+    // Refused: nothing else will answer for a while. OMDb's own day does not start at our midnight, so rather than sit out
+    // the whole UTC day, one lookup is tried again an hour later (and the hour after that ...) until it answers.
+    pauseOmdb(Math.min(tomorrow(at), Math.floor(Date.now() / 1000) + OMDB_PROBE_SEC), why || `HTTP ${res.status}`)
+    throw pausedError(why || `HTTP ${res.status}`)
   }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  if (j?.Response === 'False') return null
   return j
 }
+/** How long OMDb is left alone after it refuses, before one lookup tries it again. */
+const OMDB_PROBE_SEC = 3600
+let resumeTimer: NodeJS.Timeout | null = null
+/** OMDb is resting until `until` (unix seconds): the shows that were waiting on it are asked again the moment it is back. */
+function pauseOmdb(until: number, why: string) {
+  if (until <= omdbPausedUntil) return
+  omdbPausedUntil = until
+  console.log(`[ratings] OMDb refused (${why}): trying again at ${new Date(until * 1000).toISOString()}`)
+  if (resumeTimer) clearTimeout(resumeTimer)
+  resumeTimer = setTimeout(() => { resumeTimer = null; resumeWaiting() }, Math.min(2 ** 31 - 1, Math.max(1000, until * 1000 - Date.now() + 2000)))
+  resumeTimer.unref?.()
+}
+/** When OMDb will answer again (unix seconds), or 0 when it is answering now. */
+export const omdbResumesAt = () => (omdbPausedUntil > Date.now() / 1000 ? omdbPausedUntil : 0)
 
 /** IMDb's own certificate ("TV-MA") and score for a title. IMDb has no public API and blocks scraping; OMDb serves its data. */
 export async function lookupImdb(imdb: string, at = now()): Promise<{ rating: Rating | null; score: number | null }> {
@@ -149,6 +175,38 @@ const failedAt = new Map<number, number>()
 const pending = new Set<number>()
 let active = 0
 const queue: number[] = []
+/** Shows that were asked about while OMDb was resting: asked again, first, as soon as it is back (see pauseOmdb). */
+const waiting = new Set<number>()
+/**
+ * What the home screen is showing right now, in the order it is drawn (the billboard, then the rows from the top): these are
+ * the shows whose missing stars are noticed, so every lookup -- a page's and the backlog sweep's -- goes to them first.
+ */
+let onScreen: number[] = []
+export function prioritizeRatings(ids: number[]) {
+  const seen = new Set<number>(), list: number[] = []
+  for (const id of ids) if (Number.isInteger(id) && id > 0 && !seen.has(id)) { seen.add(id); list.push(id) }
+  onScreen = list.slice(0, 400)
+  // Only the ones still missing something, front of the queue in screen order (what is already queued moves up).
+  const missing = needsLookup(onScreen)
+  for (let i = missing.length - 1; i >= 0; i--) queueRating(missing[i], false, true)
+}
+/** Of these shows, the ones with no score or no age rating, in the order given. */
+function needsLookup(ids: number[]): number[] {
+  if (!ids.length) return []
+  const have = new Map<number, any>()
+  const get = db.prepare('SELECT series_id, rating, imdb_score, score_src FROM series_meta WHERE series_id = ?')
+  for (const id of ids) { const r = get.get(id); if (r) have.set(id, r) }
+  return ids.filter((id) => { const r = have.get(id); return !r || r.imdb_score == null || r.rating === 'Unrated' })
+}
+function resumeWaiting() {
+  // The shows turned away while OMDb rested are asked at once; the rest of what is on screen keeps its usual retry schedule.
+  const held = [...waiting]
+  waiting.clear()
+  for (let i = held.length - 1; i >= 0; i--) queueRating(held[i], true, true)
+  const missing = needsLookup(onScreen)
+  for (let i = missing.length - 1; i >= 0; i--) queueRating(missing[i], false, true)
+  void sweepRatings().catch(() => {})
+}
 /** What a lookup found: a score, a rating, both, or nothing -- and whether it was even asked. */
 interface Looked { rating: Rating | null; score: number | null; source: string; asked: boolean; error: string | null; paused: boolean }
 
@@ -197,7 +255,9 @@ async function lookUp(seriesId: number, at: number): Promise<Looked> {
   }
   let scoreSrc: string | null = score != null ? 'imdb' : null
   if (score == null) { if (tmdbScore != null) { score = tmdbScore; scoreSrc = 'tmdb' } else if (tvmazeScore != null) { score = tvmazeScore; scoreSrc = 'tvmaze' } }
-  if ((rating || score) && !paused) {
+  // While OMDb is resting, what the free sources knew is still written down (marked as theirs, so the sweep asks OMDb again
+  // for the IMDb score once it is back): a show on the home screen gets stars now rather than tomorrow.
+  if (rating || score) {
     // What is already known is never made worse by a lookup that knew less: an IMDb score is kept over a fallback, and a real
     // certificate over "Unrated" when this answer had a score but no certificate.
     const keepScore = stored?.imdb_score != null && (stored.score_src ?? 'imdb') === 'imdb' && scoreSrc !== 'imdb'
@@ -248,7 +308,10 @@ export async function sweepRatings(opts: { limit?: number; at?: number } = {}): 
   const reserve = Math.min(200, Math.floor(config.ratings.omdbDailyCap * 0.2))
   const budget = Math.max(0, omdbBudgetLeft(at) - reserve)
   const want = Math.max(0, Math.min(opts.limit ?? config.ratings.sweepBatch, budget))
-  const batch = want ? nextRatingCandidates(want, at) : []
+  // The home screen's own shows first (prioritizeRatings), then the backlog, oldest attempt first.
+  const first = want ? needsLookup(onScreen).filter((id) => !pending.has(id) && !retryWaiting(id, at)).slice(0, want).map((id) => ({ id })) : []
+  const taken = new Set(first.map((x) => x.id))
+  const batch = want ? [...first, ...nextRatingCandidates(want, at).filter((x) => !taken.has(x.id))].slice(0, want) : []
   let tried = 0, filled = 0, unrated = 0, paused = !!config.omdb.apiKey && budget <= 0
   for (let i = 0; i < batch.length; i += 2) {
     await Promise.all(batch.slice(i, i + 2).map(async ({ id }: { id: number }) => {
@@ -280,13 +343,24 @@ export function startRatingSweeper() {
   return run
 }
 
+/** A show asked about recently enough that asking again now would only spend the budget on the same answer. */
+function retryWaiting(seriesId: number, at = now()) {
+  const tried = db.prepare('SELECT tries, last_try FROM rating_tries WHERE series_id = ?').get(seriesId) as any
+  return !!tried && tried.last_try + retryAfterSec(tried.tries) > at
+}
+
 /**
  * Fire-and-forget: fetch a rating for a show if we have none, or only an old one. A row with no score is not an answer --
  * the score is what the sweep exists to fill -- so it is asked again a day later rather than a week (an 'Unrated' written
  * while OMDb was rate limited used to look fresh for a week and was never asked again).
  */
-export function queueRating(seriesId: number, force = false) {
-  if ((!config.omdb.apiKey && !config.tmdb.apiKey && !config.art.tvmazeUrl) || pending.has(seriesId)) return
+export function queueRating(seriesId: number, force = false, front = false) {
+  if (!config.omdb.apiKey && !config.tmdb.apiKey && !config.art.tvmazeUrl) return
+  if (pending.has(seriesId)) {
+    // Already waiting its turn: a show the home screen is showing moves to the front.
+    if (front) { const i = queue.indexOf(seriesId); if (i > 0) { queue.splice(i, 1); queue.unshift(seriesId) } }
+    return
+  }
   const have = db.prepare('SELECT fetched_at, imdb_score FROM series_meta WHERE series_id = ?').get(seriesId) as any
   const keep = have && have.imdb_score != null ? 7 * 86_400 : 86_400
   if (!force && have && have.fetched_at > now() - keep) return
@@ -295,7 +369,9 @@ export function queueRating(seriesId: number, force = false) {
   // lists it is drawn: that spent OMDb's daily thousand on hopeless titles, so the shows that could have had stars did not.
   const tried = db.prepare('SELECT tries, last_try FROM rating_tries WHERE series_id = ?').get(seriesId) as any
   if (!force && tried && tried.last_try + retryAfterSec(tried.tries) > now()) return
-  pending.add(seriesId); queue.push(seriesId); pump()
+  pending.add(seriesId)
+  if (front) queue.unshift(seriesId); else queue.push(seriesId)
+  pump()
 }
 function pump() {
   while (active < 2 && queue.length) {
@@ -304,6 +380,7 @@ function pump() {
     ;(async () => {
       try {
         const r = await lookUp(id, now())
+        if (r.paused) waiting.add(id)
         if (r.asked && !r.paused) db.prepare(`INSERT INTO rating_tries (series_id, tries, last_try, last_error) VALUES (?,1,?,?)
           ON CONFLICT(series_id) DO UPDATE SET tries = tries + 1, last_try = excluded.last_try, last_error = excluded.last_error`).run(id, now(), r.error)
         if (r.error && !r.paused) console.warn(`[ratings] series ${id}: ${r.error}`)
@@ -334,7 +411,7 @@ export function ratingsStatus() {
   const scored = Object.values(by).reduce((a: number, b) => a + (b as number), 0)
   return {
     shows, scored, rated, scoredBy: by, missingScores: shows - scored, missingAges: shows - rated,
-    omdb: { configured: !!config.omdb.apiKey, today: omdbCallsToday(), cap: config.ratings.omdbDailyCap },
+    omdb: { configured: !!config.omdb.apiKey, today: omdbCallsToday(), cap: config.ratings.omdbDailyCap, resumesAt: omdbResumesAt() || null },
     tmdb: !!config.tmdb.apiKey, tvmaze: !!config.art.tvmazeUrl,
   }
 }

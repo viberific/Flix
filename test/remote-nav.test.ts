@@ -174,7 +174,17 @@ test('search on a television is a page with a keyboard on it, not a field that r
     assert.equal(await page.evaluate(() => document.querySelector('#tvst')?.textContent), 'ab', 'OK types a letter and the highlight stays on the keys')
     await page.waitForSelector('#tvsg .tile', { timeout: 8000 })
     assert.equal((globalThis as any).__searched, 'ab')
-    await press(page, 'ArrowDown', 4) // letters, letters, digits, Space/Delete/Clear, then the results
-    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('#tvsg')), 'Down from the keys goes into the results')
+    assert.equal(await page.evaluate(() => !!document.querySelector('[data-act="sys"]') || /TV keyboard/.test(document.body.textContent ?? '')), false, 'no "TV keyboard" button')
+    // The keyboard is down the left of the screen, the results to its right: Right from the end of a row of keys goes into them.
+    const geo = await page.evaluate(() => { const k = document.querySelector('.tvs-kb')!.getBoundingClientRect(), g = document.querySelector('#tvsg')!.getBoundingClientRect(); return { kRight: k.right, gLeft: g.left, w: innerWidth } })
+    assert.ok(geo.kRight <= geo.gLeft && geo.kRight < geo.w * 0.4, `keyboard on the left, results on the right: ${JSON.stringify(geo)}`)
+    await press(page, 'ArrowDown', 1) // down a row of keys: stays on the keyboard
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.tvs-kb')), 'Down stays on the keyboard')
+    await press(page, 'ArrowRight', 4) // to the last key of the row
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.tvs-kb')), 'still on the keys at the end of a row')
+    await press(page, 'ArrowRight', 1)
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('#tvsg')), 'Right from the keys goes into the results')
+    await press(page, 'ArrowLeft', 1)
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.tvs-kb')), 'and Left comes back to the keys')
   } finally { await page.close() }
 })

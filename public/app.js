@@ -272,7 +272,7 @@ function renderTop() {
   top.hidden = false
   const typed = keepSearch ? $('#q') : null, typedAt = typed ? [typed.value, typed.selectionStart, typed.selectionEnd] : null
   keepSearch = false
-  top.innerHTML = `<a class="brand" href="#/" aria-label="Flix home">${I.logo}<span>Flix</span></a>
+  top.innerHTML = `<a class="brand" href="#/" aria-label="Flix home" tabindex="-1">${I.logo}<span>Flix</span></a>
     ${isTv ? `<a class="search tvsearch" id="tvs" href="#/search" aria-label="Search shows">${I.search}<span>Search shows</span></a>` : ''}
     <form class="search" id="sf" role="search"${isTv ? ' hidden' : ''}>${I.search}<input id="q" type="search" placeholder="Search shows" aria-label="Search shows" autocomplete="off" enterkeyhint="search"></form>
     <div class="hact"><button class="avatar has-art" id="av" aria-label="Account menu" aria-haspopup="true">${avMark(me.avatar, me.name)}</button></div>`
@@ -963,6 +963,46 @@ async function homeView(q, local = false) {
    parameters, as YouTube's player API asks, so a WebView or proxy that drops the header still names the site. */
 const ytIdentity = () => ({ origin: location.origin, widget_referrer: location.origin + '/' })
 /**
+ * The TV app's trailer: an ordinary <video> on Flix's own copy of the trailer's MP4 (/api/trailer/:id/video, see
+ * src/ytdirect.ts), dressed in the few calls of YouTube's player API that the trailer code uses, so everything else --
+ * the sound swelling in, the loop before the end, the reveal once it has really played -- is the same code for both.
+ * YouTube's embedded player never once showed a moving picture inside the television's WebView, while episodes, which are
+ * plain video from Flix, always have. `host` is the placeholder it takes the place of.
+ */
+function videoTrailer(host, src, { onReady, onStateChange, onError } = {}) {
+  const v = document.createElement('video')
+  v.className = 'pv-vid'
+  v.muted = true; v.defaultMuted = true; v.playsInline = true; v.autoplay = true; v.preload = 'auto'
+  v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('tabindex', '-1'); v.setAttribute('aria-hidden', 'true')
+  v.disablePictureInPicture = true
+  let state = -1, dead = false
+  const api = {
+    getPlayerState: () => state,
+    getCurrentTime: () => v.currentTime,
+    getDuration: () => (Number.isFinite(v.duration) ? v.duration : 0),
+    getVideoLoadedFraction: () => { try { return v.duration ? v.buffered.end(v.buffered.length - 1) / v.duration : 0 } catch { return 0 } },
+    getPlaybackQuality: () => (v.videoHeight ? `${v.videoHeight}p` : null),
+    seekTo: (t) => { try { v.currentTime = t } catch { /* not ready */ } },
+    playVideo: () => { v.play()?.catch?.(() => {}) },
+    pauseVideo: () => v.pause(),
+    mute: () => { v.muted = true }, unMute: () => { v.muted = false }, isMuted: () => v.muted,
+    setVolume: (x) => { v.volume = Math.max(0, Math.min(1, Number(x) / 100 || 0)) }, getVolume: () => Math.round(v.volume * 100),
+    loadVideoById: () => {},
+    getIframe: () => v,
+    destroy: () => { dead = true; try { v.pause(); v.removeAttribute('src'); v.load() } catch { /* gone */ } v.remove() },
+  }
+  const set = (x) => { if (dead || state === x) return; state = x; onStateChange?.({ data: x, target: api }) }
+  v.addEventListener('playing', () => set(1))
+  v.addEventListener('waiting', () => { if (state === 1) set(3) })
+  v.addEventListener('pause', () => { if (!v.ended) set(2) })
+  v.addEventListener('ended', () => set(0))
+  v.addEventListener('error', () => { if (!dead) onError?.({ data: `video:${v.error?.code ?? '?'}`, target: api }) })
+  v.src = src
+  host.replaceWith(v)
+  queueMicrotask(() => { if (!dead) onReady?.({ target: api }) })
+  return api
+}
+/**
  * Calls `done` once the player has really been playing for most of a second. Even with controls=0, YouTube draws its big
  * play/pause mark over the first moments of a muted autoplay (and its spinner while that first frame buffers), so a picture
  * revealed the instant it reports "playing" flashes that mark. Waiting until the clock has moved on is what keeps the home
@@ -1088,7 +1128,7 @@ function heroTrailer(hero, seriesId) {
     let ids
     try { ids = (await api(`/api/trailer/${seriesId}`)).ids } catch { return }
     if (dead || !ids?.length) return
-    try { await ytApi() } catch { return }
+    if (!isTv) try { await ytApi() } catch { return }
     if (dead || player || (isTv && aside)) return
     box = document.createElement('div'); box.className = 'hero-tr'; box.setAttribute('aria-hidden', 'true')
     box.innerHTML = '<div id="htp"></div>'
@@ -1099,9 +1139,23 @@ function heroTrailer(hero, seriesId) {
     let n = 0
     cur = ids[0]
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; player.loadVideoById({ videoId: ids[n] }) } else gone() }
-    player = new YT.Player('htp', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
+    // On the television, Flix's own copy of the trailer (videoTrailer) first, and YouTube's player only if that cannot play.
+    let viaDirect = false
+    const toYouTube = async () => {
+      if (!viaDirect || dead) return
+      viaDirect = false
+      sound?.cancel(); sound = null
+      try { player?.destroy?.() } catch { /* gone */ }
+      player = null
+      if (!box?.isConnected) return
+      const ph = document.createElement('div'); ph.id = 'htp'; box.prepend(ph)
+      try { await ytApi() } catch { return gone() }
+      if (!dead && box?.isConnected) youTube()
+    }
+    const youTube = () => { player = new YT.Player('htp', { videoId: cur, host: 'https://www.youtube-nocookie.com',
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
-      events: {
+      events }) }
+    const events = {
         // The iframe is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
         onReady: (e) => { e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } if (wanted()) e.target.playVideo() },
         // Only a picture that is really moving is shown; the still stays up through buffering and any error.
@@ -1112,8 +1166,10 @@ function heroTrailer(hero, seriesId) {
           if (e.data === 1) { if (shown) fade(true); else settling ??= ytSettled(player, () => last, () => { settling = null; clearTimeout(watch); watch = null; if (dead) return; shown = true; trailerStarted(); fade(true); if (wanted()) sound?.up() }) }
           else if (e.data === 0) { fade(false); setTimeout(() => !dead && gone(), 1200) }
         },
-        onError: (e) => { say(e?.data); next() },
-      } })
+        onError: (e) => { if (viaDirect) return toYouTube(); say(e?.data); next() },
+      }
+    if (isTv) { viaDirect = true; player = videoTrailer($('#htp', box), `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events) }
+    else youTube()
     // Off screen, its sound eases out and it stops: nothing plays under the rows, and it picks up (sound swelling back in)
     // when the billboard is back.
     io?.disconnect(); document.removeEventListener('visibilitychange', onVis) // started again after a row's trailer (a television)
@@ -1199,6 +1255,12 @@ function tilePreviews() {
   /** Set by prepare once its player exists: called when the hold completes, to open the card (see prepare). */
   let arm = null
   const noTrailer = new Set()
+  /** Where the page was when the hold began: the trailer is put away if the page really scrolls away from it. */
+  let scrollAt = 0
+  /** The box said it cannot hand the TV a trailer of its own (no yt-dlp, or YouTube refused it): YouTube's player for the rest of this visit. */
+  let directRefused = false
+  /** Shows the box has been asked to get a trailer ready for (the TV only; see /api/trailer/:id/prep). */
+  const prepped = new Set()
   /** How long the picture takes to go before the card snaps back: a beat, so the video is never seen squeezed. */
   const PREVIEW_OUT_MS = 140
   const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
@@ -1307,7 +1369,20 @@ function tilePreviews() {
     for (const h of ['https://www.youtube-nocookie.com', 'https://i.ytimg.com']) { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = h; l.crossOrigin = ''; document.head.append(l) }
     ytApi().catch(() => { warmed = false })
   }
-  document.addEventListener('focusin', (e) => { const t = e.target.closest?.('#app .tile'); if (t) warm(t) })
+  // Not on every press: holding an arrow key through a rail used to ask the server for each poster it passed, in the middle
+  // of the very frames that draw the highlight moving. Only a show the highlight stays on for a moment is warmed.
+  let warmT = 0, prepT = 0
+  document.addEventListener('focusin', (e) => {
+    const t = e.target.closest?.('#app .tile'); clearTimeout(warmT); clearTimeout(prepT)
+    if (!t) return
+    warmT = setTimeout(() => { if (document.activeElement === t) warm(t) }, 350)
+    // On the television, a show the highlight rests on has its trailer fetched ahead by the box, so a hold plays at once.
+    if (isTv) prepT = setTimeout(() => {
+      const id = idOf(t)
+      if (document.activeElement !== t || !id || prepped.has(id) || directRefused || noTrailer.has(id) || !onHome() || blocked()) return
+      prepped.add(id); api(`/api/trailer/${id}/prep`).catch(() => {})
+    }, 900)
+  })
   document.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') { const t = e.target.closest?.('#app .tile'); if (t) warm(t) } }, { passive: true })
   /** A hold begins: the poster sinks in and the light gathers while the trailer loads under it; when the hold completes,
       `commit` is called and the card opens. */
@@ -1316,7 +1391,7 @@ function tilePreviews() {
     close()
     if (!holdable(t)) return false
     warm(t)
-    tile = t
+    tile = t; scrollAt = scrollY
     const id = idOf(t), mine = ++seq
     stepAside(true)
     sink(t)
@@ -1371,7 +1446,10 @@ function tilePreviews() {
     try { ids = await trailerIdsOf(id) } catch { previewNote('ids', id); return quit() }
     if (mine !== seq) return
     if (!ids?.length) { noTrailer.add(id); previewNote('none', id); return quit() }
-    try { await ytApi() } catch { previewNote('script', id); return quit() }
+    // The television plays Flix's own copy of the trailer (videoTrailer); YouTube's player is only its fallback, so its
+    // script is not waited for here.
+    const direct = isTv && !directRefused
+    if (!direct) { try { await ytApi() } catch { previewNote('script', id); return quit() } }
     if (mine !== seq || !t.isConnected) return
     const poster = $('.poster', t)
     if (!poster) return quit()
@@ -1404,8 +1482,10 @@ function tilePreviews() {
     let n = 0, cur = ids[0], last = null, said = false, grownAt = 0
     /** moving: YouTube has said it is playing. ready: it has played long enough to be shown. committed: the hold completed. */
     let moving = false, ready = false, committed = false
-    /** The card opens out: once the hold has completed and the picture is moving, whichever comes last. */
-    const growNow = () => { if (grownAt || !committed || !moving) return; grownAt = Date.now(); if (!float) grow(t) }
+    /** The card opens out: once the hold has completed and the picture is moving, whichever comes last. On a television it
+        opens the moment the hold completes, the light still going round it, so the hold visibly did something while the
+        trailer finishes loading -- the picture fades in over the opened card as soon as it is moving. */
+    const growNow = () => { if (grownAt || !committed || (!moving && !isTv)) return; grownAt = Date.now(); if (!float) grow(t) }
     /** It leaps out of the poster: the card starts exactly over the poster, small, and springs to the middle of the screen
         (and snaps back into it on the way out). Measured where it already lies, waiting. */
     const leap = () => {
@@ -1456,29 +1536,53 @@ function tilePreviews() {
     const commitNow = () => {
       if (mine !== seq || committed) return
       committed = true; arm = null
-      giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); close() } }, PREVIEW_GIVE_UP_MS)
+      giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); close() } }, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
       if (float) leap()
       growNow(); reveal()
     }
     arm = commitNow
     if (opened === t) commitNow() // the hold completed while this was still loading
-    player = new YT.Player('pvt', { videoId: ids[0], host: 'https://www.youtube-nocookie.com',
-      playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
-      events: {
-        // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
-        onReady: (e) => { e.target.mute(); if (mine === seq) sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
-        // Playing: the card opens out now, and the picture is revealed once it has played for a moment, so YouTube's
-        // play/pause mark never shows (see ytSettled). Ended: back to the start. Paused by something else: put away.
-        onStateChange: (e) => {
-          last = e.data
-          if (mine !== seq) return
-          if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
-          if (e.data === 1) { moving = true; growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live) }
-          else if (e.data === 0) { if (playing) again(); else close() }
-          else if (e.data === 2 && playing) close()
-        },
-        onError: (e) => { say(e?.data); next() },
-      } })
+    const events = {
+      // The player is never somewhere the remote can land: keys sent into it would stop reaching Flix's own navigation.
+      onReady: (e) => { e.target.mute(); if (mine === seq) sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } try { e.target.playVideo() } catch { /* not ready */ } },
+      // Playing: the card opens out now, and the picture is revealed once it has played for a moment, so YouTube's
+      // play/pause mark never shows (see ytSettled). Ended: back to the start. Paused by something else: put away.
+      onStateChange: (e) => {
+        last = e.data
+        if (mine !== seq) return
+        if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
+        if (e.data === 1) { moving = true; clearTimeout(directWait); if (viaDirect) previewNote('direct-ok', id); growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live) }
+        else if (e.data === 0) { if (playing) again(); else close() }
+        else if (e.data === 2 && playing) close()
+      },
+      onError: (e) => { if (viaDirect) return toYouTube(String(e?.data ?? 'error')); say(e?.data); next() },
+    }
+    const youTube = () => {
+      player = new YT.Player('pvt', { videoId: cur, host: 'https://www.youtube-nocookie.com',
+        playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+        events })
+    }
+    let viaDirect = false, directWait = null
+    /** Flix's own copy could not be played (none to be had, or it never started): YouTube's player takes its place. */
+    const toYouTube = async (why) => {
+      if (!viaDirect || mine !== seq) return
+      viaDirect = false; clearTimeout(directWait)
+      previewNote('direct-fail', id, { reason: String(why).slice(0, 60) })
+      if (why === 'video:4') directRefused = true // the box has no yt-dlp, or YouTube will not hand it over: stop asking this visit
+      sound?.cancel(); sound = null
+      try { player?.destroy?.() } catch { /* gone */ }
+      player = null; last = null; moving = false
+      if (!myStage.isConnected) return
+      const ph = document.createElement('span'); ph.id = 'pvt'; myStage.prepend(ph)
+      try { await ytApi() } catch { previewNote('script', id); return quit() }
+      if (mine === seq && myStage.isConnected) youTube()
+    }
+    if (direct) {
+      viaDirect = true
+      player = videoTrailer($('#pvt', myStage), `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events)
+      // Nothing moving after this long (the box is still asking YouTube, or the TV cannot decode it): YouTube's player instead.
+      directWait = setTimeout(() => toYouTube('slow'), 12000)
+    } else youTube()
   }
   const tileOf = (e) => e.target?.closest?.('#app .tile')
   /** Inside the open trailer: its tile, or the card it lifted out into. */
@@ -1592,13 +1696,20 @@ function tilePreviews() {
     abandon()
     if (t.isConnected) t.click()
   }, true)
-  // The highlight moving to anything else is going somewhere else, too.
-  document.addEventListener('focusin', (e) => { if ((opened || press) && e.target !== (opened ?? press?.t)) { endPress(); close() } })
+  // The highlight moving to anything else is going somewhere else, too -- but not the player itself taking focus as it
+  // loads (a WebView can hand an iframe or a video the focus): that is put back on the show, and the trailer carries on.
+  document.addEventListener('focusin', (e) => {
+    const mine = opened ?? press?.t
+    if (!mine || e.target === mine) return
+    if (e.target?.closest?.('.pv-stage, .pv-float')) { mine.focus({ preventScroll: true }); return }
+    endPress(); close()
+  })
 
   previewBack = () => { if (!opened && !stage) return false; endPress(); close(); return true }
   addEventListener('wheel', () => { if (opened || stage) close() }, { passive: true })
   // Only once there is a player: moving the remote's highlight to another row scrolls the page.
-  addEventListener('scroll', () => { if (stage && !stage._wrap) close() }, { passive: true })
+  // A scroll of a few pixels is not one (a television nudges the page as the highlight settles): only a real move away.
+  addEventListener('scroll', () => { if (stage && !stage._wrap && Math.abs(scrollY - scrollAt) > 60) close() }, { passive: true })
   addEventListener('hashchange', () => { endPress(); close(); hideHint() })
   document.addEventListener('visibilitychange', () => { if (document.hidden) { endPress(); close() } })
 }
@@ -2061,8 +2172,7 @@ function addressHint() {
  * did just by pressing Up from the first row -- and then a remote typing one letter at a time into it. Here the keyboard is on the
  * page: letters in rows you walk across with the arrow keys, a press of OK types one and the highlight stays put so the next
  * is one press away, and the shows that match appear underneath as you type. Down from the keys goes to the results.
- * A real keyboard (a TV with a keyboard remote) types into it as well, and "TV keyboard" brings up the system one for anyone
- * who prefers it (or wants to talk, where it has a microphone).
+ * A real keyboard (a TV with a keyboard remote) types into it as well.
  */
 /**
  * Every show in one Discover genre, as a grid that loads the next page as it is scrolled to (or as a remote moves down to
@@ -2115,22 +2225,25 @@ async function genreView(genre) {
 
 function searchTvView() {
   return () => {
-    const rows = ['abcdefghijklm', 'nopqrstuvwxyz', "0123456789'-."]
-    const name = { "'": 'apostrophe', '-': 'hyphen', '.': 'period' }
-    const key = (c) => `<button type="button" class="key" data-k="${c}" aria-label="${name[c] ?? c}">${c.toUpperCase()}</button>`
+    // Laid out the way a TV streaming app's search is: the query and a compact keyboard down the left quarter of the screen,
+    // the shows that match filling the rest, so every letter typed shows its answer beside the key that typed it.
+    const keys = [...'abcdefghijklmnopqrstuvwxyz1234567890']
+    const key = (c) => `<button type="button" class="key" data-k="${c}" aria-label="${c}">${c.toUpperCase()}</button>`
     let saved = ''; try { saved = sessionStorage.getItem('flix.tvq') || '' } catch { /* no storage */ }
-    app.innerHTML = `<div class="pad page-top tvs">
-      <div class="tvs-q" aria-live="polite"><span id="tvst"></span><i class="tvs-caret" aria-hidden="true"></i><span class="dim" id="tvsph">Search shows</span></div>
-      <div class="tvs-kb" role="group" aria-label="Keyboard">
-        ${rows.map((r) => `<div class="tvs-row">${[...r].map(key).join('')}</div>`).join('')}
-        <div class="tvs-row"><button type="button" class="key wide" data-k=" " aria-label="Space">Space</button><button type="button" class="key wide" data-act="del" aria-label="Delete">Delete</button><button type="button" class="key wide" data-act="clear">Clear</button><button type="button" class="key wide" data-act="sys">TV keyboard</button></div>
-      </div>
-      <input class="field tvs-in" id="tvsin" type="search" aria-label="Search shows" autocomplete="off" enterkeyhint="search" hidden>
-      <h2 class="sec" id="tvsh">Start typing to find a show</h2><div class="grid" id="tvsg"></div></div>`
+    app.innerHTML = `<div class="tvs pad page-top">
+      <aside class="tvs-side" data-navzone="kb">
+        <div class="tvs-q" aria-live="polite"><span class="tvs-icon" aria-hidden="true">${I.search}</span><span id="tvst"></span><i class="tvs-caret" aria-hidden="true"></i><span class="dim" id="tvsph">Search</span></div>
+        <div class="tvs-kb" role="group" aria-label="Keyboard">
+          <div class="tvs-ops"><button type="button" class="key wide" data-k=" " aria-label="Space">Space</button><button type="button" class="key wide" data-act="del" aria-label="Delete">${I.back}<span>Delete</span></button></div>
+          <div class="tvs-keys">${keys.map(key).join('')}</div>
+          <div class="tvs-ops"><button type="button" class="key wide" data-act="clear">Clear</button></div>
+        </div>
+      </aside>
+      <section class="tvs-main" data-navzone="res"><h2 class="sec" id="tvsh"></h2><div class="grid tvs-grid" id="tvsg"></div></section></div>`
     let v = saved, n = 0, t1 = 0, t2 = 0
-    const txt = $('#tvst'), ph = $('#tvsph'), head = $('#tvsh'), grid = $('#tvsg'), sys = $('#tvsin')
+    const txt = $('#tvst'), ph = $('#tvsph'), head = $('#tvsh'), grid = $('#tvsg')
     const paint = (list = [], q) => {
-      head.textContent = list.length ? `${list.length} show${list.length === 1 ? '' : 's'} for “${q}”` : `No shows match “${q}”`
+      head.textContent = q ? (list.length ? `${list.length} show${list.length === 1 ? '' : 's'} for “${q}”` : `No shows match “${q}”`) : 'Recently added'
       grid.innerHTML = list.map((s, i) => tile(s, i)).join('')
     }
     const run = () => {
@@ -2138,23 +2251,22 @@ function searchTvView() {
       const q = v.trim(), mine = ++n
       try { sessionStorage.setItem('flix.tvq', v) } catch { /* no storage */ }
       txt.textContent = v; ph.hidden = !!v
-      if (!q) { grid.innerHTML = ''; head.textContent = 'Start typing to find a show'; return }
+      // Nothing typed yet: the newest shows, so the right of the screen is never empty.
+      if (!q) { t1 = setTimeout(async () => { const r = await api('/api/series?local=1').catch(() => null); if (r && mine === n) paint(r.series.slice(0, 24), '') }, 60); return }
       // What Flix already knows lands almost at once; BTN's wider answer follows once the typing pauses.
       t1 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1').catch(() => null); if (r && mine === n) paint(r.series, q) }, 150)
       if (q.length >= 2) t2 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q)).catch(() => null); if (r && mine === n) paint(r.series, q) }, 750)
     }
-    const set = (x) => { v = x.slice(0, 40); sys.value = v; run() }
+    const set = (x) => { v = x.slice(0, 40); run() }
     app.querySelectorAll('.key').forEach((b) => b.onclick = () => {
       const act = b.dataset.act
       if (act === 'del') set(v.slice(0, -1))
       else if (act === 'clear') set('')
-      else if (act === 'sys') { sys.hidden = false; sys.value = v; sys.focus() }
       else set(v + b.dataset.k)
     })
-    sys.oninput = () => set(sys.value)
     // A keyboard attached to the TV types too (and Backspace deletes); the remote's own keys are left alone.
     const onKey = (e) => {
-      if (e.altKey || e.ctrlKey || e.metaKey || /INPUT/.test(document.activeElement?.tagName)) return
+      if (e.altKey || e.ctrlKey || e.metaKey || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return
       if (/^[a-z0-9]$/i.test(e.key)) { e.preventDefault(); set(v + e.key.toLowerCase()) }
       else if (e.key === ' ') { e.preventDefault(); set(v + ' ') }
       else if (e.key === 'Backspace') { e.preventDefault(); set(v.slice(0, -1)) }
@@ -2852,7 +2964,7 @@ async function ratingStatus(el) {
   const n = (x) => Number(x).toLocaleString()
   try {
     const r = await api('/api/admin/ratings')
-    const sources = [r.omdb.configured ? `OMDb (${n(r.omdb.today)} of ${n(r.omdb.cap)} lookups used today)` : 'OMDb: no key', r.tmdb ? 'TMDB' : 'TMDB: no key', r.tvmaze ? 'TVmaze' : ''].filter(Boolean).join(' · ')
+    const sources = [r.omdb.configured ? `OMDb (${n(r.omdb.today)} of ${n(r.omdb.cap)} lookups used today${r.omdb.resumesAt ? `; it is refusing for now, asked again at ${new Date(r.omdb.resumesAt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''})` : 'OMDb: no key', r.tmdb ? 'TMDB' : 'TMDB: no key', r.tvmaze ? 'TVmaze' : ''].filter(Boolean).join(' · ')
     const pct = (a) => (r.shows ? Math.round((a / r.shows) * 100) : 0)
     el.innerHTML = `<div class="sub-h" style="margin:0">Ratings coverage</div>
       <div class="meters"><div class="meter wide${r.missingScores ? '' : ' met'}"><span><b>${n(r.scored)}</b> of ${n(r.shows)} shows have a star score (${pct(r.scored)}%)</span><div class="m"><i style="width:${pct(r.scored)}%"></i></div></div>
@@ -3326,7 +3438,8 @@ function focusStops() {
   for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= above || r.top >= innerHeight + 400) far.add(w) }
   for (const n of (document.querySelector('.pin-modal') || document.querySelector('#top > .menu:not(.out)') || document).querySelectorAll(FOCUSABLE)) { // a PIN box traps the remote: nothing behind it
     if (far.size && far.has(n.closest('.rowwrap'))) continue
-    if (n.closest('[hidden]') || n.classList.contains('arrow')) continue
+    // The logo is never a stop: it is the logo, not a button (a tap or a click on it still goes home).
+    if (n.closest('[hidden]') || n.classList.contains('arrow') || n.classList.contains('brand')) continue
     if (!(n.checkVisibility?.({ visibilityProperty: true }) ?? (n.offsetParent !== null || getComputedStyle(n).position === 'fixed'))) continue
     const r = n.getBoundingClientRect()
     if (r.width > 8 && r.height > 8 && r.bottom > above && r.top < innerHeight + 400) out.push({ el: n, r, cx: colOf(r), cy: r.top + r.height / 2 })
@@ -3362,11 +3475,26 @@ function focusRows(stops) {
     glides its cards together. */
 const GLIDE_MS = 280, GLIDE_EASE = 'cubic-bezier(.2,.8,.2,1)'
 const glides = new WeakMap()
+/**
+ * The glide moves things with the `translate` property, not `transform`, wherever the WebView has it. A rail's own children
+ * are what glide, and a season pill is a rail's child that scales up when highlighted (its transform): a glide on
+ * `transform` replaced that scale for the length of the slide, so holding Right through the seasons made every pill shrink,
+ * slide into its neighbours and pop back. `translate` adds to the scale instead of replacing it.
+ */
+const GLIDE_PROP = (() => { try { return CSS.supports('translate', '1px 0px') ? 'translate' : 'transform' } catch { return 'transform' } })()
+const glideFrame = (axis, v) => GLIDE_PROP === 'translate' ? { translate: axis === 'X' ? `${v}px 0px` : `0px ${v}px` } : { transform: `translate${axis}(${v}px)` }
 /** How far a glide still in flight has the scroller's content drawn from where it really is (0 with none). */
 function glideOffset(sc) {
   const g = glides.get(sc)
   if (!g) return 0
-  const t = getComputedStyle(g.els[0]).transform
+  const cs = getComputedStyle(g.els[0])
+  if (GLIDE_PROP === 'translate') {
+    const t = cs.translate
+    if (!t || t === 'none') return 0
+    const [x = '0', y = '0'] = t.split(/\s+/)
+    return parseFloat(g.axis === 'X' ? x : y) || 0
+  }
+  const t = cs.transform
   if (!t || t === 'none') return 0
   const m = new DOMMatrixReadOnly(t)
   return g.axis === 'X' ? m.m41 : m.m42
@@ -3384,13 +3512,13 @@ function easeScroll(box, prop, to) {
   const start = carry + (sc[prop] - from)
   const els = box === window ? [app] : [...sc.children]
   if (rmq.matches || Math.abs(start) < 2 || !els.length || !els[0].animate) return
-  const anims = els.map((el) => el.animate([{ transform: `translate${axis}(${start}px)` }, { transform: 'none' }], { duration: GLIDE_MS, easing: GLIDE_EASE }))
+  const anims = els.map((el) => el.animate([glideFrame(axis, start), glideFrame(axis, 0)], { duration: GLIDE_MS, easing: GLIDE_EASE }))
   const g = { els, anims, axis }
   glides.set(sc, g)
   anims[0].onfinish = () => { if (glides.get(sc) === g) glides.delete(sc) }
 }
 
-function revealStop(el) {
+function revealStop(el, dir = [0, 1]) {
   // Where things will be once any glide still under way has landed: a rect taken mid-glide includes its transform.
   const pageOff = isTv ? glideOffset(document.scrollingElement) : 0
   const b = el.getBoundingClientRect()
@@ -3406,16 +3534,31 @@ function revealStop(el) {
     if (dxs) { if (isTv) easeScroll(p, 'scrollLeft', p.scrollLeft + dxs); else p.scrollBy({ left: dxs, behavior: smooth() }) }
     break
   }
-  // Then the page: only when the row is near an edge, and then by enough to put it a little above the middle, with room
-  // for its title below -- rather than the least that shows the poster, which left the row jammed against the bottom
-  // with its name cut off. A short eased glide on a computer; on a television easeScroll's glide, which the graphics chip
-  // draws, because a scroll eased by script or by the browser's smooth scroll is what a TV's chip could not keep up with.
-  const edge = isTv ? Math.max(180, innerHeight * 0.2) : Math.min(140, innerHeight * 0.16)
-  if (r.top < edge || r.bottom > innerHeight - edge - 40) {
-    const want = r.top + r.height / 2 - innerHeight * 0.42
-    if (isTv) easeScroll(window, 'scrollTop', scrollY + want)
-    else scrollBy({ top: want, behavior: rmq.matches ? 'auto' : 'smooth' })
+  const glide = (y) => {
+    if (Math.abs(y - scrollY) < 2) return
+    if (isTv) easeScroll(window, 'scrollTop', y)
+    else scrollTo({ top: y, behavior: rmq.matches ? 'auto' : 'smooth' })
   }
+  // The top of the page -- the billboard's buttons, a show's Play and Download, or anything that is on screen with the
+  // page at its very top -- is shown with the page at its very top: no strip of the page left hidden above it.
+  const docTop = r.top + scrollY
+  if (el.closest('.hero, .s-hero') || docTop + r.height < innerHeight * 0.72) { glide(0); return }
+  // Then the page. Where it goes is worked out from the whole row (its heading and every poster in it), never from the one
+  // poster: posters with a second line of text, a progress bar or a badge are not all the same height, and measuring each
+  // one sent the page up and down by a few pixels on some presses of Right and not others.
+  const band = el.closest('.rowwrap, .pills, .grid > *') ?? el
+  const a = band === el ? r : (() => { const q = band.getBoundingClientRect(); return { top: q.top - pageOff, bottom: q.bottom - pageOff, height: q.height } })()
+  const barH = top?.offsetHeight || 66
+  // Left and Right stay on the row: the page never moves under them, unless the row is not wholly on screen at all.
+  if (dir[0]) {
+    if (a.top >= barH && a.bottom <= innerHeight) return
+  } else {
+    // Up and Down: only when the row is near an edge, and then by enough to put it a little above the middle, with room for
+    // its title below -- rather than the least that shows it, which left the row jammed against the bottom.
+    const edge = isTv ? Math.max(180, innerHeight * 0.2) : Math.min(140, innerHeight * 0.16)
+    if (!(a.top < edge || a.bottom > innerHeight - edge - 40)) return
+  }
+  glide(Math.max(0, scrollY + a.top + Math.min(a.height, innerHeight * 0.8) / 2 - innerHeight * 0.42))
 }
 // The column the highlight was last moved along, kept across Up and Down so a trip over a short row and back lands where
 // it started instead of drifting toward the middle. Cleared by any sideways move or by focus arriving from elsewhere.
@@ -3425,9 +3568,11 @@ addEventListener('keydown', (e) => {
   // Already handled where it happened (the PIN box closing itself on Escape): going back a page as well was a second action.
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || $('.player')) return
   const el = document.activeElement
-  const typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)
-  // Back on a remote, while the search field has the keyboard: put the keyboard away first, leave the page alone.
-  if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && typing) { el.blur(); e.preventDefault(); return }
+  // A field the highlight is only resting on (tvLock, below) is not being typed in: the arrows move on from it like anything else.
+  const typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !el.dataset?.tvLock
+  // Back on a remote, while a field has the keyboard: put the keyboard away first, leave the page alone. On a television the
+  // highlight stays on the field (locked again), so Back does not strand it on nothing.
+  if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && typing) { el.blur(); if (isTv && el.matches(TV_TEXT)) el.focus({ preventScroll: true }); e.preventDefault(); return }
   const openMenu = document.querySelector('#top > .menu:not(.out)')
   if (openMenu && (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack')) { e.preventDefault(); closeMenu(openMenu); $('#av')?.focus({ preventScroll: true }); return }
   if (document.querySelector('.pin-modal') && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return // the PIN box has its own Back
@@ -3444,7 +3589,13 @@ addEventListener('keydown', (e) => {
   if (!onThing && !isTv) return // on a computer with nothing focused, arrows keep scrolling the page
   // The top bar is its own level: it is fixed, so once the page has scrolled it sits (on screen) between the page's rows above and below,
   // and "the nearest row above" from the first rail was the search box, with the billboard's buttons skipped.
-  const stops = focusStops(), inBar = (st) => !!st.el.closest('#top')
+  const allStops = focusStops(), inBar = (st) => !!st.el.closest('#top')
+  // A page laid out in columns (search: the keyboard on the left, the results on the right) marks each column as a zone. Up
+  // and Down stay inside the zone the highlight is in -- grouped with the posters beside it, the keyboard's rows would
+  // merge into one tall row and Down would leap over them -- while Left and Right cross from one zone to the next.
+  const zoneOf = (n) => n?.closest?.('[data-navzone]') ?? null
+  const zone = onThing ? zoneOf(el) : null
+  const stops = zone ? allStops.filter((st) => inBar(st) || zoneOf(st.el) === zone) : allStops
   const topRows = focusRows(stops.filter(inBar)), bodyRows = focusRows(stops.filter((st) => !inBar(st)))
   const rows = [...topRows, ...bodyRows]
   if (!rows.length) return
@@ -3465,6 +3616,16 @@ addEventListener('keydown', (e) => {
       if (along <= 4) continue
       const score = along + Math.abs(s.cy - oy) * 0.25
       if (score < bestScore) { bestScore = score; best = s.el }
+    }
+    // The edge of a zone: across into the next one, to whatever there sits nearest the same height.
+    if (!best && zone) {
+      for (const s of allStops) {
+        if (inBar(s) || zoneOf(s.el) === zone) continue
+        const along = (s.cx - ox) * dx
+        if (along <= 4) continue
+        const score = along * 0.3 + Math.abs(s.cy - oy)
+        if (score < bestScore) { bestScore = score; best = s.el }
+      }
     }
   } else {
     // Up/Down goes to the next row in that direction -- the nearest one, not any row in the half of the page -- and takes
@@ -3500,11 +3661,43 @@ addEventListener('keydown', (e) => {
   // in the far corner it sent the next Down to the card at the far right of the first rail.
   const carried = dy && stickyX != null && stickyEl === el
   stickyX = dy ? (carried ? ox : el.closest?.('#top, .hero, .s-hero') ? null : ox) : null; stickyEl = dy && stickyX != null ? best : null
-  revealStop(best)
+  revealStop(best, dir)
   // A remote's OK on a text field has to raise the on-screen keyboard: the focus above happens inside a key event, which
   // is what lets a WebView show it, but a field that already had focus never raises it again.
   if (/^(INPUT|TEXTAREA)$/.test(best.tagName)) { try { best.setSelectionRange?.(best.value.length, best.value.length) } catch {} }
 })
+
+/*
+ * A television raises its on-screen keyboard the moment a text field is focused from a key press -- so walking down the
+ * Settings page with the remote threw the keyboard up over every field the highlight passed. On a television a field the
+ * highlight lands on is read-only (tvLock) until OK is pressed on it: then it becomes a field again and is focused afresh,
+ * inside that press, which is what brings the keyboard up. Leaving it locks it again for next time.
+ */
+const TV_TEXT = 'input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=color]):not([type=file]):not([type=hidden]), textarea'
+if (isTv) {
+  let reopening = false
+  document.addEventListener('focusin', (e) => {
+    const f = e.target
+    if (reopening || !f?.matches?.(TV_TEXT) || f.readOnly || f.disabled || f.dataset.tvTyping) return
+    f.readOnly = true; f.dataset.tvLock = '1'
+  }, true)
+  document.addEventListener('focusout', (e) => {
+    const f = e.target
+    if (reopening || !f?.dataset) return
+    delete f.dataset.tvTyping
+    // Read-only only while it has the highlight: a read-only field is skipped by a form's own checks and by script that sets it.
+    if (f.dataset.tvLock) { delete f.dataset.tvLock; f.readOnly = false }
+  }, true)
+  document.addEventListener('keydown', (e) => {
+    const f = document.activeElement
+    if (!f?.dataset?.tvLock || !(e.key === 'Enter' || e.key === 'Select' || e.keyCode === 23)) return
+    e.preventDefault(); e.stopImmediatePropagation()
+    delete f.dataset.tvLock; f.readOnly = false; f.dataset.tvTyping = '1'
+    reopening = true
+    try { f.blur(); f.focus({ preventScroll: true }) } finally { reopening = false }
+    try { f.setSelectionRange?.(f.value.length, f.value.length) } catch { /* not a text field */ }
+  }, true)
+}
 
 /* ---------- router ---------- */
 // The page the player was opened from, kept across one episode handing over to the next, so leaving the player can step
