@@ -344,12 +344,12 @@ html.tv .disc-sub { font-size: 14px; }
 @keyframes resumeIn { from { opacity: 0; translate: -50% 10px; } to { opacity: 1; translate: -50% 0; } }
 @media (max-width: 520px) { .p-resume { flex-direction: column; align-items: stretch; gap: 10px; padding: 14px; text-align: center; } .p-resume .btn { flex: 1; } }
 html.tv .p-resume { background: rgba(18,20,27,.94); }
-html.tv .p-resume .btn:focus { box-shadow: 0 0 0 3px var(--fg); }
+html.tv .p-resume .btn:focus { box-shadow: var(--tv-ring); }
 @media (prefers-reduced-motion: reduce) { .p-resume { animation: none; transition: none; } }
-/* Skip intro: a pill of the player's glass at the bottom right, where streaming services put it, above the control bar's
-   reach. It eases in a few pixels up as the title sequence starts and away again as it ends; on a television it holds the
-   remote's focus, shown by the same white ring as every other control there. */
-.p-skip { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px));
+/* Skip intro: a pill of the player's glass at the bottom left. It is only there while the control bar is away (below):
+   the bar coming back puts it out of sight, the bar going brings it back. On a television it holds the remote's focus,
+   shown by the same white ring as every other control there, so OK alone skips. */
+.p-skip { position: absolute; z-index: 6; left: var(--gutter); bottom: max(40px, calc(env(safe-area-inset-bottom, 0px) + 28px));
   display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px 12px 22px; border-radius: 999px; border: 0; cursor: pointer;
   font: inherit; font-size: 16px; font-weight: 600; letter-spacing: .01em; color: #fff;
   background: rgba(18,20,27,.62); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 10px 30px rgba(0,0,0,.45);
@@ -364,15 +364,24 @@ html.tv .p-resume .btn:focus { box-shadow: 0 0 0 3px var(--fg); }
 .p-skip.back svg { order: -1; transform: rotate(180deg); }
 .p-skip.back { padding: 12px 22px 12px 18px; }
 @keyframes skipIn { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
-html.tv .p-skip { right: 48px; transform-origin: right center; background: rgba(18,20,27,.9); font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
-html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: 0 0 0 3px var(--fg); transform: scale(1.06); outline: none; }
+html.tv .p-skip { left: 48px; bottom: 48px; transform-origin: left center; background: rgba(18,20,27,.9); font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
+html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: var(--tv-ring); transform: scale(1.06); outline: none; }
 /* The up-next box and the skip button never share the corner: the box is the credits, the button the intro. */
 @media (prefers-reduced-motion: reduce) { .p-skip { animation: none; transition: none; } }
 .p-next { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(340px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
   background: rgba(18,20,27,.82); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,.12); box-shadow: var(--shadow); animation: rise .5s var(--ease); transition: bottom .35s var(--ease); }
-/* Clear of the player's own bar. The bar is ~110px tall (10px padding, 24px seek, 4px gap, a 60px button, 12px below), so
-   the card sits over it rather than under it at 960x540 and 1280x720, and drops back into the corner while the bar is away. */
+/* Up next sits in the bottom-right corner, where the bar would be: like Skip intro it is only there while the bar is away. */
 .player.idle .p-next, .player.p-quiet .p-next { bottom: max(28px, env(safe-area-inset-bottom, 0px)); }
+html.tv .p-next { right: 48px; }
+html.car .p-skip { left: auto; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); }
+html.tv .player.p-quiet .p-next { bottom: 48px; }
+html.tv .p-next .btn:focus { box-shadow: var(--tv-ring); }
+/* Skip intro and Up next while the control bar is up, on a television or a touch screen: out of sight, so the bar is all
+   there is. A car's bar is always up, so there they stay where they were. With a mouse, moving it is what brings the bar
+   back, so the button would go the moment the pointer went for it: there it stays, lifted clear of the bar. */
+html.tv:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .2s ease, visibility 0s .2s; }
+@media (pointer: coarse) { html:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .2s ease, visibility 0s .2s; } }
+@media (pointer: fine) { html:not(.tv):not(.car) .player:not(.p-quiet):not(.idle) .p-skip { bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); } }
 /* Paused: what you are watching, centre-left over the dimmed frame -- the episode's title with its age rating beside
    it, the episode's own description under that, then the people in it. No artwork behind it: the frame itself, dimmed,
    is always right (see the paused block above). */
@@ -509,6 +518,7 @@ html.tv .player #pfull { display: none; }
 /* The button the remote or keyboard is on: solid white with dark art, impossible to miss from the sofa. Script focus() does
    not always match :focus-visible on a television, so :focus counts there. */
 .p-btn:focus-visible, html.tv .p-btn:focus { outline: 3px solid var(--accent); outline-offset: 3px; background: #fff; color: #111; opacity: 1; transform: scale(1.12); }
+html.tv .p-btn:focus { outline: none; box-shadow: var(--tv-ring); }
 .p-btn { transition: transform .12s, background .12s; }
 .p-btn.big { width: 60px; height: 60px; background: rgba(255,255,255,.15); backdrop-filter: blur(8px); }
 .p-btn.big svg { width: 30px; height: 30px; }
@@ -782,10 +792,11 @@ a.pill { display: inline-block; }
 @media (min-width: 2400px) { html { zoom: 1.75; } }
 /* No zoom on a television: the page is laid out at 1280 CSS pixels (see index.html) and the panel fits that to its own
    width, so a further zoom here only made every control a third bigger again on top of an already scaled layout. */
-html.tv :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.tv :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 /* The ring is drawn by the poster, which has the rounded corners, so it hugs the picture instead of a square box around the
    tile; the poster swells a little, and the title brightens. Transform and shadow only, so it stays smooth on a TV's GPU. */
 html.tv .tile { outline: none !important; }
+html.tv .tile:focus { box-shadow: none; } /* the poster wears the ring (below), not the whole card */
 /* Only the transform is animated, and only the highlighted poster is promoted to its own layer: a blurred shadow repainted
    on every frame, or a layer for each of two hundred posters, is what a TV's GPU cannot spare. The ring arrives with the lift. */
 html.tv .poster { transition: transform .2s var(--ease); }
@@ -800,7 +811,11 @@ html.tv .tile .tt { color: var(--dim); }
 /* A thin, bright stroke, with no glow: the glow was 8px of accent behind a 4px outline, which on a 65-inch panel read as a
    smudge rather than a selection. The stroke sits on the tile itself rather than on the poster inside it, so it encloses the
    picture and its title as one unit with no line between them, and the tile -- not the poster -- is what lifts. */
-html.tv a:focus, html.tv button:focus, html.tv [tabindex]:focus, html.tv .tile:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* One highlight on a television, wherever it is: the orange ring. On a poster it hugs the picture; on everything else it
+   stands a hair off the edge (a ring of the page's own dark first), so it reads on the orange buttons too. A shadow, so it
+   follows each thing's own corners, with a small lift where the thing has room for one. */
+:root { --tv-ring: 0 0 0 2px var(--bg), 0 0 0 5px var(--accent); }
+html.tv a:focus, html.tv button:focus, html.tv [tabindex]:focus { outline: none; box-shadow: var(--tv-ring); }
 html.tv a:focus, html.tv button:focus, html.tv [tabindex]:focus { transition: transform .15s var(--ease), background .15s, box-shadow .15s; }
 html.tv .btn:focus, html.tv .pill:focus, html.tv .icon-btn:focus { transform: scale(1.06); }
 html.tv .row-scroll { scroll-snap-type: none; }
@@ -920,7 +935,7 @@ html.tv * { cursor: none; }
 .confirm-box > b { font-size: 18px; }
 .confirm-body { display: grid; gap: 8px; font-size: 14px; line-height: 1.45; } .confirm-body p { margin: 0; }
 .confirm-box .row-form { justify-content: flex-end; }
-html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: 0 0 0 3px var(--fg); outline: none; }
+html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: var(--tv-ring); outline: none; }
 @media (max-width: 560px) {
   .fg-head { gap: 6px; padding-right: 8px; }
   .fg-toggle .tpost { width: 28px; height: 42px; }
@@ -1115,27 +1130,27 @@ svg.inl { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 /* An episode row lifts and lights up the way the pointer's hover does -- the thumbnail's play badge fills, the row slides in
    a little -- with a ring that follows its rounded corners. Transform, colour and shadow only. */
 html.tv .ep { outline: none !important; transition: transform .2s var(--ease), background .2s, box-shadow .2s, border-color .2s; }
-html.tv .ep:focus:not(:disabled) { transform: translateX(6px); background: var(--surface-2); box-shadow: 0 0 0 3px var(--fg), 0 14px 32px rgba(0,0,0,.45); border-radius: var(--radius); }
+html.tv .ep:focus:not(:disabled) { transform: translateX(6px); background: var(--surface-2); box-shadow: var(--tv-ring), 0 14px 32px rgba(0,0,0,.45); border-radius: var(--radius); }
 html.tv .ep:focus:not(:disabled) .play { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; transform: scale(1.1); }
 html.tv .ep:focus .eo { -webkit-line-clamp: 4; }
 /* Season pills: the focused one is filled, so it reads from across the room even when it is not the chosen season. */
 html.tv .pill { outline: none !important; transition: transform .15s var(--ease), background .15s, color .15s, box-shadow .15s; }
-html.tv .pill:focus { transform: scale(1.08); box-shadow: 0 0 0 3px var(--fg); color: var(--fg); }
+html.tv .pill:focus { transform: scale(1.08); box-shadow: var(--tv-ring); color: var(--fg); }
 /* Cast and the trailer button take the focus so a long cast row can be walked and scrolled, and ring the same way. */
 html.tv .actor { outline: none !important; border-radius: var(--radius); transition: transform .2s var(--ease), box-shadow .2s; }
-html.tv .actor:focus { transform: scale(1.06); box-shadow: 0 0 0 3px var(--fg); }
-html.tv .tr-play:focus { box-shadow: 0 0 0 3px var(--fg); filter: brightness(1.1); }
+html.tv .actor:focus { transform: scale(1.06); box-shadow: var(--tv-ring); }
+html.tv .tr-play:focus { box-shadow: var(--tv-ring); filter: brightness(1.1); }
 html.tv .tr-play:focus svg { transform: scale(1.12); }
-html.tv .dlb:focus { box-shadow: 0 0 0 3px var(--fg); border-radius: 999px; color: var(--fg); }
+html.tv .dlb:focus { box-shadow: var(--tv-ring); border-radius: 999px; color: var(--fg); }
 
 /* ---------- settings and downloads on a television ---------- */
-html.tv .field:focus { border-color: var(--fg); box-shadow: 0 0 0 3px var(--fg); }
-html.tv select:focus, html.tv summary:focus, html.tv .stat:focus, html.tv .tcard:focus { outline: none; box-shadow: 0 0 0 3px var(--fg); border-radius: 10px; }
+html.tv .field:focus { border-color: var(--accent); box-shadow: var(--tv-ring); }
+html.tv select:focus, html.tv summary:focus, html.tv .stat:focus, html.tv .tcard:focus { outline: none; box-shadow: var(--tv-ring); border-radius: 10px; }
 html.tv input[type="checkbox"], html.tv input[type="radio"] { width: 22px; height: 22px; accent-color: var(--accent); }
-html.tv input[type="checkbox"]:focus, html.tv input[type="radio"]:focus { outline: 3px solid var(--fg); outline-offset: 3px; }
-html.tv .snav .pill:focus { background: var(--fg); color: var(--bg); box-shadow: none; transform: scale(1.06); }
-html.tv .btn:focus { box-shadow: 0 0 0 3px var(--fg); }
-html.tv .btn.primary:focus { box-shadow: 0 0 0 3px var(--fg), 0 14px 34px color-mix(in srgb, var(--accent) 50%, transparent); }
+html.tv input[type="checkbox"]:focus, html.tv input[type="radio"]:focus { outline: 3px solid var(--accent); outline-offset: 3px; }
+html.tv .snav .pill:focus { background: var(--accent); color: #fff; box-shadow: none; transform: scale(1.06); }
+html.tv .btn:focus { box-shadow: var(--tv-ring); }
+html.tv .btn.primary:focus { box-shadow: var(--tv-ring), 0 14px 34px color-mix(in srgb, var(--accent) 50%, transparent); }
 html.tv summary { padding: 6px 4px; }
 .btn.danger { background: #c62828; border-color: transparent; color: #fff; }
 
@@ -1143,10 +1158,10 @@ html.tv summary { padding: 6px 4px; }
 html.tv .who-tile { outline: none !important; width: 170px; font-size: 20px; }
 html.tv .who-av { width: 150px; height: 150px; font-size: 64px; border-radius: 28px; }
 html.tv .who-tile:focus { color: var(--fg); }
-html.tv .who-tile:focus .who-av { transform: scale(1.12); box-shadow: 0 0 0 4px var(--fg), 0 18px 40px rgba(0,0,0,.55); }
+html.tv .who-tile:focus .who-av { transform: scale(1.12); box-shadow: var(--tv-ring), 0 18px 40px rgba(0,0,0,.55); }
 html.tv .who-grid { gap: 36px; max-width: 1100px; }
 html.tv .avpick { outline: none !important; }
-html.tv .avpick:focus { transform: scale(1.1); box-shadow: 0 0 0 3px var(--fg); }
+html.tv .avpick:focus { transform: scale(1.1); box-shadow: var(--tv-ring); }
 html.tv .auth { width: min(460px, 100%); gap: 18px; }
 html.tv .auth .field, html.tv .pform .field, html.tv .pin-box .field { font-size: 20px; padding: 16px 18px; }
 html.tv .auth .btn, html.tv .pin-box .btn { padding: 14px 20px; font-size: 18px; }
@@ -1155,15 +1170,15 @@ html.tv .pin-box input { font-size: 32px; }
 html.tv .pin-modal .btn:focus { transform: scale(1.06); }
 
 /* ---------- the top bar, menus and notices on a television ---------- */
-html.tv a.brand:focus { outline: none; box-shadow: 0 0 0 3px var(--fg); border-radius: 12px; }
-html.tv .search:focus-within { border-color: var(--fg); box-shadow: 0 0 0 3px var(--fg); }
+html.tv a.brand:focus { outline: none; box-shadow: var(--tv-ring); border-radius: 12px; }
+html.tv .search:focus-within { border-color: var(--accent); box-shadow: var(--tv-ring); }
 html.tv .search input:focus { outline: none; box-shadow: none; }
-html.tv .avatar:focus { outline: none; transform: scale(1.1); box-shadow: 0 0 0 3px var(--fg); }
-html.tv .menu a:focus, html.tv .menu button:focus { outline: none; background: var(--fg); color: var(--bg); border-radius: 8px; }
+html.tv .avatar:focus { outline: none; transform: scale(1.1); box-shadow: var(--tv-ring); }
+html.tv .menu a:focus, html.tv .menu button:focus { outline: none; background: var(--accent); color: #fff; border-radius: 8px; }
 html.tv .menu { animation: rise .2s var(--ease); }
 html.tv .menu a, html.tv .menu button { padding: 12px 14px; font-size: 17px; }
-html.tv .lp-x:focus, html.tv .hbx:focus, html.tv .lp-name:focus { outline: none; box-shadow: 0 0 0 3px var(--fg); border-radius: 8px; opacity: 1; }
-html.tv .empty .btn:focus { box-shadow: 0 0 0 3px var(--fg); }
+html.tv .lp-x:focus, html.tv .hbx:focus, html.tv .lp-name:focus { outline: none; box-shadow: var(--tv-ring); border-radius: 8px; opacity: 1; }
+html.tv .empty .btn:focus { box-shadow: var(--tv-ring); }
 
 /* ---------- the home billboard on a television ---------- */
 /* Shorter, so the first row of shows shows beneath it instead of being a scroll away; the text is set for a sofa. */
@@ -1175,17 +1190,17 @@ html.tv .hero .actions .btn { padding: 14px 26px; font-size: 18px; }
 html.tv .hero .actions .btn:focus { transform: scale(1.08); }
 
 /* ---------- the player's other controls on a television ---------- */
-html.tv .p-top .icon-btn:focus, html.tv .p-top .icon-btn:focus-visible { outline: none; background: #fff; color: #111; transform: scale(1.12); box-shadow: 0 0 0 3px var(--accent); }
+html.tv .p-top .icon-btn:focus, html.tv .p-top .icon-btn:focus-visible { outline: none; background: #fff; color: #111; transform: scale(1.12); box-shadow: var(--tv-ring); }
 html.tv .p-top .icon-btn, html.tv .p-top .icon-btn { transition: transform .12s, background .12s; }
 html.tv .p-top .icon-btn { width: 48px; height: 48px; }
-html.tv .p-more:focus { color: #fff; outline: none; box-shadow: 0 0 0 3px var(--fg); border-radius: 6px; }
+html.tv .p-more:focus { color: #fff; outline: none; box-shadow: var(--tv-ring); border-radius: 6px; }
 /* While the loading screen is up, the bar and its big grey play button (z-index above the screen's) are not drawn at all: that
    button was what flashed for a split second as the player opened. The player itself is black from its first frame, with no
    fade-in that would let the page behind (an episode's play circle) show through. */
 .player:has(#wait:not(.gone)) .p-ctl, .player:has(#wait:not(.gone)) .p-spin { opacity: 0 !important; visibility: hidden; pointer-events: none; }
-html.tv .p-wait .btn:focus, html.tv .p-wait .btn:focus-visible { outline: none; box-shadow: 0 0 0 3px #fff; transform: scale(1.06); }
+html.tv .p-wait .btn:focus, html.tv .p-wait .btn:focus-visible { outline: none; box-shadow: var(--tv-ring); transform: scale(1.06); }
 html.tv .p-ctl .p-menu .menu button, html.tv .p-top .p-menu .menu button { padding: 12px 16px; font-size: 17px; }
-html.tv .p-seek:focus-visible .p-rail, html.tv .p-seek:focus .p-rail { box-shadow: 0 0 0 3px #fff; height: 8px; }
+html.tv .p-seek:focus-visible .p-rail, html.tv .p-seek:focus .p-rail { box-shadow: var(--tv-ring); height: 8px; }
 
 
 /* ---------- search results on a television ---------- */
@@ -1197,13 +1212,13 @@ html.tv .empty .btn { margin-top: 4px; }
 html.tv .auth[data-offline] { width: min(560px, 100%); }
 html.tv .auth[data-offline] h1 { font-size: 32px; }
 html.tv .auth[data-offline] p, html.tv .auth[data-offline] .dim { font-size: 18px !important; line-height: 1.5; }
-html.tv .auth[data-offline] .btn:focus { box-shadow: 0 0 0 3px #fff; transform: scale(1.04); }
+html.tv .auth[data-offline] .btn:focus { box-shadow: var(--tv-ring); transform: scale(1.04); }
 
 /* ---------- the admin panels on a television ---------- */
 /* Everything a remote can press is big enough to see from the sofa and rings the same way as the rest of the app. */
 html.tv .person .btn, html.tv .tcard .btn, html.tv .tfoot .btn, html.tv .pact .btn, html.tv .row-form .btn { min-height: 44px; padding: 10px 18px !important; font-size: 16px; }
 html.tv .rpill { padding: 9px 16px; font-size: 15px; outline: none !important; transition: transform .15s var(--ease), box-shadow .15s; }
-html.tv .rpill:focus { transform: scale(1.08); box-shadow: 0 0 0 3px var(--fg); color: var(--fg); }
+html.tv .rpill:focus { transform: scale(1.08); box-shadow: var(--tv-ring); color: var(--fg); }
 html.tv .person { padding: 18px; }
 html.tv table { font-size: 16px; } html.tv td, html.tv th { padding: 14px 10px; }
 html.tv .tcard { padding: 20px; } html.tv .tcard:focus-within { border-color: color-mix(in srgb, var(--fg) 40%, var(--line)); }
@@ -1657,7 +1672,7 @@ html.tv .ep:focus .eo { -webkit-line-clamp: 5; }
 /* ---------- search on a television ---------- */
 .tvsearch { display: inline-flex; flex: 1; text-decoration: none; color: var(--dim); }
 .tvsearch span { font-size: 15px; }
-html.tv .tvsearch:focus { border-color: var(--fg); box-shadow: 0 0 0 3px var(--fg); color: var(--fg); }
+html.tv .tvsearch:focus { border-color: var(--accent); box-shadow: var(--tv-ring); color: var(--fg); }
 .tvs { max-width: 1180px; }
 .tvs-q { display: flex; align-items: center; gap: 4px; min-height: 64px; margin: 0 0 14px; padding: 0 22px; border-radius: 18px; font-size: 30px; font-weight: 600; letter-spacing: .01em;
   background-color: var(--glass-fill); background-image: var(--glass); box-shadow: var(--glass-edge); }
@@ -1670,7 +1685,7 @@ html.tv .tvsearch:focus { border-color: var(--fg); box-shadow: 0 0 0 3px var(--f
 .key { flex: 1 1 0; min-width: 0; height: 58px; padding: 0; border-radius: 14px; font-size: 22px; font-weight: 650; color: var(--fg); border: 1px solid var(--line);
   background-color: var(--glass-fill); background-image: var(--glass); box-shadow: var(--glass-edge); }
 .key.wide { flex: 2 1 0; font-size: 18px; }
-html.tv .key:focus { transform: scale(1.1); box-shadow: 0 0 0 3px var(--fg); background-color: var(--surface-2); transition: transform .15s var(--ease); }
+html.tv .key:focus { transform: scale(1.1); box-shadow: var(--tv-ring); background-color: var(--surface-2); transition: transform .15s var(--ease); }
 .tvs-in { margin: 12px 0 0; }
 .tvs .grid { margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .tvs-caret { animation: none; } }
@@ -1694,7 +1709,7 @@ header#top.solid { box-shadow: 0 1px 0 rgba(255,255,255,.035), 0 16px 30px -24px
    were a steady load under every press and every scroll, for a movement too slow to see from the sofa. */
 html.tv #ambient i { animation: none !important; will-change: auto; }
 /* One highlight on a television: the white ring, everywhere -- the sheet's choices, the filter chips and the download buttons too. */
-html.tv .dl-opt:focus, html.tv .fchip:focus, html.tv .dlb:focus, html.tv .rpill:focus, html.tv .preset:focus { outline: none; box-shadow: 0 0 0 3px var(--fg); }
+html.tv .dl-opt:focus, html.tv .fchip:focus, html.tv .dlb:focus, html.tv .rpill:focus, html.tv .preset:focus { outline: none; box-shadow: var(--tv-ring); }
 
 /* "Who's watching?": each person a tile of the logo's glass, their own colour glowing inside it rather than painted on, so the
    profiles still tell apart at a glance and the screen reads as Flix. A creature someone chose sits in the same glass. */
@@ -1702,7 +1717,7 @@ html.tv .dl-opt:focus, html.tv .fchip:focus, html.tv .dlb:focus, html.tv .rpill:
   background-image: radial-gradient(circle at 22% 0%, rgba(255,255,255,.26), rgba(255,255,255,0) 56%), radial-gradient(circle at 86% 100%, hsl(var(--h, 12) 82% 56% / .8), hsl(var(--h, 12) 82% 56% / 0) 70%), radial-gradient(circle at 12% 100%, hsl(calc(var(--h, 12) + 40) 75% 46% / .5), hsl(calc(var(--h, 12) + 40) 75% 46% / 0) 64%);
   box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.16), inset 0 1.5px 0 rgba(255,255,255,.34), 0 18px 40px -16px rgba(0,0,0,.85); text-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .who-av.has-art { background-image: radial-gradient(circle at 22% 0%, rgba(255,255,255,.22), rgba(255,255,255,0) 52%); background-color: color-mix(in srgb, #0b0d14 40%, transparent); }
-html.tv .who-tile:focus .who-av { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.16), 0 0 0 4px var(--fg); }
+html.tv .who-tile:focus .who-av { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.16), var(--tv-ring); }
 
 /* ---------- a television's GPU budget ----------
    A TV's WebView runs on a chip a fraction of a phone's, drawing a 1080p (or larger) surface, and it is the one device where
@@ -1718,7 +1733,13 @@ html.tv .who-tile:focus .who-av { box-shadow: inset 0 0 0 1.5px rgba(255,255,255
 html.tv, html.tv .row-scroll { scroll-behavior: auto; }
 html.tv * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 html.tv header#top { transition: background .2s; }
-html.tv header#top.solid { background: color-mix(in srgb, var(--bg) 90%, transparent); }
+/* A television has no blur behind the bar (above), so a bar that let a tenth of the page through showed the row scrolled
+   under it -- a poster's edge, the season pill -- behind the logo. Solid once scrolled, with a short fade below it so the
+   page goes under it softly rather than being cut off by a line. */
+html.tv header#top.solid { background: var(--bg); }
+html.tv header#top::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 22px; pointer-events: none; opacity: 0;
+  background: linear-gradient(to bottom, var(--bg), transparent); transition: opacity .2s; }
+html.tv header#top.solid::after { opacity: 1; }
 html.tv .btn { background: var(--surface); }
 html.tv .btn.primary { background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: none; }
 html.tv .icon-btn { background: rgba(0,0,0,.7); }
@@ -1734,9 +1755,9 @@ html.tv .wide-play, html.tv .qact, html.tv .wide-pill, html.tv .ep .thumb .play 
 html.tv .poster { box-shadow: none; will-change: auto; }
 html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { box-shadow: 0 0 0 3px var(--accent); }
 html.tv .qcard.sugg .poster { filter: none; }
-html.tv .ep:focus:not(:disabled) { box-shadow: 0 0 0 3px var(--fg); }
-html.tv .who-tile:focus .who-av { box-shadow: 0 0 0 4px var(--fg); }
-html.tv .btn.primary:focus { box-shadow: 0 0 0 3px var(--fg); }
+html.tv .ep:focus:not(:disabled) { box-shadow: var(--tv-ring); }
+html.tv .who-tile:focus .who-av { box-shadow: var(--tv-ring); }
+html.tv .btn.primary:focus { box-shadow: var(--tv-ring); }
 html.tv img.fade { transition: opacity .3s; }
 
 html.tv .bd { transform: none; transition: opacity .4s; filter: none; }
@@ -1864,11 +1885,10 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
   .row-scroll.qgrid > .qcard, .row-scroll.qgrid > .qcard.empty { width: 134px; }
   .row-scroll.qgrid > .qcard.wide { width: 246px; }
 }
-}
 
 /* Show page: episodes come first; the trailer and the cast share a line after them on a wide screen. */
-.btn-sub { font-weight: 500; opacity: .82; font-size: .86em; margin-left: 2px; }
-.btn-sub::before { content: '· '; }
+.btn-sub { font-weight: 500; opacity: .82; font-size: .86em; margin-left: -9px; } /* the button's own gap taken back: the words space it */
+.btn-sub::before { content: '\00a0·\00a0'; }
 .s-extra { margin-top: 18px; }
 @media (min-width: 1000px) { .s-extra.two { display: grid; grid-template-columns: minmax(0, 620px) minmax(0, 1fr); gap: 40px; align-items: start; } .s-extra.two .cast { flex-wrap: wrap; overflow: visible; } }
 .ep .eo { max-width: 78ch; }
@@ -2157,3 +2177,15 @@ html.tv .sp-none { font-size: 17px; }
 /* The facts are one of the three things on the first download's screen, so the rules that hid the old glass card on short or
    landscape screens (a laptop included) do not apply to it: only an empty card (hidden) is left out. */
 .p-wait:has(> .mark) .p-glass:not([hidden]) { display: grid; }
+
+/* A page drawn again with fresher answers where it stands (quietRedraw): no entrances, no fades -- it updates in place. */
+html.redraw #app *, html.redraw #app *::before, html.redraw #app *::after { animation: none !important; transition: none !important; }
+html.redraw #app .rise, html.redraw #app .reveal .tile.rise { opacity: 1 !important; transform: none !important; }
+
+/* A television's hand-over from the logo to the picture (revealWait): the layer, black and all, fades as one surface over
+   half a second, nothing inside it moving or fading on its own. */
+html.tv .p-wait.gone.tvfade { background: #000; opacity: 0; visibility: visible; transition: opacity .45s ease; will-change: opacity; }
+/* Everything in it holds still where it is (the way-out animations rest on their first, fully shown frame). */
+html.tv .p-wait.gone.tvfade *, html.tv .p-wait.gone.tvfade *::before { animation-play-state: paused !important; transition: none !important; }
+html.tv .p-wait.gone.tvfade .p-intro { opacity: 1; }
+html.tv .p-wait.gone.tvfade .mark::after { display: none; }

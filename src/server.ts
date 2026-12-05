@@ -76,6 +76,8 @@ app.setErrorHandler((err: any, req: any, reply) => {
  */
 const QUIET_4XX = new Set([401])
 const LONG_BY_DESIGN = /\/(raw|offline\/file)(\?|$)|\/api\/(events|art)\//
+/** What a page waits on before it can be drawn: these are written down from 1.5 s, since a page that takes that long is felt. */
+const PAGE_API = /^\/api\/(me|home|continue|leaving|series\/\d+|genre\/[^/?]+)(\?|$)/
 app.addHook('onSend', async (req: any, reply, payload) => {
   // The origin, and only the origin, goes out with requests to other sites: YouTube's embedded player refuses to play
   // (error 153) when no Referer arrives, and a proxy in front of Flix (Umbrel's) may otherwise set a stricter policy.
@@ -93,6 +95,7 @@ app.addHook('onResponse', async (req: any, reply) => {
   if (status >= 500) diag('http', 'request failed', { ...base, said: said ? redact(said).slice(0, 300) : undefined, ...(req.flixErr ?? {}) }, 'error')
   else if (status >= 400 && !QUIET_4XX.has(status)) diag('http', 'request refused', { ...base, said: said ? redact(said).slice(0, 300) : undefined, ...(req.flixErr ? { stack: req.flixErr.stack } : {}) }, 'warn')
   else if (ms > 8000 && !LONG_BY_DESIGN.test(url)) diag('http', 'slow request', base, 'warn')
+  else if (ms > 1500 && req.method === 'GET' && PAGE_API.test(url)) diag('http', 'slow page', base, 'info')
 })
 
 // A crash is written down before the process goes (the monitor does not change what happens next), and so is a promise
@@ -452,8 +455,9 @@ app.get('/api/home', auth, async (req) => {
   const net = netInfo()
   const all = homeRows(req.user).filter(isListed).slice(0, 1500)
   all.forEach((r) => { r.genres = genresOf(r) })
+  const byId = new Map<number, any>(all.map((r) => [r.id, r]))
   all.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id))
-  const taste = tasteOf(req.user!.id, (id) => all.find((r) => r.id === id)?.genres ?? [])
+  const taste = tasteOf(req.user!.id, (id) => byId.get(id)?.genres ?? [])
   const fresh = now() - NEW_DAYS * 86400
   const clean = ({ genres, ...r }: any) => ({ ...r, isNew: r.latest > fresh })
 
@@ -467,7 +471,9 @@ app.get('/api/home', auth, async (req) => {
   const listed = db.prepare('SELECT series_id, seen_at FROM my_list WHERE user_id = ? ORDER BY added_at DESC').all(uid) as { series_id: number; seen_at: number | null }[]
   // hasNew: something was uploaded for a show on the list since the viewer last opened its page
   // A show in Continue Watching is not shown again anywhere else on the screen.
-  const resume = new Set<number>(continueWatching(req.user!, hiddenSeries()).map((c: any) => c.seriesId))
+  // Sent with the page too (`continue`), so the home screen does not ask for the same rows again.
+  const resuming = continueWatching(req.user!, hiddenSeries())
+  const resume = new Set<number>(resuming.map((c: any) => c.seriesId))
   // A show this person has watched all the way through is not "ready to watch", whatever is still on the box: removing what was
   // seeded and watched can leave a few episodes seeding for BTN, and those used to keep the finished show in the Queue.
   // A finished show with something new in it (returningShows) is not finished any more, and is drawn below.
@@ -481,9 +487,9 @@ app.get('/api/home', auth, async (req) => {
   // Watching are drawn there instead; a downloaded show on My List is drawn here, in the top rail, rather than in the list.
   const ready = (db.prepare(`SELECT r.series_id AS id, MAX(d.added_at) AS at FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id
       WHERE d.state = 'active' AND r.series_id IS NOT NULL GROUP BY r.series_id ORDER BY at DESC`).all() as { id: number }[])
-    .filter((d) => !resume.has(d.id) && !finished.has(d.id)).map((d) => all.find((x) => x.id === d.id)).filter(Boolean).map((r) => clean(r)) as any[]
+    .filter((d) => !resume.has(d.id) && !finished.has(d.id)).map((d) => byId.get(d.id)).filter(Boolean).map((r) => clean(r)) as any[]
   const isReady = new Set<number>(ready.map((r) => r.id))
-  const myList = listed.filter((l) => !resume.has(l.series_id) && !isReady.has(l.series_id)).map((l) => { const r = all.find((x) => x.id === l.series_id); return r && { ...clean(r), hasNew: l.seen_at !== null && r.latest > l.seen_at } }).filter(Boolean) as any[]
+  const myList = listed.filter((l) => !resume.has(l.series_id) && !isReady.has(l.series_id)).map((l) => { const r = byId.get(l.series_id); return r && { ...clean(r), hasNew: l.seen_at !== null && r.latest > l.seen_at } }).filter(Boolean) as any[]
   const taken = new Set<number>([...resume, ...myList.map((r) => r.id), ...ready.map((r) => r.id)])
 
   // Shows already being watched stay out of the discovery rows: they are in Continue Watching.
@@ -492,7 +498,7 @@ app.get('/api/home', auth, async (req) => {
   // finishedShows also counts a show whose download has since been deleted, which is what keeps a cleaned-up show from
   // reappearing under Recommended.
   const returning = [...back.entries()].sort((a, b) => b[1] - a[1])
-    .map(([id]) => all.find((r) => r.id === id)).filter((r) => r && !taken.has(r.id) && !taste.hidden.has(r.id))
+    .map(([id]) => byId.get(id)).filter((r) => r && !taken.has(r.id) && !taste.hidden.has(r.id))
     .map((r) => ({ ...clean(r), hasNew: true }))
   returning.forEach((r) => taken.add(r.id))
   // The Queue's suggestions lead with what the most peers are downloading right now: seeding it is how the ratio is earned,
@@ -509,7 +515,7 @@ app.get('/api/home', auth, async (req) => {
   let because: { name: string; liked: boolean; series: any[] } | null = null
   const last = db.prepare('SELECT r.series_id AS id FROM interests i JOIN releases r ON r.torrent_id = i.torrent_id WHERE i.user_id = ? ORDER BY i.updated_at DESC LIMIT 1').get(uid) as any
   // The last show they gave a thumbs up to leads over the last one they watched.
-  const base = (taste.lastLiked != null && all.find((r) => r.id === taste.lastLiked)) || (last && all.find((r) => r.id === last.id))
+  const base = (taste.lastLiked != null && byId.get(taste.lastLiked)) || (last && byId.get(last.id))
   const likedBase = !!base && base.id === taste.lastLiked
   if (base) {
     const mine = new Set<string>(base.genres)
@@ -527,7 +533,7 @@ app.get('/api/home', auth, async (req) => {
   }
   const { hero, sections } = curateHome(pickable.filter((r) => !started.has(r.id) && !taste.hidden.has(r.id) && !finished.has(r.id)), net, taken, taste)
   const listIds = listed.map((l) => l.series_id)
-  return { hero: hero && clean(hero), listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), myList, ready, because, picked, grab, returning }
+  return { hero: hero && clean(hero), listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), continue: resuming, myList, ready, because, picked, grab, returning }
 })
 
 /** Thumbs up (1), thumbs down (-1) or clear (0) for a show. Feeds the home screen's picks. */

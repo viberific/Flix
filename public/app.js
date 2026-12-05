@@ -69,7 +69,44 @@ document.addEventListener('visibilitychange', () => { if (logPlayer) clog('visib
 // The page being too busy to answer (the "controls stuck" reports): any task over a second while an episode is open.
 try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (logPlayer && e.duration > 1000) clog('longtask', {}, { ms: Math.round(e.duration) }) }).observe({ type: 'longtask', buffered: false }) } catch { /* not this browser */ }
 
+/*
+ * Pages drawn at once from their last visit. Home and a show's page keep the answers they were last drawn from (per
+ * profile), so coming back to one draws it straight away from those, and the fresh answers -- asked for at the same time --
+ * redraw it quietly only if anything changed (see route). `pageCache` holds them as text, so nothing a page does to the
+ * objects it was handed can change what is kept. And a page's own requests start together with the sign-in check rather
+ * than after it (`ahead`): asked for once, the answer is handed to whichever call asks for that path next.
+ */
+const pageCache = new Map()
+const PAGE_CACHE_MAX = 40
+const cacheable = (p) => p === '/api/home' || p === '/api/leaving' || /^\/api\/series\/\d+$/.test(p)
+const cacheKey = (p) => (me?.id ?? '-') + ' ' + p
+/** Set while a page is being drawn from what it was last drawn from: its requests are answered from pageCache, or fail. */
+let fromCache = false
+/** The paths whose answers came back different from the ones kept for them. */
+const pageChanged = new Set()
+const ahead = new Map()
+const askAhead = (path) => { if (ahead.has(path)) return; const p = apiFetch(path); p.catch(() => {}); ahead.set(path, p) }
 async function api(path, body, method, timeoutMs) {
+  const get = !body && (!method || method === 'GET')
+  if (get && fromCache && cacheable(path)) {
+    const kept = pageCache.get(cacheKey(path))
+    if (kept == null) throw new Error('not kept')
+    return JSON.parse(kept)
+  }
+  let p
+  if (get && ahead.has(path)) { p = ahead.get(path); ahead.delete(path) } else p = apiFetch(path, body, method, timeoutMs)
+  const data = await p
+  if (get && cacheable(path)) {
+    const k = cacheKey(path), text = JSON.stringify(data)
+    if (pageCache.get(k) !== text) {
+      pageChanged.add(path)
+      pageCache.delete(k); pageCache.set(k, text)
+      if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value)
+    }
+  }
+  return data
+}
+async function apiFetch(path, body, method, timeoutMs) {
   const apiT0 = Date.now()
   let res
   if (path === '/api/diag/client' && body && !body.sid) {
@@ -809,12 +846,13 @@ function wireLeavingPrompt() {
 }
 
 async function homeView(q, local = false) {
-  const [list, cont, home, leaving] = await Promise.all([
+  const [list, home, leaving] = await Promise.all([
     q ? api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : '')) : { series: [] },
-    q ? { items: [] } : api('/api/continue'),
     q ? { hero: null, sections: [] } : api('/api/home'),
     q ? { items: [] } : api('/api/leaving').catch(() => ({ items: [] })),
   ])
+  // The rows to resume come with the home screen now; a server from before that is asked for them on their own.
+  const cont = q ? { items: [] } : home.continue ? { items: home.continue } : await api('/api/continue')
   const series = q ? list.series : []
   const featured = q ? null : home.hero // the billboard: top trending show, else the newest streaming original
   const items = cont.items
@@ -1486,6 +1524,10 @@ function tilePreviews() {
   // Captured on the document, so neither the link nor a tile's own onclick sees the click that ends a hold -- and a press of
   // the open trailer opens the show's page (a Continue Watching card would otherwise start the episode).
   document.addEventListener('click', (e) => {
+    // The WebView's own click for an OK the app has already told the page about (a WebView may turn the press into a click
+    // rather than, or as well as, a keydown and keyup): the page has acted on it already. Flix's own click, for an OK let
+    // go before the hold completed, is made from script, so it is not a trusted event and goes through.
+    if (nativeOk && e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); return }
     if (held) { held = null; e.preventDefault(); e.stopPropagation(); return }
     if (opened && opened.contains(e.target)) { e.preventDefault(); e.stopPropagation(); toShow(opened) }
   }, true)
@@ -1496,7 +1538,40 @@ function tilePreviews() {
   // The remote: OK held on a show. Its press would open the show on the way down, so that is held back, and given back on
   // the way up if it was let go before the hold completed. OK on the open trailer opens the show's page.
   const isOk = (e) => e.key === 'Enter' || e.key === 'Select' || e.keyCode === 23
+  /*
+   * The app on a television says when OK really goes down and comes up (MainActivity.dispatchKeyEvent calls __flixOk). On a
+   * Google TV a held OK showed no light and letting go opened the show, although the same page holds fine in Chromium with
+   * real key input and spatial navigation on (preview-row.test.ts): the WebView's own key events for the remote's centre
+   * button are not what the page can time a hold by. So the hold starts on the app's word, and the WebView's own OK keydown,
+   * keyup and click for that press -- however late they come -- are swallowed (nativeOk), so they neither open the show
+   * under an opened trailer nor press whatever the show's page has focused by the time they arrive.
+   */
+  let nativeOk = null
+  const focusedTile = () => { const a = document.activeElement, t = a?.closest?.('#app .tile'); return t && a === t ? t : null }
+  window.__flixOk = (down) => {
+    if (down) {
+      nativeOk = null
+      const t = focusedTile()
+      // Once a page load, whether the app's word arrived and on what: the log then says the bridge is there at all.
+      const near = t ?? document.activeElement?.closest?.('#app .tile')
+      previewNote('remote-ok', near ? idOf(near) : null, { onTile: !!t, focus: document.activeElement?.tagName ?? null, opened: !!opened })
+      if (!t) return false
+      if (opened === t) { nativeOk = {}; toShow(t); return true }
+      if (press || !holdable(t)) return false
+      nativeOk = {}
+      startPress(t, 0, 0, 'key')
+      return true
+    }
+    const mine = nativeOk
+    if (!mine) return false
+    // The WebView's own keyup may still be on its way: swallow it for a moment more, then OK is the WebView's again.
+    mine.up = true
+    setTimeout(() => { if (nativeOk === mine) nativeOk = null }, 800)
+    if (press?.via === 'key') { const t = press.t; abandon(); if (t.isConnected) t.click() } // let go before the hold completed
+    return true
+  }
   document.addEventListener('keydown', (e) => {
+    if (nativeOk && isOk(e)) { e.preventDefault(); e.stopImmediatePropagation(); return }
     const t = isOk(e) && !e.altKey && !e.ctrlKey && !e.metaKey ? e.target?.closest?.('#app .tile') : null
     if (t && e.target === t) {
       if (opened === t) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) toShow(t); return }
@@ -1510,6 +1585,7 @@ function tilePreviews() {
     if (opened || glow || stage) close()
   }, true)
   document.addEventListener('keyup', (e) => {
+    if (nativeOk && isOk(e)) { e.preventDefault(); e.stopImmediatePropagation(); return }
     if (!isOk(e) || press?.via !== 'key') return
     const t = press.t
     e.preventDefault()
@@ -1725,7 +1801,8 @@ const minsLeft = (e) => (e.position > 30 && !e.watched && e.duration ? Math.max(
 
 async function seriesView(id) {
   // Straight from the player, its last position may still be on its way: give it a moment to land (see saveProgress).
-  await progressSettled(3000)
+  // Not when drawing the page from its last visit: nothing is asked of the server then.
+  if (!fromCache) await progressSettled(3000)
   const { series, episodes, leavesAt, current: told } = await api('/api/series/' + id)
   const current = freshCurrent(id, told)
   const seasons = new Map()
@@ -1792,7 +1869,9 @@ async function seriesView(id) {
         return `<span class="dlb srv" role="button" tabindex="0" title="Download to Flix" aria-label="Download ${esc(epName(e.label))} to Flix">${I.dl}</span>`
       }
       if (canSave(e)) return `<span class="dlb" role="button" tabindex="0" title="Save to this device to watch offline" aria-label="Save to this device to watch offline">${I.phoneDl}</span>`
-      return `<span class="dlb ready" role="img" title="Ready on Flix" aria-label="Ready on Flix">${I.check}</span>`
+      // On Flix and nothing to do: the line under the title already says "Ready on Flix". A green tick of its own here sat
+      // beside (or in place of) the Watched tick, so every episode on the server looked watched.
+      return ''
     }
     // Tap a download in progress once and it asks; tap again within four seconds and it is cancelled.
     const armed = new Set()
@@ -3494,7 +3573,41 @@ function restoreView(v) {
   el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }) // the rail it sits in is brought round to it
 }
 let staleShell = false
+/** What a page asks the server for, so the asking can start with the sign-in check. A show straight from the player waits
+    for its last position to be saved first (seriesView), so it is not asked ahead. */
+function pagePaths(parts, query) {
+  if (!parts.length && !query) return ['/api/home', '/api/leaving']
+  if (parts[0] === 'series' && /^\d+$/.test(parts[1] ?? '') && !cameFrom?.startsWith('#/play/')) return ['/api/series/' + parts[1]]
+  return []
+}
+/** Home, or a show opened before, drawn at once from what it was last drawn from (see pageCache); false when it cannot be.
+    Not a show straight from the player: its Resume button would offer the episode just finished until the redraw. */
+async function drawKept(parts, query, token, arrived) {
+  if (!pagePaths(parts, query).length) return false
+  if (profiles().length > 1 && !picked()) return false
+  let render
+  fromCache = true
+  try { render = await (parts[0] === 'series' ? seriesView(parts[1]) : homeView(null)) } catch { return false } finally { fromCache = false }
+  if (token !== navToken) return false
+  await swap(render)
+  if (arrived && viewState.has(location.hash)) restoreView(viewState.get(location.hash))
+  return true
+}
+/** The fresh answers differ from the ones the page was drawn from: drawn again where it stands -- the same scroll, the same
+    highlight, and none of the entrances, so it reads as the page updating rather than loading twice. Left alone while a
+    trailer is open, a menu or a box is up: the next visit has the new answers anyway. */
+function quietRedraw(render) {
+  if (document.querySelector('.pv-stage, .pv-grow, .pin-modal, .menu:not(.out)')) return
+  const st = captureView()
+  document.documentElement.classList.add('redraw')
+  cleanup?.(); cleanup = null
+  render()
+  centerFills()
+  restoreView(st)
+  setTimeout(() => document.documentElement.classList.remove('redraw'), 900)
+}
 async function route() {
+  const routeT0 = Date.now()
   document.documentElement.classList.toggle('in-player', location.hash.startsWith('#/play/') || location.hash.startsWith('#/offplay/')) // the light behind the glass is off while an episode plays
   if (staleShell && !location.hash.startsWith('#/play/')) return location.reload()
   if (lastHash != null && !$('.player')) viewState.set(lastHash, captureView())
@@ -3513,6 +3626,15 @@ async function route() {
   lastHash = location.hash
   if (location.hash.startsWith('#/play/') && !fromHash?.startsWith('#/play/')) playerOrigin = fromHash
   const token = ++navToken
+  ahead.clear()
+  {
+    const [p, q] = location.hash.slice(1).split('?')
+    const ps = p.split('/').filter(Boolean)
+    if (me) pagePaths(ps, q).forEach(askAhead)
+  }
+  let instant = false
+  if (me && !staleShell) { const [p, q] = location.hash.slice(1).split('?'); instant = await drawKept(p.split('/').filter(Boolean), q, token, arrived) }
+  if (token !== navToken) return
   let st
   try { st = await api('/api/me', null, 'GET', 15000) } catch (e) {
     if (token !== navToken) return
@@ -3543,7 +3665,9 @@ async function route() {
   // A shared device asks who is watching each time the app is opened.
   if (profiles().length > 1 && !picked() && parts[0] !== 'play' && parts[0] !== 'offplay') { markPicked(); return swap(profilesView()) }
   // Opening a show can take a moment on the server. Show the placeholder at once rather than leave the old page up, which looks like the tap did nothing.
-  const slow = setTimeout(() => { if (token === navToken) { window.scrollTo({ top: 0, behavior: 'instant' }); app.innerHTML = skeleton(parts[0] === 'series' ? 'series' : 'home') } }, app.innerHTML.trim() ? 120 : 200)
+  const relevant = pagePaths(parts, query)
+  relevant.forEach((p) => pageChanged.delete(p))
+  const slow = instant ? null : setTimeout(() => { if (token === navToken) { window.scrollTo({ top: 0, behavior: 'instant' }); app.innerHTML = skeleton(parts[0] === 'series' ? 'series' : 'home') } }, app.innerHTML.trim() ? 120 : 200)
   try {
     let render
     if (parts[0] === 'series') render = await seriesView(parts[1])
@@ -3560,11 +3684,18 @@ async function route() {
     if (token !== navToken) return
     // Typing went on while these results were fetched: live search has already drawn (or is drawing) the newer ones.
     if (!parts.length && query && location.hash !== '#' + path + '?' + query) return
-    await swap(render)
-    if (arrived && viewState.has(location.hash) && parts[0] !== 'play') restoreView(viewState.get(location.hash))
+    if (instant) { if (relevant.some((p) => pageChanged.has(p))) quietRedraw(render) }
+    else {
+      await swap(render)
+      if (arrived && viewState.has(location.hash) && parts[0] !== 'play') restoreView(viewState.get(location.hash))
+    }
+    const took = Date.now() - routeT0
+    if (took > 1500 && !instant && parts[0] !== 'play') clog('slowpage', {}, { page: parts[0] ?? 'home', ms: took })
     if (me.is_admin && parts[0] !== 'play') healthBanner()
   } catch (e) {
     clearTimeout(slow)
+    // A page already drawn from its last visit stays up when the fresh answers fail to come (a show that has gone excepted).
+    if (instant && e.status !== 404) { clog('apierror', {}, { path: 'page refresh', said: String(e.message).slice(0, 200) }); return }
     if (token === navToken) {
       // A show that is gone (or not for this profile) will not come back on a retry: Home is the way on, said plainly and not
       // in the error colour. Anything else -- a server that did not answer, a timeout -- is worth trying again.

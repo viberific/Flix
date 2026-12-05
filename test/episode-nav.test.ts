@@ -132,7 +132,13 @@ test('a remote reaches the next-episode pill, and there is no previous-episode p
   } finally { await page.close() }
 })
 
-const seek = (page: Page, t: number) => page.evaluate((t) => { (document.querySelector('#pl video') as HTMLVideoElement).currentTime = t }, t)
+/** Jump the picture, then wait for the control bar to go of its own accord: Skip intro and Up next only show without it. */
+const seek = async (page: Page, t: number) => {
+  await page.evaluate((t) => { (document.querySelector('#pl video') as HTMLVideoElement).currentTime = t }, t)
+  await page.waitForFunction(() => document.getElementById('pl')?.classList.contains('p-quiet'), null, { timeout: 10_000 })
+}
+/** Whether this element is really on screen (not merely un-hidden). */
+const shown = (page: Page, sel: string) => page.$eval(sel, (el) => { const c = getComputedStyle(el); return !(el as HTMLElement).hidden && c.visibility !== 'hidden' && Number(c.opacity) > 0.5 })
 
 test('up next comes with the credits, but only moves on as the file runs out', { skip }, async () => {
   const page = await playing()
@@ -184,6 +190,47 @@ test('Skip intro appears over the intro, takes the remote, and one OK jumps to w
     await page.waitForFunction(() => (document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 2000 })
     assert.notEqual(await focused(page), 'pskip', 'and the focus is handed back')
   } finally { await page.close(); info = INFO }
+})
+
+test('Skip intro sits bottom left, only while the control bar is away, and an arrow brings the bar back instead', { skip }, async () => {
+  info = { ...INFO, intro: { start: 40, end: 400 } }
+  const page = await playing()
+  try {
+    await seek(page, 42)
+    await page.waitForFunction(() => !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 4000 })
+    await page.waitForTimeout(500)
+    assert.equal(await shown(page, '#pskip'), true, 'on screen with the bar away')
+    assert.equal(await focused(page), 'pskip')
+    const b = await page.$eval('#pskip', (el) => { const r = el.getBoundingClientRect(); return { left: r.left, bottom: innerHeight - r.bottom } })
+    assert.ok(b.left < 200 && b.bottom < 120, `bottom left (${JSON.stringify(b)})`)
+    // Up: the bar comes back, the button goes, and the highlight is on play/pause; the picture is not touched.
+    const t0 = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
+    await press(page, 'ArrowLeft')
+    await page.waitForTimeout(300)
+    assert.equal(await page.evaluate(() => document.getElementById('pl')!.classList.contains('p-quiet')), false, 'the bar is back')
+    assert.equal(await shown(page, '#pskip'), false, 'and Skip intro is out of sight under it')
+    assert.equal(await focused(page), 'ppp')
+    const t1 = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
+    assert.ok(t1 >= t0, `no seek back (${t0} -> ${t1})`)
+    // Left alone, the bar goes again and Skip intro is back with the remote on it.
+    await page.waitForFunction(() => document.getElementById('pl')?.classList.contains('p-quiet') && document.activeElement?.id === 'pskip', null, { timeout: 10_000 })
+    await page.waitForTimeout(400)
+    assert.equal(await shown(page, '#pskip'), true)
+  } finally { await page.close(); info = INFO }
+})
+
+test('Up next sits bottom right with Play now highlighted, only while the control bar is away', { skip }, async () => {
+  const page = await playing()
+  try {
+    await seek(page, 1210)
+    await page.waitForSelector('#pl .p-next #nn', { timeout: 5000 })
+    assert.equal(await focused(page), 'nn')
+    const b = await page.$eval('#pl .p-next', (el) => innerWidth - el.getBoundingClientRect().right)
+    assert.ok(b < 200, `right side (${b})`)
+    await press(page, 'ArrowUp')
+    await page.waitForTimeout(300)
+    assert.equal(await shown(page, '#pl .p-next'), false, 'out of sight while the bar is up')
+  } finally { await page.close() }
 })
 
 test('Skip intro goes by itself once the intro is over', { skip }, async () => {
@@ -254,7 +301,7 @@ test('a show set to always skip its intro skips it, and Watch intro brings it ba
     await seek(page, 39)
     await page.waitForFunction(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime >= 95, null, { timeout: 6000 })
     await page.waitForFunction(() => /Watch intro/.test(document.getElementById('pskip')!.textContent ?? '') && !(document.getElementById('pskip') as HTMLElement).hidden, null, { timeout: 3000 })
-    await page.click('#pskip')
+    await press(page, 'Enter')
     const t = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
     assert.ok(t >= 40 && t < 42, `back to where it began (${t})`)
     await page.waitForTimeout(1500)

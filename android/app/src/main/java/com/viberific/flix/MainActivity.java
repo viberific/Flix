@@ -321,6 +321,23 @@ public class MainActivity extends Activity {
         if (focused) immersive();
     }
 
+    /**
+     * The remote's OK, as it really goes down and comes up, told to the page (window.__flixOk) before the WebView has it.
+     * Holding OK on a show plays its trailer, and that needs the moment the button went down: on a Google TV the WebView
+     * handed the page OK's keydown only when the button was let go, so a hold looked like a tap. The key still goes on to
+     * the WebView as usual; the page swallows it when it has used the press itself.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode();
+        boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        if (ok && web != null && setup == null && fullscreenView == null) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) web.evaluateJavascript("window.__flixOk&&window.__flixOk(true)", null);
+            else if (e.getAction() == KeyEvent.ACTION_UP) web.evaluateJavascript("window.__flixOk&&window.__flixOk(false)", null);
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
     @Override
     public boolean onKeyDown(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_MENU && setup == null) { showSetup(null); return true; }
