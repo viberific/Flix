@@ -481,7 +481,18 @@ export function playView(seriesId, season, label) {
         focus (so a remote can see what it is on), which used to leave it stuck on screen after a tap on CC or a pick from
         the captions list, until the viewer left the episode and came back. */
     const dropFocus = () => { const a = document.activeElement; if (a && a !== document.body && pl.contains(a)) a.blur() }
-    const hideBar = () => { dropFocus(); pl.classList.add('p-quiet') }
+    const hideBar = () => { dropFocus(); pl.classList.add('p-quiet'); cueFocus() }
+    /** Skip intro and Up next are only on screen while the bar is away (style.css): the picture, and one thing to press. As
+        the bar goes, the one that is up takes the focus on a television, so OK alone presses it (elsewhere Play now does
+        when nothing else has it; Skip intro does not, or the space bar would skip rather than pause). Up next comes first: the credits are after the intro. */
+    function cueFocus() {
+      if (!pl.classList.contains('p-quiet') || menuOpen()) return
+      const nn = upNextBox && !upNextBox.classList.contains('out') ? upNextBox.querySelector('#nn') : null
+      const sk = $('#pskip'), to = nn || (sk && !sk.hidden && !sk.classList.contains('out') ? sk : null)
+      if (!to || to.contains(document.activeElement) || upNextBox?.contains(document.activeElement)) return
+      const a = document.activeElement
+      if (isTv || (to === nn && (!a || a === document.body || a === pl))) to.focus({ preventScroll: true })
+    }
     const showBar = () => pl.classList.remove('p-quiet')
     /** The picture is really running. Not `started`, which stays true while it is paused, and not `v.paused` alone, which is
         true of a show that has not opened yet. */
@@ -541,9 +552,28 @@ export function playView(seriesId, season, label) {
     // Every other way in: a tap anywhere on the player, a finger on the picture (which only restarts the clock -- the tap's
     // own click handler decides whether the bar shows or goes), and any key or remote press, while a list or a button has
     // the focus. This is the input the hiding is measured from; nothing the player does to itself counts.
-    pl.addEventListener('pointerdown', (e) => quietTouch(!e.target.closest?.('#vw')))
-    pl.addEventListener('touchstart', (e) => quietTouch(!e.target.closest?.('#vw')), { passive: true })
-    const onQuietKey = () => quietTouch()
+    // A tap on Skip intro or Up next is a press of it, and must not bring the bar back (which takes the button away) first.
+    const onCue = (e) => !!e.target.closest?.('#pskip, .p-next')
+    pl.addEventListener('pointerdown', (e) => quietTouch(!e.target.closest?.('#vw') && !onCue(e)))
+    pl.addEventListener('touchstart', (e) => quietTouch(!e.target.closest?.('#vw') && !onCue(e)), { passive: true })
+    // A press on Skip intro or Up next while the bar is away is a press of that button, and the bar stays away. Left and
+    // right walk Up next's two buttons. Any other arrow brings the bar back -- that is all it does -- and on a television puts
+    // the highlight on play/pause, since the button it was on goes with the bar's return.
+    const onQuietKey = (e) => {
+      const cue = pl.classList.contains('p-quiet') && e.target?.closest?.('#pskip, .p-next')
+      if (cue) {
+        const k = e.key
+        if (k === 'Enter' || k === ' ' || k === 'Select' || e.keyCode === 23) return
+        if (cue.classList.contains('p-next') && (k === 'ArrowLeft' || k === 'ArrowRight')) return
+        if (/^Arrow/.test(k)) {
+          e.preventDefault(); e.stopPropagation()
+          quietTouch(); wake()
+          if (isTv) ($('#ppp') || pl).focus?.({ preventScroll: true }); else e.target.blur()
+          return
+        }
+      }
+      quietTouch()
+    }
     document.addEventListener('keydown', onQuietKey, true)
     wake()
     // On a phone, play in landscape: fullscreen is what lets the browser lock the orientation. Needs a tap, so it is retried on the first one.
@@ -2037,7 +2067,7 @@ export function playView(seriesId, season, label) {
       const span = v && started && !holding ? skipNow.find((s) => skipShows(s, t)) ?? null : null
       // Skipped by itself (see autoSkip): the button stays six seconds as "Watch intro", then goes like any other.
       if (autoSkipped) {
-        if (Date.now() - autoSkipped.at < 6000 && !span) { if (b.hidden) { b.firstChild.textContent = 'Watch intro '; b.classList.add('back'); b.hidden = false; b.classList.remove('out') } return }
+        if (Date.now() - autoSkipped.at < 6000 && !span) { if (b.hidden) { b.firstChild.textContent = 'Watch intro '; b.classList.add('back'); b.hidden = false; b.classList.remove('out'); cueFocus() } return }
         autoSkipped = null; b.classList.remove('back')
         if (!span) { b.classList.add('out'); setTimeout(() => { if (!skipUp && !autoSkipped) b.hidden = true }, 300); skipUp = null; return }
       }
@@ -2056,8 +2086,7 @@ export function playView(seriesId, season, label) {
         b.firstChild.textContent = span.kind === 'recap' ? 'Skip recap ' : 'Skip intro '
         if (was) return // straight from the recap into the intro: same button, new words, focus kept
         b.hidden = false; b.classList.remove('out')
-        const a = document.activeElement
-        if (isTv && (!a || a === document.body || a === pl || !a.closest?.('#pctl, .p-menu, .p-next, #peps, #top'))) b.focus({ preventScroll: true })
+        cueFocus() // only while the bar is away; otherwise the moment it goes
       } else {
         const had = document.activeElement === b
         b.classList.add('out')
@@ -2175,10 +2204,9 @@ export function playView(seriesId, season, label) {
         $('#pstg').onclick = () => { autoRun = 0; q.classList.add('out'); setTimeout(() => { q.hidden = true }, 320); clog('nav', {}, { via: 'stillwatching', to: nx.label }); moving = true; report(true); location.replace(target) }
         $('#pstn').onclick = () => { q.hidden = true; closeWhy = 'still watching: stop'; leavePlayer() }
       }
-      // A remote needs something to land on, so on a television Play now takes the focus. A computer keeps what it was
-      // doing: taking the focus off the seek bar, a field being typed into or a button already pressed would drop it.
-      const a = document.activeElement
-      if (isTv || !a || a === document.body || a === pl) $('#nn').focus({ preventScroll: true })
+      // It shows once the bar is away, with Play now highlighted (cueFocus). The file having run out is no reason to keep
+      // the bar up over it.
+      if (v?.ended) hideBar(); else cueFocus()
     }
 
     function onEnded() {
