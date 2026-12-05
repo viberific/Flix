@@ -368,11 +368,11 @@ html.tv .p-skip { left: 48px; bottom: 48px; transform-origin: left center; backg
 html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: 0 0 0 3px var(--fg); transform: scale(1.06); outline: none; }
 /* The up-next box and the skip button never share the corner: the box is the credits, the button the intro. */
 @media (prefers-reduced-motion: reduce) { .p-skip { animation: none; transition: none; } }
-.p-next { position: absolute; z-index: 6; left: var(--gutter); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(340px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
+.p-next { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(340px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
   background: rgba(18,20,27,.82); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,.12); box-shadow: var(--shadow); animation: rise .5s var(--ease); transition: bottom .35s var(--ease); }
-/* Up next sits in the bottom-left corner, where the bar would be: like Skip intro it is only there while the bar is away. */
+/* Up next sits in the bottom-right corner, where the bar would be: like Skip intro it is only there while the bar is away. */
 .player.idle .p-next, .player.p-quiet .p-next { bottom: max(28px, env(safe-area-inset-bottom, 0px)); }
-html.tv .p-next { left: 48px; }
+html.tv .p-next { right: 48px; }
 html.car .p-skip { left: auto; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); }
 html.tv .player.p-quiet .p-next { bottom: 48px; }
 html.tv .p-next .btn:focus { box-shadow: 0 0 0 3px var(--fg); }

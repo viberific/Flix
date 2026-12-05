@@ -219,14 +219,14 @@ test('Skip intro sits bottom left, only while the control bar is away, and an ar
   } finally { await page.close(); info = INFO }
 })
 
-test('Up next sits bottom left with Play now highlighted, only while the control bar is away', { skip }, async () => {
+test('Up next sits bottom right with Play now highlighted, only while the control bar is away', { skip }, async () => {
   const page = await playing()
   try {
     await seek(page, 1210)
     await page.waitForSelector('#pl .p-next #nn', { timeout: 5000 })
     assert.equal(await focused(page), 'nn')
-    const b = await page.$eval('#pl .p-next', (el) => el.getBoundingClientRect().left)
-    assert.ok(b < 200, `left side (${b})`)
+    const b = await page.$eval('#pl .p-next', (el) => innerWidth - el.getBoundingClientRect().right)
+    assert.ok(b < 200, `right side (${b})`)
     await press(page, 'ArrowUp')
     await page.waitForTimeout(300)
     assert.equal(await shown(page, '#pl .p-next'), false, 'out of sight while the bar is up')
