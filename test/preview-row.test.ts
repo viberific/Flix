@@ -591,6 +591,50 @@ test('OK on the open trailer goes to the show\'s page', { skip }, async () => {
   } finally { await p.close() }
 })
 
+/** What a Google TV's WebView does with OK: nothing while it is held, then keydown and keyup together as it is let go. */
+const lateOk = (p: Page) => p.evaluate(() => {
+  for (const type of ['keydown', 'keyup']) (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent(type, { key: 'Enter', bubbles: true, cancelable: true }))
+})
+const focusFirst = (p: Page) => p.evaluate(() => { (document.querySelector('#app .row-scroll .tile[data-s="501"], #app .row-scroll .tile[href="#/series/501"]') as HTMLElement).focus() })
+
+test('the app on a TV says when OK goes down: holding it plays the trailer, and the late keys from letting go do not open the show', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await focusFirst(p)
+    assert.equal(await p.evaluate(() => (window as any).__flixOk(true)), true, 'the page took the press')
+    await p.waitForTimeout(300)
+    assert.equal(await p.evaluate(() => !!document.querySelector('#app .tile .pv-glow')), true, 'the light gathers while held')
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.evaluate(() => (window as any).__flixOk(false))
+    await lateOk(p)
+    await p.waitForTimeout(300)
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/, 'letting go leaves the trailer playing')
+    assert.equal(await p.evaluate(() => !!document.activeElement?.classList.contains('pv-live')), true)
+    // Pressed again: the show's page, and that press's own late keys press nothing on it.
+    await p.evaluate(() => (window as any).__flixOk(true))
+    await p.waitForTimeout(100)
+    await lateOk(p)
+    await p.evaluate(() => (window as any).__flixOk(false))
+    await p.waitForTimeout(400)
+    assert.match(await p.evaluate(() => location.hash), /series\/501/)
+  } finally { await p.close() }
+})
+
+test('the app on a TV: OK let go early is an ordinary press, opening the show once', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await focusFirst(p)
+    await p.evaluate(() => { (window as any).__clicks = 0; document.addEventListener('click', () => (window as any).__clicks++, true); (window as any).__flixOk(true) })
+    await p.waitForTimeout(400)
+    await lateOk(p)
+    await p.evaluate(() => (window as any).__flixOk(false))
+    await p.waitForTimeout(400)
+    assert.match(await p.evaluate(() => location.hash), /series\/501/)
+    assert.equal(await p.evaluate(() => (window as any).__clicks), 1, 'one press, one click')
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-stage, .pv-grow, .pv-live')), false, 'no trailer left')
+  } finally { await p.close() }
+})
+
 test('a mouse held on a show for two seconds opens its trailer too, and its click does not open the show', { skip }, async () => {
   const p = await page(1)
   try {
