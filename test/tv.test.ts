@@ -54,7 +54,7 @@ test('the adaptive launcher icon is scaled to a launcher\'s crop, not the web ti
 
 test('TV playback settles the wait layer only after the picture advances', () => {
   assert.match(css, /\.p-wait\.settled\s*\{\s*visibility:\s*hidden;\s*transition:\s*none;/)
-  assert.match(app, /function revealWait\(settled = false\)\s*\{[\s\S]*?if \(settled \|\| isTv\) layer\.classList\.add\('settled'\)/)
+  assert.match(app, /function revealWait\(settled = false\)\s*\{[\s\S]*?if \(isTv\) \{ layer\.classList\.add\('tvfade'\); setTimeout\(\(\) => \{ if \(alive && layer\.classList\.contains\('gone'\)\) layer\.classList\.add\('settled'\) \}, 520\) \}\s*else if \(settled\) layer\.classList\.add\('settled'\)/)
   // The picture has to be PLAYING to settle it -- not merely reported as a clock that moved on. Since the Single Ladies
   // stall the rule is a running element holding data at its playhead (public/playclock.js), so a copy plan that re-seeks
   // backwards still takes the wait screen down.
@@ -63,9 +63,28 @@ test('TV playback settles the wait layer only after the picture advances', () =>
   assert.match(app, /v\.addEventListener\('playing', firstFrame, \{ once: true \}\)/)
   assert.match(app, /if \(moving\) firstFrame\(\)/)
   assert.match(app, /const firstFrame = \(\) => \{\s*if \(started\) return/)
-  assert.match(app, /function restoreWait\(\)\s*\{[\s\S]*?remove\('gone', 'settled'\)/)
+  assert.match(app, /function restoreWait\(\)\s*\{[\s\S]*?remove\('gone', 'settled', 'tvfade'\)/)
   assert.doesNotMatch(app, /waitHideT/)
   assert.match(app, /const reveal = \(\) => \{ holding = false; revealWait\(\);/)
+})
+
+test('on a television the logo and the black fade out together, then the layer is settled', { skip: !existsSync(process.env.CHROMIUM_PATH ?? '/usr/bin/chromium') }, async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(`<html class="tv"><style>${css}</style><div id="wait" class="p-wait"><div class="mark"><span class="mark-lift">F</span></div></div></html>`)
+    await page.$eval('#wait', (el) => el.classList.add('gone', 'tvfade'))
+    await page.waitForTimeout(200)
+    const mid = await page.$eval('#wait', (el) => { const c = getComputedStyle(el); return { o: Number(c.opacity), vis: c.visibility, bg: c.backgroundColor, mark: Number(getComputedStyle(el.querySelector('.mark')!).opacity) } })
+    assert.ok(mid.o > 0.05 && mid.o < 0.95, `part-way through the fade (${mid.o})`)
+    assert.equal(mid.vis, 'visible')
+    assert.equal(mid.bg, 'rgb(0, 0, 0)', 'the black fades with the logo rather than vanishing first')
+    assert.equal(mid.mark, 1, 'the logo itself does not fade on its own')
+    await page.waitForTimeout(400)
+    assert.equal(await page.$eval('#wait', (el) => Number(getComputedStyle(el).opacity)), 0)
+    await page.$eval('#wait', (el) => el.classList.add('settled'))
+    assert.equal(await page.$eval('#wait', (el) => getComputedStyle(el).display), 'none')
+  } finally { await browser.close() }
 })
 
 test('settling cancels the delayed visibility transition in Chromium', { skip: !existsSync(process.env.CHROMIUM_PATH ?? '/usr/bin/chromium') }, async () => {
@@ -251,8 +270,11 @@ test('only transform and opacity ease on a television after a remote press', () 
 
 test('on a television the logo never animates over the picture, and a moving clock clears the spinner', () => {
   // The bloom-and-dissolve exit played over the first second of the show, exactly when the TV's chip starts the decoder,
-  // and stuttered there: on a TV the layer is settled (display: none) in the same step that reveals the picture.
-  assert.match(app, /if \(settled \|\| isTv\) layer\.classList\.add\('settled'\)/)
+  // and stuttered there. On a TV the whole layer fades as one surface instead (opacity only), with nothing inside it
+  // animating, and is settled (display: none) half a second later.
+  assert.match(app, /if \(isTv\) \{ layer\.classList\.add\('tvfade'\)/)
+  assert.match(css, /html\.tv \.p-wait\.gone\.tvfade \{ background: #000; opacity: 0; visibility: visible; transition: opacity \.45s ease;/)
+  assert.match(css, /html\.tv \.p-wait\.gone\.tvfade \*, html\.tv \.p-wait\.gone\.tvfade \*::before \{ animation-play-state: paused !important; transition: none !important; \}/)
   // A TV WebView can play at readyState 2 and never fire 'playing' or 'canplay' after a stall, so the ring is taken down
   // by the clock moving, not only by those events.
   assert.match(app, /v\.addEventListener\('timeupdate', \(\) => \{ if \(!v\.paused && !v\.seeking && spinT >= 0 && v\.currentTime > spinT\) spin\(false\)/)

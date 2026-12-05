@@ -2166,3 +2166,15 @@ html.tv .sp-none { font-size: 17px; }
 /* The facts are one of the three things on the first download's screen, so the rules that hid the old glass card on short or
    landscape screens (a laptop included) do not apply to it: only an empty card (hidden) is left out. */
 .p-wait:has(> .mark) .p-glass:not([hidden]) { display: grid; }
+
+/* A page drawn again with fresher answers where it stands (quietRedraw): no entrances, no fades -- it updates in place. */
+html.redraw #app *, html.redraw #app *::before, html.redraw #app *::after { animation: none !important; transition: none !important; }
+html.redraw #app .rise, html.redraw #app .reveal .tile.rise { opacity: 1 !important; transform: none !important; }
+
+/* A television's hand-over from the logo to the picture (revealWait): the layer, black and all, fades as one surface over
+   half a second, nothing inside it moving or fading on its own. */
+html.tv .p-wait.gone.tvfade { background: #000; opacity: 0; visibility: visible; transition: opacity .45s ease; will-change: opacity; }
+/* Everything in it holds still where it is (the way-out animations rest on their first, fully shown frame). */
+html.tv .p-wait.gone.tvfade *, html.tv .p-wait.gone.tvfade *::before { animation-play-state: paused !important; transition: none !important; }
+html.tv .p-wait.gone.tvfade .p-intro { opacity: 1; }
+html.tv .p-wait.gone.tvfade .mark::after { display: none; }

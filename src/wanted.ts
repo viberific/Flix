@@ -122,6 +122,8 @@ export async function withFileProgress<T extends EpisodeFile & { onServer: boole
   // One call for every single-file release on the page: for those the torrent's own progress IS the file's.
   const all = await qb.listAll().catch(() => [] as { hash: string; progress: number }[])
   const whole = new Map(all.map((t) => [String(t.hash).toLowerCase(), Number(t.progress ?? 0)]))
+  // Every pack on the page asked about at once (each is cached for the loop below), not one after another.
+  await Promise.all([...new Set(eps.filter((e) => e.fileIndex !== null).map((e) => rels.get(e.torrentId)).filter((r) => r?.is_pack).map((r) => r!.info_hash))].map((h) => engineFiles(h)))
   const out: (T & { fileProgress: number | null; inPack: boolean })[] = []
   for (const e of eps) {
     const rel = rels.get(e.torrentId)

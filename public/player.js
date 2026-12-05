@@ -409,11 +409,14 @@ export function playView(seriesId, season, label) {
         mk.style.setProperty('--grow', (Math.min(240, Math.max(120, Math.min(W, H) * .19)) / mk.offsetWidth).toFixed(2))
       }
       layer.classList.add('gone')
-      // On a television the logo is taken away at once rather than playing its drop over the first second of the picture:
-      // that second is when the TV's chip is starting the video decoder, so an animation there stuttered and the mark
-      // hung over a show that was already playing. The black still lifts with it in the same frame. A layer with no logo
-      // left (an error took it) simply goes.
-      if (settled || isTv) layer.classList.add('settled')
+      // On a television the logo does not play its drop over the first second of the picture: that second is when the TV's
+      // chip is starting the video decoder, so an animation there stuttered and the mark hung over a show that was already
+      // playing. Nor is it cut away in one frame, which read as the picture simply replacing it. The whole layer -- the
+      // black and the logo on it, as one surface -- fades out over half a second (an opacity the compositor does alone,
+      // nothing redrawn), and is then settled; the clock below settles it as well should the fade never finish.
+      // A layer with no logo left (an error took it) simply goes.
+      if (isTv) { layer.classList.add('tvfade'); setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, 520) }
+      else if (settled) layer.classList.add('settled')
       else if (!mk) layer.classList.add('settled')
       pl.classList.add('live') // the logo leaves the top bar with the wait screen
       // The fade-out hands the layer over to `visibility: hidden` by a delayed transition, and a TV's WebView sometimes never
@@ -421,7 +424,7 @@ export function playView(seriesId, season, label) {
       setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, 1300)
     }
     function restoreWait() {
-      $('#wait').classList.remove('gone', 'settled')
+      $('#wait').classList.remove('gone', 'settled', 'tvfade')
       pl.classList.remove('live')
     }
     // The last line of defence for the logo: whatever path put the wait screen back up (a stall, a swapped source, a missed

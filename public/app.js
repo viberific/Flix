@@ -69,7 +69,44 @@ document.addEventListener('visibilitychange', () => { if (logPlayer) clog('visib
 // The page being too busy to answer (the "controls stuck" reports): any task over a second while an episode is open.
 try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (logPlayer && e.duration > 1000) clog('longtask', {}, { ms: Math.round(e.duration) }) }).observe({ type: 'longtask', buffered: false }) } catch { /* not this browser */ }
 
+/*
+ * Pages drawn at once from their last visit. Home and a show's page keep the answers they were last drawn from (per
+ * profile), so coming back to one draws it straight away from those, and the fresh answers -- asked for at the same time --
+ * redraw it quietly only if anything changed (see route). `pageCache` holds them as text, so nothing a page does to the
+ * objects it was handed can change what is kept. And a page's own requests start together with the sign-in check rather
+ * than after it (`ahead`): asked for once, the answer is handed to whichever call asks for that path next.
+ */
+const pageCache = new Map()
+const PAGE_CACHE_MAX = 40
+const cacheable = (p) => p === '/api/home' || p === '/api/leaving' || /^\/api\/series\/\d+$/.test(p)
+const cacheKey = (p) => (me?.id ?? '-') + ' ' + p
+/** Set while a page is being drawn from what it was last drawn from: its requests are answered from pageCache, or fail. */
+let fromCache = false
+/** The paths whose answers came back different from the ones kept for them. */
+const pageChanged = new Set()
+const ahead = new Map()
+const askAhead = (path) => { if (ahead.has(path)) return; const p = apiFetch(path); p.catch(() => {}); ahead.set(path, p) }
 async function api(path, body, method, timeoutMs) {
+  const get = !body && (!method || method === 'GET')
+  if (get && fromCache && cacheable(path)) {
+    const kept = pageCache.get(cacheKey(path))
+    if (kept == null) throw new Error('not kept')
+    return JSON.parse(kept)
+  }
+  let p
+  if (get && ahead.has(path)) { p = ahead.get(path); ahead.delete(path) } else p = apiFetch(path, body, method, timeoutMs)
+  const data = await p
+  if (get && cacheable(path)) {
+    const k = cacheKey(path), text = JSON.stringify(data)
+    if (pageCache.get(k) !== text) {
+      pageChanged.add(path)
+      pageCache.delete(k); pageCache.set(k, text)
+      if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value)
+    }
+  }
+  return data
+}
+async function apiFetch(path, body, method, timeoutMs) {
   const apiT0 = Date.now()
   let res
   if (path === '/api/diag/client' && body && !body.sid) {
@@ -809,12 +846,13 @@ function wireLeavingPrompt() {
 }
 
 async function homeView(q, local = false) {
-  const [list, cont, home, leaving] = await Promise.all([
+  const [list, home, leaving] = await Promise.all([
     q ? api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : '')) : { series: [] },
-    q ? { items: [] } : api('/api/continue'),
     q ? { hero: null, sections: [] } : api('/api/home'),
     q ? { items: [] } : api('/api/leaving').catch(() => ({ items: [] })),
   ])
+  // The rows to resume come with the home screen now; a server from before that is asked for them on their own.
+  const cont = q ? { items: [] } : home.continue ? { items: home.continue } : await api('/api/continue')
   const series = q ? list.series : []
   const featured = q ? null : home.hero // the billboard: top trending show, else the newest streaming original
   const items = cont.items
@@ -1756,7 +1794,8 @@ const minsLeft = (e) => (e.position > 30 && !e.watched && e.duration ? Math.max(
 
 async function seriesView(id) {
   // Straight from the player, its last position may still be on its way: give it a moment to land (see saveProgress).
-  await progressSettled(3000)
+  // Not when drawing the page from its last visit: nothing is asked of the server then.
+  if (!fromCache) await progressSettled(3000)
   const { series, episodes, leavesAt, current: told } = await api('/api/series/' + id)
   const current = freshCurrent(id, told)
   const seasons = new Map()
@@ -3525,7 +3564,41 @@ function restoreView(v) {
   el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }) // the rail it sits in is brought round to it
 }
 let staleShell = false
+/** What a page asks the server for, so the asking can start with the sign-in check. A show straight from the player waits
+    for its last position to be saved first (seriesView), so it is not asked ahead. */
+function pagePaths(parts, query) {
+  if (!parts.length && !query) return ['/api/home', '/api/leaving']
+  if (parts[0] === 'series' && /^\d+$/.test(parts[1] ?? '') && !cameFrom?.startsWith('#/play/')) return ['/api/series/' + parts[1]]
+  return []
+}
+/** Home, or a show opened before, drawn at once from what it was last drawn from (see pageCache); false when it cannot be.
+    Not a show straight from the player: its Resume button would offer the episode just finished until the redraw. */
+async function drawKept(parts, query, token, arrived) {
+  if (!pagePaths(parts, query).length) return false
+  if (profiles().length > 1 && !picked()) return false
+  let render
+  fromCache = true
+  try { render = await (parts[0] === 'series' ? seriesView(parts[1]) : homeView(null)) } catch { return false } finally { fromCache = false }
+  if (token !== navToken) return false
+  await swap(render)
+  if (arrived && viewState.has(location.hash)) restoreView(viewState.get(location.hash))
+  return true
+}
+/** The fresh answers differ from the ones the page was drawn from: drawn again where it stands -- the same scroll, the same
+    highlight, and none of the entrances, so it reads as the page updating rather than loading twice. Left alone while a
+    trailer is open, a menu or a box is up: the next visit has the new answers anyway. */
+function quietRedraw(render) {
+  if (document.querySelector('.pv-stage, .pv-grow, .pin-modal, .menu:not(.out)')) return
+  const st = captureView()
+  document.documentElement.classList.add('redraw')
+  cleanup?.(); cleanup = null
+  render()
+  centerFills()
+  restoreView(st)
+  setTimeout(() => document.documentElement.classList.remove('redraw'), 900)
+}
 async function route() {
+  const routeT0 = Date.now()
   document.documentElement.classList.toggle('in-player', location.hash.startsWith('#/play/') || location.hash.startsWith('#/offplay/')) // the light behind the glass is off while an episode plays
   if (staleShell && !location.hash.startsWith('#/play/')) return location.reload()
   if (lastHash != null && !$('.player')) viewState.set(lastHash, captureView())
@@ -3544,6 +3617,15 @@ async function route() {
   lastHash = location.hash
   if (location.hash.startsWith('#/play/') && !fromHash?.startsWith('#/play/')) playerOrigin = fromHash
   const token = ++navToken
+  ahead.clear()
+  {
+    const [p, q] = location.hash.slice(1).split('?')
+    const ps = p.split('/').filter(Boolean)
+    if (me) pagePaths(ps, q).forEach(askAhead)
+  }
+  let instant = false
+  if (me && !staleShell) { const [p, q] = location.hash.slice(1).split('?'); instant = await drawKept(p.split('/').filter(Boolean), q, token, arrived) }
+  if (token !== navToken) return
   let st
   try { st = await api('/api/me', null, 'GET', 15000) } catch (e) {
     if (token !== navToken) return
@@ -3574,7 +3656,9 @@ async function route() {
   // A shared device asks who is watching each time the app is opened.
   if (profiles().length > 1 && !picked() && parts[0] !== 'play' && parts[0] !== 'offplay') { markPicked(); return swap(profilesView()) }
   // Opening a show can take a moment on the server. Show the placeholder at once rather than leave the old page up, which looks like the tap did nothing.
-  const slow = setTimeout(() => { if (token === navToken) { window.scrollTo({ top: 0, behavior: 'instant' }); app.innerHTML = skeleton(parts[0] === 'series' ? 'series' : 'home') } }, app.innerHTML.trim() ? 120 : 200)
+  const relevant = pagePaths(parts, query)
+  relevant.forEach((p) => pageChanged.delete(p))
+  const slow = instant ? null : setTimeout(() => { if (token === navToken) { window.scrollTo({ top: 0, behavior: 'instant' }); app.innerHTML = skeleton(parts[0] === 'series' ? 'series' : 'home') } }, app.innerHTML.trim() ? 120 : 200)
   try {
     let render
     if (parts[0] === 'series') render = await seriesView(parts[1])
@@ -3591,11 +3675,18 @@ async function route() {
     if (token !== navToken) return
     // Typing went on while these results were fetched: live search has already drawn (or is drawing) the newer ones.
     if (!parts.length && query && location.hash !== '#' + path + '?' + query) return
-    await swap(render)
-    if (arrived && viewState.has(location.hash) && parts[0] !== 'play') restoreView(viewState.get(location.hash))
+    if (instant) { if (relevant.some((p) => pageChanged.has(p))) quietRedraw(render) }
+    else {
+      await swap(render)
+      if (arrived && viewState.has(location.hash) && parts[0] !== 'play') restoreView(viewState.get(location.hash))
+    }
+    const took = Date.now() - routeT0
+    if (took > 1500 && !instant && parts[0] !== 'play') clog('slowpage', {}, { page: parts[0] ?? 'home', ms: took })
     if (me.is_admin && parts[0] !== 'play') healthBanner()
   } catch (e) {
     clearTimeout(slow)
+    // A page already drawn from its last visit stays up when the fresh answers fail to come (a show that has gone excepted).
+    if (instant && e.status !== 404) { clog('apierror', {}, { path: 'page refresh', said: String(e.message).slice(0, 200) }); return }
     if (token === navToken) {
       // A show that is gone (or not for this profile) will not come back on a retry: Home is the way on, said plainly and not
       // in the error colour. Anything else -- a server that did not answer, a timeout -- is worth trying again.
