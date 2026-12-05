@@ -647,3 +647,89 @@ test('a mouse held on a show for two seconds opens its trailer too, and its clic
     assert.doesNotMatch(await p.evaluate(() => location.hash), /series/)
   } finally { await p.close() }
 })
+
+/*
+ * The remote as Android's WebView really delivers it: real key input (not an event made up inside the page), with Blink's
+ * spatial navigation switched on -- the WebView turns it on at the first d-pad press -- and the key repeating while held.
+ * The tests above dispatch a KeyboardEvent from script, which skips everything the browser itself does with a key (its
+ * default actions, spatial navigation's own handling of Enter), and that is where a hold on the TV went wrong.
+ */
+const realOk = async (p: Page, holdMs: number) => {
+  const cdp = await p.context().newCDPSession(p)
+  const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
+  await cdp.send('Input.dispatchKeyEvent', { type: 'char', text: '\r', unmodifiedText: '\r', ...key })
+  const t0 = Date.now()
+  // Android repeats a held key after 400 ms, then every 50 ms, each one a keydown (and a char) with autoRepeat set.
+  if (holdMs > 400) {
+    await p.waitForTimeout(400)
+    while (Date.now() - t0 < holdMs) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: true, ...key })
+      await cdp.send('Input.dispatchKeyEvent', { type: 'char', autoRepeat: true, text: '\r', unmodifiedText: '\r', ...key })
+      await p.waitForTimeout(50)
+    }
+  } else await p.waitForTimeout(holdMs)
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+  await cdp.detach()
+}
+async function spatnavPage(): Promise<{ p: Page; close: () => Promise<void> }> {
+  const b = await chromium.launch({ executablePath: EXE, headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--enable-spatial-navigation'] })
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 }, userAgent: UA })
+  await p.route('https://www.youtube.com/iframe_api', (r) => r.fulfill({ contentType: 'text/javascript', body: YT_STUB }))
+  await p.addInitScript({ content: `window.__ytState = 1; window.__errs = []` })
+  await p.goto(base + '/')
+  await p.waitForFunction(() => (document.querySelector('#app') as HTMLElement | null)?.innerHTML.trim().length! > 0, null, { timeout: 20_000 })
+  await p.waitForTimeout(300)
+  await p.evaluate(() => { (document.querySelector('#app .row-scroll .tile[data-s="501"], #app .row-scroll .tile[href="#/series/501"]') as HTMLElement).focus() })
+  return { p, close: () => b.close() }
+}
+
+test('the real remote, as the WebView delivers it: OK held two and a half seconds plays the trailer and letting go does not open the show', { skip }, async () => {
+  const { p, close } = await spatnavPage()
+  try {
+    const glowSeen = p.waitForFunction(() => !!document.querySelector('#app .tile .pv-glow'), null, { timeout: 1500 })
+    const holding = realOk(p, 2600)
+    await glowSeen // the light gathers while the button is still down
+    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 12_000 })
+    await holding
+    await p.waitForTimeout(500)
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/, 'letting go leaves the trailer playing')
+    assert.equal(await p.evaluate(() => !!document.querySelector('#app .tile.pv-live')), true)
+  } finally { await close() }
+})
+
+test('the real remote: a quick OK opens the show, with no trailer', { skip }, async () => {
+  const { p, close } = await spatnavPage()
+  try {
+    await realOk(p, 120)
+    await p.waitForFunction(() => /series\/501/.test(location.hash), null, { timeout: 5000 })
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-stage, .pv-live')), false)
+  } finally { await close() }
+})
+
+test('the real remote with the app\'s word on OK (the WebView holding its keydown back to the release): the hold still plays the trailer', { skip }, async () => {
+  const { p, close } = await spatnavPage()
+  try {
+    await p.evaluate(() => (window as any).__flixOk(true))
+    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 12_000 })
+    await p.evaluate(() => (window as any).__flixOk(false))
+    await realOk(p, 30) // the WebView's own keydown and keyup, arriving only now
+    await p.waitForTimeout(500)
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/)
+    assert.equal(await p.evaluate(() => !!document.querySelector('#app .tile.pv-live')), true)
+  } finally { await close() }
+})
+
+test('the WebView turning the release of a held OK into a click of its own does not open the show under the trailer', { skip }, async () => {
+  const { p, close } = await spatnavPage()
+  try {
+    await p.evaluate(() => (window as any).__flixOk(true))
+    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 12_000 })
+    await p.evaluate(() => (window as any).__flixOk(false))
+    const b = await p.evaluate(() => { const r = document.querySelector('#app .tile.pv-live')!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
+    await p.mouse.click(b.x, b.y) // a trusted click, as the WebView's own would be
+    await p.waitForTimeout(500)
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/)
+    assert.equal(await p.evaluate(() => !!document.querySelector('#app .tile.pv-live')), true)
+  } finally { await close() }
+})

@@ -1524,6 +1524,10 @@ function tilePreviews() {
   // Captured on the document, so neither the link nor a tile's own onclick sees the click that ends a hold -- and a press of
   // the open trailer opens the show's page (a Continue Watching card would otherwise start the episode).
   document.addEventListener('click', (e) => {
+    // The WebView's own click for an OK the app has already told the page about (a WebView may turn the press into a click
+    // rather than, or as well as, a keydown and keyup): the page has acted on it already. Flix's own click, for an OK let
+    // go before the hold completed, is made from script, so it is not a trusted event and goes through.
+    if (nativeOk && e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); return }
     if (held) { held = null; e.preventDefault(); e.stopPropagation(); return }
     if (opened && opened.contains(e.target)) { e.preventDefault(); e.stopPropagation(); toShow(opened) }
   }, true)
@@ -1535,12 +1539,12 @@ function tilePreviews() {
   // the way up if it was let go before the hold completed. OK on the open trailer opens the show's page.
   const isOk = (e) => e.key === 'Enter' || e.key === 'Select' || e.keyCode === 23
   /*
-   * The app on a television says when OK really goes down and comes up (MainActivity.dispatchKeyEvent calls __flixOk). The
-   * WebView's own keydown for the remote's centre button cannot be relied on for a hold: on a Google TV it reached the page
-   * only as the button was let go, together with its keyup, so the light never gathered and letting go opened the show. So
-   * the hold starts on the app's word, and the WebView's own OK keydown and keyup for that press -- however late they come --
-   * are swallowed (nativeOk), so they neither open the show under an opened trailer nor press whatever the show's page has
-   * focused by the time they arrive.
+   * The app on a television says when OK really goes down and comes up (MainActivity.dispatchKeyEvent calls __flixOk). On a
+   * Google TV a held OK showed no light and letting go opened the show, although the same page holds fine in Chromium with
+   * real key input and spatial navigation on (preview-row.test.ts): the WebView's own key events for the remote's centre
+   * button are not what the page can time a hold by. So the hold starts on the app's word, and the WebView's own OK keydown,
+   * keyup and click for that press -- however late they come -- are swallowed (nativeOk), so they neither open the show
+   * under an opened trailer nor press whatever the show's page has focused by the time they arrive.
    */
   let nativeOk = null
   const focusedTile = () => { const a = document.activeElement, t = a?.closest?.('#app .tile'); return t && a === t ? t : null }
@@ -1548,6 +1552,9 @@ function tilePreviews() {
     if (down) {
       nativeOk = null
       const t = focusedTile()
+      // Once a page load, whether the app's word arrived and on what: the log then says the bridge is there at all.
+      const near = t ?? document.activeElement?.closest?.('#app .tile')
+      previewNote('remote-ok', near ? idOf(near) : null, { onTile: !!t, focus: document.activeElement?.tagName ?? null, opened: !!opened })
       if (!t) return false
       if (opened === t) { nativeOk = {}; toShow(t); return true }
       if (press || !holdable(t)) return false
@@ -1578,7 +1585,7 @@ function tilePreviews() {
     if (opened || glow || stage) close()
   }, true)
   document.addEventListener('keyup', (e) => {
-    if (nativeOk && isOk(e)) { e.preventDefault(); e.stopImmediatePropagation(); if (nativeOk.up) nativeOk = null; return }
+    if (nativeOk && isOk(e)) { e.preventDefault(); e.stopImmediatePropagation(); return }
     if (!isOk(e) || press?.via !== 'key') return
     const t = press.t
     e.preventDefault()
@@ -1862,7 +1869,9 @@ async function seriesView(id) {
         return `<span class="dlb srv" role="button" tabindex="0" title="Download to Flix" aria-label="Download ${esc(epName(e.label))} to Flix">${I.dl}</span>`
       }
       if (canSave(e)) return `<span class="dlb" role="button" tabindex="0" title="Save to this device to watch offline" aria-label="Save to this device to watch offline">${I.phoneDl}</span>`
-      return `<span class="dlb ready" role="img" title="Ready on Flix" aria-label="Ready on Flix">${I.check}</span>`
+      // On Flix and nothing to do: the line under the title already says "Ready on Flix". A green tick of its own here sat
+      // beside (or in place of) the Watched tick, so every episode on the server looked watched.
+      return ''
     }
     // Tap a download in progress once and it asks; tap again within four seconds and it is cancelled.
     const armed = new Set()

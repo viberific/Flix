@@ -518,6 +518,7 @@ html.tv .player #pfull { display: none; }
 /* The button the remote or keyboard is on: solid white with dark art, impossible to miss from the sofa. Script focus() does
    not always match :focus-visible on a television, so :focus counts there. */
 .p-btn:focus-visible, html.tv .p-btn:focus { outline: 3px solid var(--accent); outline-offset: 3px; background: #fff; color: #111; opacity: 1; transform: scale(1.12); }
+html.tv .p-btn:focus { outline: none; box-shadow: 0 0 0 3px #fff, 0 0 0 6px rgba(0,0,0,.35); }
 .p-btn { transition: transform .12s, background .12s; }
 .p-btn.big { width: 60px; height: 60px; background: rgba(255,255,255,.15); backdrop-filter: blur(8px); }
 .p-btn.big svg { width: 30px; height: 30px; }
@@ -791,14 +792,15 @@ a.pill { display: inline-block; }
 @media (min-width: 2400px) { html { zoom: 1.75; } }
 /* No zoom on a television: the page is laid out at 1280 CSS pixels (see index.html) and the panel fits that to its own
    width, so a further zoom here only made every control a third bigger again on top of an already scaled layout. */
-html.tv :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.tv :focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
 /* The ring is drawn by the poster, which has the rounded corners, so it hugs the picture instead of a square box around the
    tile; the poster swells a little, and the title brightens. Transform and shadow only, so it stays smooth on a TV's GPU. */
 html.tv .tile { outline: none !important; }
+html.tv .tile:focus { box-shadow: none; } /* the poster wears the ring (below), not the whole card */
 /* Only the transform is animated, and only the highlighted poster is promoted to its own layer: a blurred shadow repainted
    on every frame, or a layer for each of two hundred posters, is what a TV's GPU cannot spare. The ring arrives with the lift. */
 html.tv .poster { transition: transform .2s var(--ease); }
-html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { transform: scale(1.07); will-change: transform; box-shadow: 0 0 0 3px var(--accent), 0 18px 38px rgba(0,0,0,.6); }
+html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { transform: scale(1.07); will-change: transform; box-shadow: 0 0 0 3px var(--fg), 0 18px 38px rgba(0,0,0,.6); }
 /* A television's scrolling glides by transform (easeScroll, public/app.js): the native smooth scroll would fight it. */
 html.tv, html.tv .row-scroll { scroll-behavior: auto; }
 html.tv .tile:focus .tt { color: var(--fg); }
@@ -809,7 +811,10 @@ html.tv .tile .tt { color: var(--dim); }
 /* A thin, bright stroke, with no glow: the glow was 8px of accent behind a 4px outline, which on a 65-inch panel read as a
    smudge rather than a selection. The stroke sits on the tile itself rather than on the poster inside it, so it encloses the
    picture and its title as one unit with no line between them, and the tile -- not the poster -- is what lifts. */
-html.tv a:focus, html.tv button:focus, html.tv [tabindex]:focus, html.tv .tile:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* One highlight on a television, wherever it is: a 3px white ring hugging the thing's own corners (a shadow, so it follows
+   them), with a small lift where the thing has room for one. Controls with a ring of their own set it the same way below;
+   the orange outline this used to be sat outside their white ring, so a button wore two rings in two colours. */
+html.tv a:focus, html.tv button:focus, html.tv [tabindex]:focus { outline: none; box-shadow: 0 0 0 3px var(--fg); }
 html.tv a:focus, html.tv button:focus, html.tv [tabindex]:focus { transition: transform .15s var(--ease), background .15s, box-shadow .15s; }
 html.tv .btn:focus, html.tv .pill:focus, html.tv .icon-btn:focus { transform: scale(1.06); }
 html.tv .row-scroll { scroll-snap-type: none; }
@@ -1184,7 +1189,7 @@ html.tv .hero .actions .btn { padding: 14px 26px; font-size: 18px; }
 html.tv .hero .actions .btn:focus { transform: scale(1.08); }
 
 /* ---------- the player's other controls on a television ---------- */
-html.tv .p-top .icon-btn:focus, html.tv .p-top .icon-btn:focus-visible { outline: none; background: #fff; color: #111; transform: scale(1.12); box-shadow: 0 0 0 3px var(--accent); }
+html.tv .p-top .icon-btn:focus, html.tv .p-top .icon-btn:focus-visible { outline: none; background: #fff; color: #111; transform: scale(1.12); box-shadow: 0 0 0 3px #fff, 0 0 0 6px rgba(0,0,0,.35); }
 html.tv .p-top .icon-btn, html.tv .p-top .icon-btn { transition: transform .12s, background .12s; }
 html.tv .p-top .icon-btn { width: 48px; height: 48px; }
 html.tv .p-more:focus { color: #fff; outline: none; box-shadow: 0 0 0 3px var(--fg); border-radius: 6px; }
@@ -1727,7 +1732,13 @@ html.tv .who-tile:focus .who-av { box-shadow: inset 0 0 0 1.5px rgba(255,255,255
 html.tv, html.tv .row-scroll { scroll-behavior: auto; }
 html.tv * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 html.tv header#top { transition: background .2s; }
-html.tv header#top.solid { background: color-mix(in srgb, var(--bg) 90%, transparent); }
+/* A television has no blur behind the bar (above), so a bar that let a tenth of the page through showed the row scrolled
+   under it -- a poster's edge, the season pill -- behind the logo. Solid once scrolled, with a short fade below it so the
+   page goes under it softly rather than being cut off by a line. */
+html.tv header#top.solid { background: var(--bg); }
+html.tv header#top::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 22px; pointer-events: none; opacity: 0;
+  background: linear-gradient(to bottom, var(--bg), transparent); transition: opacity .2s; }
+html.tv header#top.solid::after { opacity: 1; }
 html.tv .btn { background: var(--surface); }
 html.tv .btn.primary { background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: none; }
 html.tv .icon-btn { background: rgba(0,0,0,.7); }
@@ -1741,7 +1752,7 @@ html.tv .p-glass { background: linear-gradient(155deg, rgba(40,44,56,.92), rgba(
 html.tv .wide-play, html.tv .qact, html.tv .wide-pill, html.tv .ep .thumb .play { background-color: rgba(10,12,16,.8); }
 
 html.tv .poster { box-shadow: none; will-change: auto; }
-html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { box-shadow: 0 0 0 3px var(--accent); }
+html.tv .tile:focus-visible .poster, html.tv .tile:focus .poster { box-shadow: 0 0 0 3px var(--fg); }
 html.tv .qcard.sugg .poster { filter: none; }
 html.tv .ep:focus:not(:disabled) { box-shadow: 0 0 0 3px var(--fg); }
 html.tv .who-tile:focus .who-av { box-shadow: 0 0 0 4px var(--fg); }
@@ -1873,11 +1884,10 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
   .row-scroll.qgrid > .qcard, .row-scroll.qgrid > .qcard.empty { width: 134px; }
   .row-scroll.qgrid > .qcard.wide { width: 246px; }
 }
-}
 
 /* Show page: episodes come first; the trailer and the cast share a line after them on a wide screen. */
-.btn-sub { font-weight: 500; opacity: .82; font-size: .86em; margin-left: 2px; }
-.btn-sub::before { content: '· '; }
+.btn-sub { font-weight: 500; opacity: .82; font-size: .86em; margin-left: -9px; } /* the button's own gap taken back: the words space it */
+.btn-sub::before { content: '\00a0·\00a0'; }
 .s-extra { margin-top: 18px; }
 @media (min-width: 1000px) { .s-extra.two { display: grid; grid-template-columns: minmax(0, 620px) minmax(0, 1fr); gap: 40px; align-items: start; } .s-extra.two .cast { flex-wrap: wrap; overflow: visible; } }
 .ep .eo { max-width: 78ch; }
