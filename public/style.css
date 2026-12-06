@@ -285,7 +285,8 @@ html.tv .disc-sub { font-size: 14px; }
 .ep .lock svg { width: 15px; height: 15px; }
 /* One line that says why nothing happened, then fades. Below the middle of the screen so it never covers a face. */
 .note-flash { position: fixed; left: 50%; bottom: max(84px, calc(env(safe-area-inset-bottom, 0px) + 72px)); transform: translateX(-50%); z-index: 60;
-  padding: 10px 18px; border-radius: 999px; background: rgba(20,22,30,.92); color: #fff; font-size: 14px; font-weight: 600;
+  width: max-content; max-width: calc(100vw - 32px); text-align: center; text-wrap: balance; /* left: 50% alone left it half the screen to wrap in */
+  padding: 10px 18px; border-radius: 20px; background: rgba(20,22,30,.92); color: #fff; font-size: 14px; font-weight: 600;
   box-shadow: 0 8px 26px rgba(0,0,0,.45); pointer-events: none; animation: noteIn .22s var(--ease-out) both; }
 .note-flash.out { animation: noteOut .38s var(--ease) both; }
 @keyframes noteIn { from { opacity: 0; transform: translate(-50%, 8px); } }
