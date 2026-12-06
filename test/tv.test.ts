@@ -164,8 +164,8 @@ test('the next episode held back for space pauses the show and asks, once per ep
   assert.match(app, /if \(wasPlaying && alive\) v\.play\(\)/, 'the show carries on afterwards')
 })
 
-test('a trailer is on screen two seconds after the press: what it needs is fetched while the show is only highlighted', () => {
-  assert.match(app, /const PREVIEW_HOLD_MS = 1300/)
+test('a trailer is on screen under two seconds after the press: what it needs is fetched while the show is only highlighted', () => {
+  assert.match(app, /const PREVIEW_HOLD_MS = 1000/)
   assert.match(app, /const PREVIEW_GROW_MS = 700/)
   assert.match(app, /if \(!id \|\| noTrailer\.has\(id\) \|\| !onHome\(\) \|\| blocked\(\)\) return/, 'only on Home, only with trailers switched on')
   // Warmed once the highlight rests on it for a moment, not on every press of a held arrow key.

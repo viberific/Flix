@@ -160,8 +160,10 @@ const AV_TONES = {
   axolotl: ['Coral', '#ffab9c', '#9c2f3c'], raccoon: ['Graphite', '#8c93a1', '#16191f'], hedgehog: ['Sand', '#ecd2a8', '#6e4f2f'],
 }
 /** A profile's mark: its chosen colour (or one from its name) with its initial on it. It fills whatever holds it. */
+/** The colour a profile is shown in: the one it chose, else the one its name gives it. */
+const avKey = (id, name) => (AV_TONES[id] ? id : AVATARS[hue(name || '?') % AVATARS.length])
 function avMark(id, name) {
-  const key = AV_TONES[id] ? id : AVATARS[hue(name || '?') % AVATARS.length]
+  const key = avKey(id, name)
   const [, a, b] = AV_TONES[key]
   const ch = [...String(name || '?').trim()][0]?.toUpperCase() || '?'
   return `<span class="avm" style="--a:${a};--b:${b}" aria-hidden="true"><span>${esc(ch)}</span></span>`
@@ -256,13 +258,13 @@ async function swap(fn) {
 function skeleton(kind) {
   const bar = (w, h = 14, k = 0, extra = '') => `<div class="skel" style="width:${w};height:${h}px;--k:${k};${extra}"></div>`
   if (kind === 'series') {
-    return `<div class="skeleton"><section class="s-hero"><div class="s-in pad"><div class="skel" style="width:200px;aspect-ratio:2/3;flex:none"></div>
+    return `<div class="skeleton"><section class="s-hero${isTv || isCar ? '' : ' has-back'}"><div class="s-in pad"><div class="skel sk-poster"></div>
       <div class="s-meta" style="flex:1;display:grid;gap:14px;align-content:end">${bar('55%', 44)}${bar('38%', 16, 1)}${bar('260px', 46, 2, 'border-radius:999px')}</div></div></section>
       <div class="pad">${bar('70ch', 14, 1, 'max-width:100%;margin-top:26px')}${bar('60ch', 14, 2, 'max-width:100%;margin-top:10px')}
       <div style="margin-top:34px;display:grid;gap:12px">${[0, 1, 2, 3, 4].map((i) => `<div class="skel" style="height:92px;--k:${i}"></div>`).join('')}</div></div></div>`
   }
-  const row = (n) => `<div class="skel" style="width:180px;height:20px;margin:26px 0 12px;--k:${n}"></div><div style="display:flex;gap:18px;overflow:hidden">${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `<div style="flex:none;width:168px"><div class="skel" style="aspect-ratio:2/3;--k:${i + n}"></div>${bar('70%', 12, i + n, 'margin-top:10px')}</div>`).join('')}</div>`
-  return `<div class="skeleton"><div class="skel" style="height:min(${isTv ? 52 : 66}vh,${isTv ? 440 : 560}px);border-radius:0;position:relative"><div class="pad" style="position:absolute;left:0;right:0;bottom:40px;display:grid;gap:14px">${bar('34%', 46, 1, 'background:rgba(255,255,255,.07)')}${bar('18%', 16, 2, 'background:rgba(255,255,255,.07)')}<div style="display:flex;gap:12px">${bar('150px', 46, 3, 'border-radius:999px;background:rgba(255,255,255,.1)')}${bar('130px', 46, 4, 'border-radius:999px;background:rgba(255,255,255,.07)')}</div></div></div><div class="pad">${row(0)}${row(2)}</div></div>`
+  const row = (n) => `<div class="skel" style="width:180px;height:20px;margin:39px 0 27px;--k:${n}"></div><div style="display:flex;gap:18px;overflow:hidden">${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `<div class="sk-tile"><div class="skel" style="aspect-ratio:2/3;--k:${i + n}"></div>${bar('70%', 12, i + n, 'margin-top:10px')}</div>`).join('')}</div>`
+  return `<div class="skeleton"><div class="skel sk-hero"><div class="pad" style="position:absolute;left:0;right:0;bottom:40px;display:grid;gap:14px">${bar('34%', 46, 1, 'background:rgba(255,255,255,.07)')}${bar('18%', 16, 2, 'background:rgba(255,255,255,.07)')}<div style="display:flex;gap:12px">${bar('150px', 46, 3, 'border-radius:999px;background:rgba(255,255,255,.1)')}${bar('130px', 46, 4, 'border-radius:999px;background:rgba(255,255,255,.07)')}</div></div></div><div class="pad">${row(0)}${row(2)}</div></div>`
 }
 
 /* ---------- top bar ---------- */
@@ -742,7 +744,7 @@ const rowOf = (items, html) => rowShell(items.map(html).join(''))
 const wideTile = (c, i) => {
   const left = c.next ? 'Up next' : `${Math.max(1, Math.ceil(((c.duration || 0) - (c.position || 0)) / 60))} min left`
   return `<button class="tile wide rise" style="--i:${Math.min(i, 12)}" data-s="${c.seriesId}" data-season="${c.season ?? ''}" data-label="${esc(c.label)}">
-  <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" src="/api/art/${c.seriesId}/banner" alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.src='${esc(c.poster)}'}">
+  <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" decoding="async" src="/api/art/${c.seriesId}/banner${isTv ? '?w=640' : ''}" alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.src='${esc(c.poster)}'}">
     <span class="wide-pill">${left}</span><span class="wide-play">${I.play}</span>${c.next ? '' : `<div class="prog"><b style="width:${pct(c.position, c.duration)}%"></b></div>`}</div>
   <div class="tt">${esc(c.series)}</div><div class="ts">${esc(epName(c.label))}</div></button>`
 }
@@ -884,7 +886,7 @@ async function homeView(q, local = false) {
     if (!q && home.returning?.length) html += `<h2 class="sec">New episodes</h2>${rowOf(home.returning, tile)}`
     const leavingRow = leaving.items.filter((l) => !lpIds.has(l.torrentId) && !inQueue.has(l.seriesId))
     if (!q && leavingRow.length) html += `<h2 class="sec">Leaving soon</h2>${rowOf(leavingRow, leavingTile)}`
-    if (!q && !queue && home.picked) html += `<h2 class="sec">Picked for you</h2>${rowOf(home.picked, tile)}`
+    if (!q && !queue && home.picked?.length) html += `<h2 class="sec">Picked for you</h2>${rowOf(home.picked, tile)}`
     if (!q && home.because && queue?.used !== 'because') html += `<h2 class="sec">Because you ${home.because.liked ? 'liked' : 'watched'} ${esc(home.because.name)}</h2>${rowOf(home.because.series, tile)}`
     if (q) {
       // Live search draws this page again with every answer. Tiles that rise in each time would flash on every letter, so
@@ -1193,19 +1195,23 @@ function heroTrailer(hero, seriesId) {
 /* ---------- press and hold a show ---------- */
 /**
  * On the home page, press and hold a show -- a finger on a phone, the remote's OK button on the TV, the mouse button on a
- * computer -- and its trailer plays about two seconds after the press began. While it is held the poster sinks in a little
+ * computer -- and its trailer plays well under two seconds after the press began. While it is held the poster sinks in a little
  * and a light gathers round its edge, and the trailer is already loading, unseen, under the poster; when the hold completes
  * it pops: on the TV and a computer the card springs open to 16:9 where it stands in its row (the tiles
  * beside it move aside), and on a phone the trailer leaps out of the poster into a card centred on the screen. Let go sooner
- * and it is an ordinary press: the show opens.
+ * and it is an ordinary press: the show opens -- but only a quick press. Once a press has clearly become a hold
+ * (PREVIEW_INTENT_MS), letting go early no longer opens the show: the hold carries on by itself and the trailer plays.
  * Once open, the trailer just plays -- no controls, nothing of YouTube's, looping rather than ending -- until it is pressed
  * again (which opens the show's page) or you go somewhere else (another show, a scroll, Back), when it snaps shut to its poster.
  * One player at a time, made only once a hold has completed. Trailers come from YouTube (the privacy-friendly nocookie host),
  * so it is the Profile page's "Play trailer previews" switch that turns them off; never in a hidden tab.
  */
-/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen two
+/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen 1.7
     seconds after the press began. */
-const PREVIEW_HOLD_MS = 1300
+const PREVIEW_HOLD_MS = 1000
+/** A press held this long is a hold, not a tap: let go after it (and before PREVIEW_HOLD_MS) and the trailer still plays,
+    rather than the show opening because the button came up a moment too soon. A tap is far quicker than this. */
+const PREVIEW_INTENT_MS = 350
 /** How far into a press it is clearly a hold and not a tap: the trailer starts loading under the poster then, so that it is
     already moving when the hold completes and the card opens in one movement instead of popping, waiting, then growing. */
 const PREVIEW_PREP_MS = 200
@@ -1231,7 +1237,7 @@ function revealGrown(t) {
   if (!row) return
   setTimeout(() => {
     if (!t.isConnected || !t.classList.contains('pv-grow')) return
-    const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 12
+    const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 48 // clear of the row's right-hand arrow
     const dx = b.right > r.right - pad ? b.right - r.right + pad : b.left < r.left + pad ? b.left - r.left - pad : 0
     if (dx) row.scrollBy({ left: dx, behavior: isTv || rmq.matches ? 'instant' : 'smooth' })
   }, PREVIEW_GROW_MS + 40)
@@ -1634,15 +1640,27 @@ function tilePreviews() {
   /** The tile whose hold has completed under a finger or the mouse: the click that letting go makes is not a press of it. */
   let held = null
   const endPress = () => { press = null }
-  /** Let go (or moved) before the hold completes: no trailer. The click that follows, if any, opens the show as usual. */
+  /** Moved, or went somewhere else, before the hold completes: no trailer. The click that follows, if any, opens the show. */
   const abandon = () => { if (press && !opened) close(); endPress() }
+  /**
+   * The button or finger comes up. A quick press is a tap: no trailer, and the show opens (true). Held past
+   * PREVIEW_INTENT_MS it was a hold let go a moment early: the hold carries on by itself to the trailer, the click that
+   * letting go makes is swallowed, and the show does not open (false).
+   */
+  const letGo = () => {
+    if (!press) return true
+    if (opened || press.released || Date.now() - press.at < PREVIEW_INTENT_MS) { abandon(); return true }
+    press.released = true
+    if (press.via !== 'key') { const t = press.t; held = t; setTimeout(() => { if (held === t) held = null }, 600) }
+    return false
+  }
   const startPress = (t, x, y, via) => {
     held = null
     if (onOpened(t)) { press = null; return } // pressing the open trailer: the click will open its page
     press = { t, x, y, via, at: Date.now() }
-    if (!charge(t, () => { if (via !== 'key') held = t; endPress() })) press = null
+    if (!charge(t, () => { if (via !== 'key' && !press?.released) held = t; endPress() })) press = null
   }
-  const moved = (x, y) => { if (press && press.via !== 'key' && Math.hypot(x - press.x, y - press.y) > 10) abandon() }
+  const moved = (x, y) => { if (press && press.via !== 'key' && !press.released && Math.hypot(x - press.x, y - press.y) > 10) abandon() }
 
   // A finger.
   document.addEventListener('touchstart', (e) => {
@@ -1651,7 +1669,7 @@ function tilePreviews() {
     else { abandon(); held = null; if (opened && !onOpened(e.target)) close() }
   }, { passive: true })
   document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (p) moved(p.clientX, p.clientY) }, { passive: true })
-  document.addEventListener('touchend', () => { if (press?.via === 'touch') abandon() }, { passive: true })
+  document.addEventListener('touchend', () => { if (press?.via === 'touch' && !press.released) letGo() }, { passive: true })
   // A real phone takes a held finger over for its own long-press (Android's is 400 ms) and cancels the touch: a finger that
   // has not moved and has been down that long is a hold, so it carries on to the trailer. A cancel that early in a touch is
   // something else (a second finger, the system) and is not a hold.
@@ -1664,7 +1682,7 @@ function tilePreviews() {
     else { abandon(); if (opened && !onOpened(e.target)) close() }
   })
   document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') moved(e.clientX, e.clientY) }, { passive: true })
-  document.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse' && press?.via === 'mouse') abandon() })
+  document.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse' && press?.via === 'mouse' && !press.released) letGo() })
   // Captured on the document, so neither the link nor a tile's own onclick sees the click that ends a hold -- and a press of
   // the open trailer opens the show's page (a Continue Watching card would otherwise start the episode).
   document.addEventListener('click', (e) => {
@@ -1711,7 +1729,7 @@ function tilePreviews() {
     // The WebView's own keyup may still be on its way: swallow it for a moment more, then OK is the WebView's again.
     mine.up = true
     setTimeout(() => { if (nativeOk === mine) nativeOk = null }, 800)
-    if (press?.via === 'key') { const t = press.t; abandon(); if (t.isConnected) t.click() } // let go before the hold completed
+    if (press?.via === 'key' && !press.released) { const t = press.t; if (letGo() && t.isConnected) t.click() } // let go before the hold completed
     return true
   }
   document.addEventListener('keydown', (e) => {
@@ -1730,11 +1748,10 @@ function tilePreviews() {
   }, true)
   document.addEventListener('keyup', (e) => {
     if (nativeOk && isOk(e)) { e.preventDefault(); e.stopImmediatePropagation(); return }
-    if (!isOk(e) || press?.via !== 'key') return
+    if (!isOk(e) || press?.via !== 'key' || press.released) return
     const t = press.t
     e.preventDefault()
-    abandon()
-    if (t.isConnected) t.click()
+    if (letGo() && t.isConnected) t.click()
   }, true)
   // The highlight moving to anything else is going somewhere else, too -- but not the player itself taking focus as it
   // loads (a WebView can hand an iframe or a video the focus): that is put back on the show, and the trailer carries on.
@@ -2009,15 +2026,15 @@ async function seriesView(id) {
         ...series.genres.slice(0, 3).map(esc),
       ].filter(Boolean).map((f) => `<span>${f}</span>`).join('')}</span></span>${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
         </div>
-      <div class="rise" style="--i:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <div class="s-acts rise" style="--i:2">
         ${hero ? `<button class="btn primary" id="hp">${I.play} ${started ? 'Resume' : 'Play'} ${esc(epShort(hero))}${minsLeft(hero) ? `<span class="btn-sub">${minsLeft(hero)} min left</span>` : ''}</button>` : `<span class="dim">Nothing is available to play right now.</span>`}
         ${me.is_admin && episodes.some((e) => e.available) ? `<button class="btn" id="sdl" title="Have Flix download this show so every episode starts instantly">${I.dl} <span>Download</span></button>` : ''}
         <span class="thumbs" role="group" aria-label="Rate this show"><button class="btn icon-thumb" id="tu" aria-label="Thumbs up" title="I like this" aria-pressed="${series.vote === 1}">${I.up}</button><button class="btn icon-thumb" id="td" aria-label="Thumbs down" title="Not for me" aria-pressed="${series.vote === -1}">${I.down}</button></span>
         </div></div></div></section>
       <div class="pad">${series.overview ? `<p class="summary">${esc(series.overview)}</p>` : ''}
       <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns"><span class="eps-sum" id="epsum"></span></span></div><div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
-      ${series.trailerId || series.cast.length ? `<div class="s-extra${series.trailerId && series.cast.length ? ' two' : ''}">${series.trailerId ? `<section><h2 class="sec">Trailer</h2><div class="trailer" id="tr"><button class="tr-play" id="trb" aria-label="Play trailer on YouTube">${series.trailerThumb ? `<img class="tr-thumb fade" src="${esc(series.trailerThumb)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}${I.play}<span>Watch trailer</span></button></div></section>` : ''}
-      ${series.cast.length ? `<section><h2 class="sec">Cast</h2><div class="cast">${series.cast.map((c) => `<div class="actor"${isTv ? ' tabindex="0"' : ''}><span class="ph" style="--h:${hue(c.name)}">${esc(c.name[0])}${c.photo ? `<img class="fade" loading="lazy" src="${esc(c.photo)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span><b>${esc(c.name)}</b><small>${esc(c.role)}</small></div>`).join('')}</div></section>` : ''}</div>` : ''}</div>`
+      ${series.trailerId || series.cast.length ? `<div class="s-extra${series.trailerId && series.cast.length ? ' two' : ''}">${series.trailerId ? `<section><h2 class="sec">Trailer</h2><div class="trailer" id="tr"><button class="tr-play" id="trb" aria-label="Play trailer on YouTube">${series.trailerThumb ? `<img class="tr-thumb fade" decoding="async" src="${esc(series.trailerThumb)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}${I.play}<span>Watch trailer</span></button></div></section>` : ''}
+      ${series.cast.length ? `<section><h2 class="sec">Cast</h2><div class="cast">${series.cast.map((c) => `<div class="actor"${isTv ? ' tabindex="0"' : ''}><span class="ph" style="--h:${hue(c.name)}">${esc(c.name[0])}${c.photo ? `<img class="fade" loading="lazy" decoding="async" src="${esc(c.photo)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span><b>${esc(c.name)}</b><small>${esc(c.role)}</small></div>`).join('')}</div></section>` : ''}</div>` : ''}</div>`
     // On screen, because a home-screen app on a phone has no browser Back, and a desktop's is far from the page. Back where
     // the person came from in Flix, or Home when the show was opened straight from a link.
     const sback = $('#sback'); if (sback) sback.onclick = () => { if (cameFrom && cameFrom !== location.hash && !/^#\/(off)?play\//.test(cameFrom)) history.back(); else go('#/') }
@@ -2089,7 +2106,7 @@ async function seriesView(id) {
       () => api('/api/watch', { seriesId: +id, season: e.season ?? null, label: e.label }))
     const paint = () => {
       $('#eps').innerHTML = (seasons.get(cur) ?? []).map((e, i) => `<button class="ep rise" style="--i:${Math.min(i, 14)}" data-i="${i}" ${e.available ? '' : 'disabled'}>
-        <span class="thumb">${e.still ? `<img class="fade" loading="lazy" src="${esc(e.still)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}<span class="play">${I.play}</span>${e.position > 30 && !e.watched ? `<span class="bar"><b style="width:${pct(e.position, e.duration)}%"></b></span>` : ''}</span>
+        <span class="thumb">${e.still ? `<img class="fade" loading="lazy" decoding="async" src="${esc(e.still)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}<span class="play">${I.play}</span>${e.position > 30 && !e.watched ? `<span class="bar"><b style="width:${pct(e.position, e.duration)}%"></b></span>` : ''}</span>
         <span class="etxt"><span class="en">${e.title ? `${e.episode ?? ''}${e.episode !== null ? '. ' : ''}${esc(e.title)}` : esc(epName(e.label))}</span>
           <span class="es">${((rest) => (e.title ? `<span class="elab">${esc(epShort(e))}${rest ? ' · ' : ''}</span>` : '') + rest)([minsLeft(e) ? `<b class="eleft">${minsLeft(e)} min left</b>` : e.runtime ? e.runtime + ' min' : '', stateChip(e, serverGoing.has(key(e)))].filter(Boolean).join(' · '))}</span>
           ${e.overview ? `<span class="eo">${esc(e.overview)}</span>` : ''}</span>
@@ -2524,7 +2541,7 @@ function downloadsPanel(data, root) {
     // removed one at a time, which is what the Remove beside each of them does.
     const groups = d.finished ?? []
     const gKey = (g, season) => `${g.seriesId ?? g.series}|${season == null ? '' : season}`
-    const tposter = (id) => (id == null ? '<span class="tpost"></span>' : `<img class="tpost" src="/api/art/${id}/poster" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`)
+    const tposter = (id) => (id == null ? '<span class="tpost"></span>' : `<img class="tpost" src="/api/art/${id}/poster" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`)
     const chev = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
     // Show > season > episode, one line each. The Remove beside a show or a season takes only what everybody has watched
     // (and that has met BTN's seeding goal); Delete show takes the lot, behind a confirmation dialog.
@@ -3265,14 +3282,14 @@ function profileView() {
     app.innerHTML = `<div class="pad page-top prof"><h1 class="stitle">Profile</h1>
       <p class="dim" style="margin:4px 0 20px">Everything here is yours alone on this Flix.</p>
       <h2 class="sec" style="margin-top:0">Your colour</h2>
-      <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${AV_TONES[id][0]}" title="${AV_TONES[id][0]}">${avMark(id, me.name)}</button>`).join('')}</div>
+      <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${avKey(me.avatar, me.name) === id}" aria-label="${AV_TONES[id][0]}" title="${AV_TONES[id][0]}">${avMark(id, me.name)}</button>`).join('')}</div>
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Your initial, in the colour you pick, is how you appear beside your name and on “Who’s watching?”.</p>
       <h2 class="sec">On this device</h2>
       <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you press and hold a show. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       <div class="prefrow cue-pref"><span><b>Caption size</b><span class="dim">For subtitles on ${{ tv: 'TVs', phone: 'phones and tablets', computer: 'computers', car: 'the car' }[PLATFORM]}, wherever you sign in. Each kind of screen keeps its own.</span>
         <span class="pills cue-pick" role="radiogroup" aria-label="Caption size">${CUE_SIZES.map(([k, l]) => `<button type="button" class="pill" role="radio" data-cue="${k}" aria-checked="${cueSize() === k}" aria-selected="${cueSize() === k}">${l}</button>`).join('')}</span>
         <span class="cue-sample" aria-hidden="true"><span>This is how captions will look.</span></span></span></div>
-      <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       ${(() => { const n = Object.values(store.get('autoskip', {})).filter((x) => x === 1).length; return n ? `<div class="prefrow" id="pautoskip"><span><b>Skipping intros</b><span class="dim"> automatically for ${n} show${n === 1 ? '' : 's'} on this device.</span></span><button class="btn" id="pautostop" type="button">Stop</button></div>` : '' })()}
       <h2 class="sec">Name</h2>
       <form id="nform" class="pform"><input class="field" name="name" value="${esc(me.name)}" autocomplete="username" maxlength="32" required><button class="btn">Save name</button><div class="err" id="nerr" role="alert"></div></form>
@@ -3567,7 +3584,7 @@ const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex="0"], .tile, input
     left edge, because the middle of a row 1,200 pixels wide is not a place anyone is pointing at, and carrying that column up and
     down sent the highlight to whichever button happened to sit under it. */
 const colOf = (r) => r.left + Math.min(r.width / 2, 120)
-function focusStops() {
+function focusStops(rail = null) {
   const out = []
   // A rail wholly above the screen or more than the look-ahead below it holds no stop, so its ten posters are never measured
   // one by one: on Home that is most of the page, and every measurement on every press is time a TV's chip spends before it
@@ -3576,8 +3593,8 @@ function focusStops() {
   // A band above the screen counts as well: Up from the first rail must find the billboard's buttons even when the page has scrolled
   // them out of sight (it used to skip them and land on the search box, which on a television raises the keyboard).
   const above = -innerHeight * 0.9
-  for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= above || r.top >= innerHeight + 400) far.add(w) }
-  for (const n of (document.querySelector('.pin-modal') || document.querySelector('#top > .menu:not(.out)') || document).querySelectorAll(FOCUSABLE)) { // a PIN box traps the remote: nothing behind it
+  if (!rail) for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= above || r.top >= innerHeight + 400) far.add(w) }
+  for (const n of (rail || document.querySelector('.pin-modal') || document.querySelector('#top > .menu:not(.out)') || document).querySelectorAll(FOCUSABLE)) { // a PIN box traps the remote: nothing behind it
     if (far.size && far.has(n.closest('.rowwrap'))) continue
     // The logo is never a stop: it is the logo, not a button (a tap or a click on it still goes home).
     if (n.closest('[hidden]') || n.classList.contains('arrow') || n.classList.contains('brand')) continue
@@ -3651,7 +3668,15 @@ function easeScroll(box, prop, to) {
   glides.delete(sc)
   sc[prop] = to
   const start = carry + (sc[prop] - from)
-  const els = box === window ? [app] : [...sc.children]
+  // A rail's children glide one by one (it has no inner wrapper to move), but only those on screen during the slide need to:
+  // a Discover row is thirty posters, and each animated one is a layer of its own for the graphics chip to make, place and
+  // drop again, on every press of Left or Right.
+  let els = box === window ? [app] : [...sc.children]
+  if (box !== window && els.length > 8) {
+    const r = sc.getBoundingClientRect(), reach = Math.abs(start) + 40
+    const near = els.filter((el) => { const b = el.getBoundingClientRect(); return b.right > r.left - reach && b.left < r.right + reach })
+    if (near.length) els = near
+  }
   if (rmq.matches || Math.abs(start) < 2 || !els.length || !els[0].animate) return
   const anims = els.map((el) => el.animate([glideFrame(axis, start), glideFrame(axis, 0)], { duration: GLIDE_MS, easing: GLIDE_EASE }))
   const g = { els, anims, axis }
@@ -3699,7 +3724,11 @@ function revealStop(el, dir = [0, 1]) {
     const edge = isTv ? Math.max(180, innerHeight * 0.2) : Math.min(140, innerHeight * 0.16)
     if (!(a.top < edge || a.bottom > innerHeight - edge - 40)) return
   }
-  glide(Math.max(0, scrollY + a.top + Math.min(a.height, innerHeight * 0.8) / 2 - innerHeight * 0.42))
+  // ...but never so far that the row's own heading goes under the top bar: on a television's 540-line page a row of posters
+  // is half the screen tall, and centring it a little above the middle put "Crime" or "Picked for you" behind the logo.
+  const head = band.previousElementSibling?.matches?.('h2.sec') ? band.previousElementSibling.getBoundingClientRect().top - pageOff : a.top
+  const centred = scrollY + a.top + Math.min(a.height, innerHeight * 0.8) / 2 - innerHeight * 0.42
+  glide(Math.max(0, Math.min(centred, scrollY + head - barH - (isTv ? 26 : 12)))) // clear of the TV bar's fade, too
 }
 // The column the highlight was last moved along, kept across Up and Down so a trip over a short row and back lands where
 // it started instead of drifting toward the middle. Cleared by any sideways move or by focus arriving from elsewhere.
@@ -3730,7 +3759,11 @@ addEventListener('keydown', (e) => {
   if (!onThing && !isTv) return // on a computer with nothing focused, arrows keep scrolling the page
   // The top bar is its own level: it is fixed, so once the page has scrolled it sits (on screen) between the page's rows above and below,
   // and "the nearest row above" from the first rail was the search box, with the billboard's buttons skipped.
-  const allStops = focusStops(), inBar = (st) => !!st.el.closest('#top')
+  // Left and Right on a rail of posters stay on that rail (see below), so only the rail is measured: measuring every stop on
+  // the page -- each poster of every rail near the screen, thirty to a Discover row -- was most of the script a press cost
+  // on a television, on the press people make most.
+  const rail = dir[0] && onThing && !el.closest('[data-navzone]') && !document.querySelector('.pin-modal, #top > .menu:not(.out)') ? el.closest('.row-scroll') : null
+  const allStops = focusStops(rail), inBar = (st) => !!st.el.closest('#top')
   // A page laid out in columns (search: the keyboard on the left, the results on the right) marks each column as a zone. Up
   // and Down stay inside the zone the highlight is in -- grouped with the posters beside it, the keyboard's rows would
   // merge into one tall row and Down would leap over them -- while Left and Right cross from one zone to the next.
@@ -3994,6 +4027,7 @@ async function route() {
   top.classList.toggle('solid', scrollY > 30)
   const [path, query] = location.hash.slice(1).split('?')
   const parts = path.split('/').filter(Boolean)
+  document.documentElement.classList.toggle('on-search', parts[0] === 'search')
   if (parts[0] === 'join' && parts[1]) return swap(joinView(parts[1]))
   if (parts[0] === 'profiles' && profiles().length) return swap(profilesView())
   if (!me || parts[0] === 'signin') { if (token === navToken) return swap(authView(!me && st.needsSetup)); return }

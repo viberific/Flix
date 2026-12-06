@@ -25,6 +25,13 @@ export const PRINT_STEP = 4096 / 3 / 11025
 const SAME_BITS = 6
 /** Agreement may break for this long (a sound effect over the theme, a cut in one encode) and still be one run. */
 const GAP_S = 3.5
+/** Inside a title sequence the break can be longer: a quiet beat between the cold open's sting and the theme, a title card
+    held in silence, a bar where the music drops out. With the 3.5 s above, the run ended at the first such beat and Skip
+    intro landed partway through the intro. Both episodes still have to share the sound on each side of the break at the
+    same offset, so this never reaches into the episode itself. */
+const INTRO_GAP_S = 10
+/** Bumped whenever what is measured changes, so files measured the old way are measured again. */
+const SEG_ALGO = 2
 /** Each fingerprint value describes a little of the sound AFTER its own moment (chromaprint's filters look ahead), so a
     shared stretch reads about a second early at both ends; measured on test files with the theme at a known second. */
 export const PRINT_LEAD_S = 1.0
@@ -72,14 +79,14 @@ const popcount = (x: number) => { x -= (x >>> 1) & 0x55555555; x = (x & 0x333333
  * sound really is the same); at each of the best few, the values are compared bit by bit and the longest run of agreement,
  * allowing short breaks, wins.
  */
-export function sharedRun(a: Uint32Array, b: Uint32Array): { a: [number, number]; b: [number, number] } | null {
+export function sharedRun(a: Uint32Array, b: Uint32Array, gapS = GAP_S): { a: [number, number]; b: [number, number] } | null {
   if (!a.length || !b.length) return null
   const where = new Map<number, number[]>()
   for (let j = 0; j < b.length; j++) { const l = where.get(b[j]); if (l) { if (l.length < 64) l.push(j) } else where.set(b[j], [j]) }
   const votes = new Map<number, number>()
   for (let i = 0; i < a.length; i++) for (const j of where.get(a[i]) ?? []) votes.set(j - i, (votes.get(j - i) ?? 0) + 1)
   const shifts = [...votes].filter(([, n]) => n >= 3).sort((x, y) => y[1] - x[1]).slice(0, 6).map(([s]) => s)
-  const gap = Math.round(GAP_S / PRINT_STEP), min = Math.round(MIN_SHARED_S / PRINT_STEP)
+  const gap = Math.round(gapS / PRINT_STEP), min = Math.round(MIN_SHARED_S / PRINT_STEP)
   let best: { a: [number, number]; b: [number, number] } | null = null
   const EDGE = 16 // ~2 s: a run's ends are moved in to where agreement is dense, not left on a stray chance match
   for (const s of new Set(shifts.flatMap((x) => [x - 1, x, x + 1]))) {
@@ -115,7 +122,7 @@ export const tailWindow = (duration: number) => { const dur = Math.min(TAIL.max,
 
 /** The intro in episode A, from its head print and another episode's: null unless it is a plausible title sequence. */
 export function introFrom(a: Uint32Array, b: Uint32Array): Span | null {
-  const r = sharedRun(a, b)
+  const r = sharedRun(a, b, INTRO_GAP_S)
   if (!r) return null
   const start = r.a[0] * PRINT_STEP + PRINT_LEAD_S, end = r.a[1] * PRINT_STEP + PRINT_LEAD_S
   if (end - start > MAX_INTRO_S) return null
@@ -143,6 +150,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS segment_marker (
   intro_start REAL, intro_end REAL, credits_at REAL, partners INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, made_at INTEGER NOT NULL,
   PRIMARY KEY (torrent_id, file_index)
 )`)
+try { db.exec('ALTER TABLE segment_marker ADD COLUMN algo INTEGER NOT NULL DEFAULT 1') } catch { /* already there */ }
 
 /** A file's kept print for one part ('head' or 'tail'), made now if it never was. Null when the file has no usable sound. */
 export async function storedPrint(t: number, f: number, part: 'head' | 'tail', source: string, duration: number): Promise<Uint32Array | null> {
@@ -159,21 +167,23 @@ export async function storedPrint(t: number, f: number, part: 'head' | 'tail', s
   return p
 }
 
-export type Segments = { intro: Span | null; creditsAt: number | null; partners: number; tries: number; duration: number }
+export type Segments = { intro: Span | null; creditsAt: number | null; partners: number; tries: number; duration: number; algo: number }
 
 /** What is known for a file, or null when it has not been compared with any other episode yet. */
 export function segmentsRow(t: number, f: number): Segments | null {
   try {
     const r = db.prepare('SELECT * FROM segment_marker WHERE torrent_id = ? AND file_index = ?').get(t, f) as any
     if (!r) return null
-    return { intro: r.intro_start != null && r.intro_end != null ? { start: r.intro_start, end: r.intro_end } : null, creditsAt: r.credits_at ?? null, partners: r.partners, tries: r.tries, duration: r.duration }
+    return { intro: r.intro_start != null && r.intro_end != null ? { start: r.intro_start, end: r.intro_end } : null, creditsAt: r.credits_at ?? null, partners: r.partners, tries: r.tries, duration: r.duration, algo: r.algo ?? 1 }
   } catch { return null }
 }
 
 export function saveSegments(t: number, f: number, s: { intro: Span | null; creditsAt: number | null; partners: number; duration: number }) {
-  const tries = (segmentsRow(t, f)?.tries ?? 0) + 1
-  db.prepare(`INSERT OR REPLACE INTO segment_marker (torrent_id, file_index, duration, intro_start, intro_end, credits_at, partners, tries, made_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(t, f, Math.round(s.duration), s.intro?.start ?? null, s.intro?.end ?? null, s.creditsAt, s.partners, tries, now())
+  const was = segmentsRow(t, f)
+  // A file measured the old way starts its count of goes again.
+  const tries = (was && was.algo === SEG_ALGO ? was.tries : 0) + 1
+  db.prepare(`INSERT OR REPLACE INTO segment_marker (torrent_id, file_index, duration, intro_start, intro_end, credits_at, partners, tries, made_at, algo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(t, f, Math.round(s.duration), s.intro?.start ?? null, s.intro?.end ?? null, s.creditsAt, s.partners, tries, now(), SEG_ALGO)
 }
 
 /**
@@ -182,7 +192,7 @@ export function saveSegments(t: number, f: number, s: { intro: Span | null; cred
  */
 export function segmentsNeedWork(t: number, f: number): boolean {
   const r = segmentsRow(t, f)
-  if (!r) return true
+  if (!r || r.algo !== SEG_ALGO) return true
   if (r.intro && r.creditsAt != null) return false
   return r.tries < 3 && r.partners < 3
 }
@@ -218,11 +228,23 @@ export async function measureSegments(self: { t: number; f: number; source: stri
     const c = tail && pt ? creditsFrom(tail, pt, self.duration) : null
     if (c != null) credits.push(c)
   }
-  const intro = pickAgreed(intros, (x) => x.start, (x) => x.end - x.start)
+  const intro = introAgreed(intros)
   const creditsAt = pickAgreed(credits, (x) => x, () => 0)
   const out = { intro, creditsAt, partners: compared, duration: self.duration }
   saveSegments(self.t, self.f, out)
-  return { ...out, tries: (segmentsRow(self.t, self.f)?.tries ?? 1) }
+  return { ...out, tries: (segmentsRow(self.t, self.f)?.tries ?? 1), algo: SEG_ALGO }
+}
+
+/**
+ * The intro most comparisons agree on, running to the latest end any of those agreeing comparisons found. A comparison
+ * that found less of it (the shared sound broke off early in that pair) is the one that is short, not the one that went
+ * on: two episodes only share what is really the same in both, so the longer answer is still the title sequence.
+ */
+export function introAgreed(xs: Span[]): Span | null {
+  const best = pickAgreed(xs, (x) => x.start, (x) => x.end - x.start)
+  if (!best) return null
+  const end = Math.max(...xs.filter((y) => Math.abs(y.start - best.start) <= 2 && y.end - best.start <= MAX_INTRO_S).map((y) => y.end), best.end)
+  return { start: best.start, end }
 }
 
 /** The answer most of the others agree with (within 2 s of where it starts); ties go to the longest, then the earliest. */

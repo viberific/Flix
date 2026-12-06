@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { cpus, loadavg } from 'node:os'
+import { markFileDone } from './wanted.ts'
 import { db } from './db.ts'
 import { fileInfo } from './streaming.ts'
 import { keyframes, probe } from './transcode.ts'
@@ -50,6 +51,7 @@ export async function planExtras() {
       if (!wantSprite && !wantCredits && !wantSegments) continue
       const fi = await fileInfo(t, f).catch(() => null)
       if (!fi || fi.file.progress < 1) continue // still arriving: next pass
+      markFileDone(t, f)
       const source = join(fi.layout.savePath, fi.file.name)
       const p = await probe(t, f, { complete: true, source, savePath: fi.layout.savePath }).catch(() => null) // one probe answers every job
       if (!p?.duration) { tried.set(key, (tried.get(key) ?? 0) + 1); continue }

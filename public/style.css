@@ -70,6 +70,9 @@ header#top > .search { flex: 1; }
 .pform { display: flex; flex-direction: column; gap: 10px; max-width: 360px; margin-bottom: 8px; }
 .pform .btn { align-self: flex-start; }
 .err.ok { color: var(--ok); }
+/* An empty message takes no room: in a flex column it still took a gap, so the sign-in card had more room under its button
+   than over its logo. */
+.auth .err:empty, .pin-box .err:empty { display: none; }
 .menu { position: absolute; top: 58px; right: var(--gutter-r); min-width: 190px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 6px;
   transform-origin: top right; animation: pop .22s var(--ease); }
 .menu .who { padding: 8px 12px; color: var(--fg); font-size: 13px; }
@@ -127,10 +130,10 @@ img.fade.in { opacity: 1; }
 .grid .tile { width: 100%; min-width: 0; } .grid > .empty { grid-column: 1 / -1; } /* 100%, not auto: a <button> tile shrinks to its text under auto */
 
 .rowwrap { position: relative; }
-.row-scroll { display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x proximity; padding: 8px 24px 22px 4px; margin: 0 -4px; scrollbar-width: none; scroll-behavior: smooth; }
+.row-scroll { display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x proximity; padding: 8px 56px 22px 4px; margin: 0 -4px; scrollbar-width: none; scroll-behavior: smooth; }
 /* The snap point keeps the same 4px inset as the padding. Without it a row long enough to scroll snapped its first card flush
    to the rail's edge (scrollLeft 4), so it sat 4px left of its heading while a short row's cards lined up with theirs. */
-.row-scroll { scroll-padding-inline: 4px 24px; }
+.row-scroll { scroll-padding-inline: 4px 56px; }
 .row-scroll::-webkit-scrollbar { display: none; }
 /* A finger flicks a row and it glides on and slows down by itself. Snapping is for a mouse and the arrows: on a phone it
    grabbed every flick at the next poster's edge, so a row only ever moved in short, sticky steps. A sideways swipe stays
@@ -236,7 +239,9 @@ img.fade.in { opacity: 1; }
 .disc-band { position: relative; isolation: isolate; margin-top: 56px; padding: 30px 0 48px; }
 .disc-band::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: 50%; width: 100vw; margin-left: -50vw; pointer-events: none;
   background: radial-gradient(70% 220px at 50% 0, color-mix(in srgb, var(--accent) 16%, transparent), transparent 100%),
-    linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0, color-mix(in srgb, var(--accent) 3%, var(--bg)) 60%, var(--bg) 100%); }
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0, color-mix(in srgb, var(--accent) 3%, var(--bg)) 60%, transparent 100%); }
+/* (It fades out to nothing, not to the page colour: an opaque end covered the page's own glow, which then began at the
+   band's bottom edge in a hard line.) */
 .disc-band::after { content: ""; position: absolute; z-index: -1; top: 0; left: 50%; width: min(1100px, 92vw); height: 1px; transform: translateX(-50%); pointer-events: none;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 75%, #fff), transparent); box-shadow: 0 0 18px 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .disc-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 4px; }
@@ -280,7 +285,8 @@ html.tv .disc-sub { font-size: 14px; }
 .ep .lock svg { width: 15px; height: 15px; }
 /* One line that says why nothing happened, then fades. Below the middle of the screen so it never covers a face. */
 .note-flash { position: fixed; left: 50%; bottom: max(84px, calc(env(safe-area-inset-bottom, 0px) + 72px)); transform: translateX(-50%); z-index: 60;
-  padding: 10px 18px; border-radius: 999px; background: rgba(20,22,30,.92); color: #fff; font-size: 14px; font-weight: 600;
+  width: max-content; max-width: calc(100vw - 32px); text-align: center; text-wrap: balance; /* left: 50% alone left it half the screen to wrap in */
+  padding: 10px 18px; border-radius: 20px; background: rgba(20,22,30,.92); color: #fff; font-size: 14px; font-weight: 600;
   box-shadow: 0 8px 26px rgba(0,0,0,.45); pointer-events: none; animation: noteIn .22s var(--ease-out) both; }
 .note-flash.out { animation: noteOut .38s var(--ease) both; }
 @keyframes noteIn { from { opacity: 0; transform: translate(-50%, 8px); } }
@@ -337,12 +343,17 @@ html.tv .disc-sub { font-size: 14px; }
 .p-stats { font-size: 12px; color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; }
 .p-stats[hidden] { display: none; }
 .ring { width: 46px; height: 46px; border-radius: 50%; border: 3px solid rgba(255,255,255,.18); border-top-color: var(--accent); animation: spin 1s linear infinite; }
-/* Resume, or start over: a small glass card at the bottom centre, over the loading screen (which is z-index 4) and for
-   the first seconds of the picture. It rises in and fades away by itself; its buttons are the player's own. */
+/* A small glass card at the bottom centre that asks one thing -- "Still watching?", "Always skip the intro?" -- over the
+   picture. It rises in and fades away by itself; its buttons are the player's own. */
 .p-resume { position: absolute; z-index: 7; left: 50%; bottom: max(64px, calc(env(safe-area-inset-bottom, 0px) + 40px)); translate: -50% 0;
   display: flex; align-items: center; gap: 18px; padding: 12px 12px 12px 22px; border-radius: 18px; color: #fff; max-width: calc(100vw - 32px);
   background: rgba(18,20,27,.72); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 18px 50px rgba(0,0,0,.5);
-  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); animation: resumeIn .5s cubic-bezier(.16,1,.3,1) both; transition: opacity .3s ease, translate .3s ease; }
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); animation: resumeIn .5s cubic-bezier(.16,1,.3,1) both; transition: opacity .3s ease, translate .3s ease, bottom .35s var(--ease); }
+/* It asks for an answer, so the control bar coming up lifts it clear rather than hiding it (it sat on the scrubber). */
+.player:not(.p-quiet):not(.idle) .p-resume { bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); }
+html.tv .player:not(.p-quiet) .p-resume { bottom: 150px; }
+/* A phone's subtitle buttons have a line of their own just above the bar (see .p-sub): clear that too. */
+@media (max-width: 640px) { html:not(.tv):not(.car) .player:not(.p-quiet):not(.idle) .p-resume { bottom: max(176px, calc(env(safe-area-inset-bottom, 0px) + 152px)); } }
 .p-resume[hidden] { display: none; }
 .p-resume > span { font-size: 15px; font-weight: 600; white-space: nowrap; color: rgba(255,255,255,.88); }
 .p-resume .actions { display: flex; gap: 8px; }
@@ -359,30 +370,33 @@ html.tv .p-resume .btn:focus { box-shadow: var(--tv-ring); }
    shown by the same white ring as every other control there, so OK alone skips. */
 .p-skip { position: absolute; z-index: 6; left: var(--gutter); bottom: max(40px, calc(env(safe-area-inset-bottom, 0px) + 28px));
   display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px 12px 22px; border-radius: 999px; border: 0; cursor: pointer;
-  font: inherit; font-size: 16px; font-weight: 600; letter-spacing: .01em; color: #fff;
-  background: rgba(18,20,27,.62); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 10px 30px rgba(0,0,0,.45);
-  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  animation: skipIn .45s cubic-bezier(.16,1,.3,1) both; transition: transform .2s var(--ease), background .2s, opacity .3s ease, translate .3s ease; }
+  font: inherit; font-size: 16px; font-weight: 600; letter-spacing: .01em; color: var(--accent-fg);
+  /* The same red as Up next's Play button: both are the one thing to press at that moment. */
+  background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 35%, transparent), 0 10px 30px rgba(0,0,0,.35);
+  animation: skipIn .45s cubic-bezier(.16,1,.3,1) both; transition: transform .2s var(--ease), box-shadow .2s, filter .2s, opacity .3s ease, translate .3s ease; }
 .p-skip[hidden] { display: none; }
 .p-skip svg { width: 18px; height: 18px; }
-.p-skip:hover, .p-skip:focus-visible { background: rgba(255,255,255,.92); color: #0b0d14; outline: none; }
+.p-skip:hover, .p-skip:focus-visible { filter: brightness(1.08); box-shadow: 0 14px 34px color-mix(in srgb, var(--accent) 50%, transparent), 0 10px 30px rgba(0,0,0,.35); outline: none; }
+.p-skip:focus-visible { box-shadow: 0 0 0 2px #fff, 0 14px 34px color-mix(in srgb, var(--accent) 50%, transparent); }
 .p-skip:active { transform: scale(.96); }
 .p-skip.out { opacity: 0; translate: 0 6px; pointer-events: none; }
 /* "Watch intro" after an automatic skip: the same pill, its arrow pointing back the way it came. */
 .p-skip.back svg { order: -1; transform: rotate(180deg); }
 .p-skip.back { padding: 12px 22px 12px 18px; }
 @keyframes skipIn { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
-html.tv .p-skip { left: 48px; bottom: 48px; transform-origin: left center; background: rgba(18,20,27,.9); font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
-html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: var(--tv-ring); transform: scale(1.06); outline: none; }
+/* On a television the pill and Up next are drawn at 80% (scale, so everything in them keeps its proportions) and sit
+   32 px in from the corner: at full size and 48 px in, both read as too big and too far from the edge from the sofa. */
+html.tv .p-skip { left: 32px; bottom: 32px; scale: .8; transform-origin: left bottom; box-shadow: none; font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
+html.tv .p-skip:focus { box-shadow: var(--tv-ring); transform: scale(1.06); outline: none; }
 /* The up-next box and the skip button never share the corner: the box is the credits, the button the intro. */
 @media (prefers-reduced-motion: reduce) { .p-skip { animation: none; transition: none; } }
 .p-next { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(356px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
   background: rgba(18,20,27,.82); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,.12); box-shadow: var(--shadow); animation: rise .5s var(--ease); transition: bottom .35s var(--ease); }
 /* Up next sits in the bottom-right corner, where the bar would be: like Skip intro it is only there while the bar is away. */
 .player.idle .p-next, .player.p-quiet .p-next { bottom: max(28px, env(safe-area-inset-bottom, 0px)); }
-html.tv .p-next { right: 48px; }
+html.tv .p-next { right: 32px; scale: .8; transform-origin: right bottom; }
 html.car .p-skip { left: auto; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); }
-html.tv .player.p-quiet .p-next { bottom: 48px; }
+html.tv .player.p-quiet .p-next { bottom: 32px; }
 html.tv .p-next .btn:focus { box-shadow: var(--tv-ring); }
 /* Skip intro and Up next while the control bar is up, on a television or a touch screen: out of sight, so the bar is all
    there is. A car's bar is always up, so there they stay where they were. With a mouse, moving it is what brings the bar
@@ -405,12 +419,13 @@ html.tv:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visi
 @keyframes pinfoIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pinfoRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .p-info > *, .p-cast { animation: none; } }
-.p-info-h { display: block; }
+/* The badge follows the title; when a long title leaves it no room it starts the next line flush, not indented. */
+.p-info-h { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 6px; }
 .p-info-h b { font-size: clamp(20px, 2.6vw, 34px); font-weight: 700; letter-spacing: .01em; text-shadow: 0 2px 24px rgba(0,0,0,.7); }
 /* The certificate belongs to the words, not to the box. As a flex item beside a full-width title it was pushed to the
    card's right edge and sat alone there across three lines of title; inline after the last word it stays with it, and a
    long title that wraps takes it to the end of the last line rather than leaving it stranded. */
-.p-info-rate { display: inline-block; vertical-align: middle; margin-left: 10px; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; border: 1px solid rgba(255,255,255,.45); }
+.p-info-rate { display: inline-block; vertical-align: middle; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; border: 1px solid rgba(255,255,255,.45); }
 .p-info-m { margin: 8px 0 0; font-size: 14px; font-weight: 600; color: rgba(255,255,255,.7); text-shadow: 0 1px 14px rgba(0,0,0,.8); }
 .p-cast em { font-style: normal; font-size: 10px; color: rgba(255,255,255,.5); line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .p-info-o { margin: 10px 0 0; font-size: 15px; line-height: 1.5; color: rgba(255,255,255,.85); max-width: 54ch; text-shadow: 0 1px 14px rgba(0,0,0,.8); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -427,7 +442,7 @@ html.tv:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visi
 @media (max-width: 640px), (max-height: 560px), (pointer: coarse) {
   html:not(.tv) .p-info { top: 64px; bottom: 112px; transform: none; max-width: min(620px, calc(100vw - 2 * var(--gutter))); display: flex; flex-direction: column; justify-content: center; justify-content: safe center; overflow: hidden; }
   html:not(.tv) .p-info-h b { font-size: 18px; }
-  html:not(.tv) .p-info-rate { font-size: 10px; padding: 2px 6px; margin-left: 8px; }
+  html:not(.tv) .p-info-rate { font-size: 10px; padding: 2px 6px; }
   html:not(.tv) .p-info-m { font-size: 12px; margin-top: 4px; }
   html:not(.tv) .p-info-o { font-size: 12px; line-height: 1.4; margin-top: 6px; -webkit-line-clamp: 2; }
   html:not(.tv) .p-info-c { flex: none; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; gap: 10px; margin-top: 10px; pointer-events: auto; touch-action: pan-x; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -623,7 +638,9 @@ html.car .player.car-max .p-top, html.car .player.car-max .p-ctl { animation: ca
   html.car .player:not(.car-max) .p-next, html.car .player:not(.car-max).idle .p-next, html.car .player:not(.car-max).p-quiet .p-next { right: calc(var(--side) + 14px); bottom: 14px; width: min(300px, calc(100vw - var(--side) - 28px)); }
 }
 @media (prefers-reduced-motion: reduce) { html.car .player .p-top, html.car .player .p-ctl { animation: none; } html.car .player #vw, html.car header#top > .search { transition: none; } }
-.p-next .cd { margin-top: 18px; } .p-next:not(.counting) .cd { opacity: 0; } .cd { transition: opacity .3s; height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); margin-top: 14px; overflow: hidden; } .cd i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
+/* The countdown bar takes no room until the countdown starts (it held an empty strip at the foot of the card, so the card
+   had more room under its buttons than over its title), then opens out under them. */
+.p-next .cd { margin-top: 18px; transition: opacity .3s, height .3s var(--ease), margin-top .3s var(--ease); } .p-next:not(.counting) .cd { opacity: 0; height: 0; margin-top: 0; } .cd { transition: opacity .3s; height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); margin-top: 14px; overflow: hidden; } .cd i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
 
 /* ---------- auth ---------- */
 .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; position: relative; overflow: hidden; }
@@ -825,9 +842,20 @@ html.tv * { cursor: none; }
 
 
 /* ---------- episode cards ---------- */
-.ep { grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) auto; align-items: start; position: relative; }
+/* Everything in a card is centred against the card: the text used to sit at the top, so a short episode (no synopsis) had
+   a wide gap under its text and a long one none, and the spacing changed from card to card down a season. */
+.ep { grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) auto; align-items: center; position: relative; }
 /* the download button sits in its own column on the right, centred against the whole card */
 .ep .eside { align-self: center; justify-self: end; }
+/* The padlock takes the download button's box, so it lines up with the buttons in the cards around it. */
+.ep .eside .lock { width: 44px; justify-content: center; }
+/* An episode that cannot be played is dimmed (.ep:disabled), but the entrance animation ends at full opacity and held it
+   there, so a locked episode looked as playable as any other. It rises to the dimmed opacity instead. */
+.ep.rise:disabled { animation-name: riseDim; }
+@keyframes riseDim { from { opacity: 0; transform: translateY(18px); } to { opacity: .45; transform: none; } }
+/* On a television an episode already on the box has no download button, and its "Watched" slid over into that space,
+   out of line with the "Watched" of the cards around it. It keeps to its own column. */
+html.tv .ep .eside:not(:has(.dlb)) .tick { margin-right: 54px; }
 .ep .thumb { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: linear-gradient(135deg, var(--surface-2), var(--bg-2)); }
 .ep .thumb .play { position: absolute; inset: 0; margin: auto; background: rgba(0,0,0,.5); color: #fff; backdrop-filter: blur(4px); }
 .ep .thumb .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.25); }
@@ -1146,7 +1174,6 @@ svg.inl { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 html.tv .ep { outline: none !important; transition: transform .2s var(--ease), background .2s, box-shadow .2s, border-color .2s; }
 html.tv .ep:focus:not(:disabled) { transform: translateX(6px); background: var(--surface-2); box-shadow: var(--tv-ring), 0 14px 32px rgba(0,0,0,.45); border-radius: var(--radius); }
 html.tv .ep:focus:not(:disabled) .play { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; transform: scale(1.1); }
-html.tv .ep:focus .eo { -webkit-line-clamp: 4; }
 /* Season pills: the focused one is filled, so it reads from across the room even when it is not the chosen season. */
 html.tv .pill { outline: none !important; transition: transform .15s var(--ease), background .15s, color .15s, box-shadow .15s; }
 html.tv .pill:focus { transform: scale(1.08); box-shadow: var(--tv-ring); color: var(--fg); }
@@ -1171,7 +1198,7 @@ html.tv summary { padding: 6px 4px; }
 /* ---------- profile pickers and sign-in on a television ---------- */
 html.tv .who-tile { outline: none !important; width: 170px; font-size: 20px; }
 html.tv .who-av { width: 150px; height: 150px; font-size: 64px; border-radius: 28px; }
-html.tv .who-tile:focus { color: var(--fg); }
+html.tv .who-tile:focus { color: var(--fg); box-shadow: none; } /* the ring is on the picture (below), not round the whole tile as well */
 html.tv .who-tile:focus .who-av { transform: scale(1.12); box-shadow: var(--tv-ring), 0 18px 40px rgba(0,0,0,.55); }
 html.tv .who-grid { gap: 36px; max-width: 1100px; }
 html.tv .avpick { outline: none !important; }
@@ -1202,6 +1229,10 @@ html.tv .hero h1 { font-size: clamp(40px, 5.4vw, 64px); text-shadow: 0 2px 28px 
 html.tv .hero .sub { font-size: 19px; }
 html.tv .hero .actions .btn { padding: 14px 26px; font-size: 18px; }
 html.tv .hero .actions .btn:focus { transform: scale(1.08); }
+/* The show page's Play / Download / thumbs: a focused button grows 6% each way, so on a television the row is spaced wider
+   than 10px, or a long "Resume S1:E6 · 30 min left" grows into its neighbour. */
+.s-acts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+html.tv .s-acts { gap: 22px; }
 
 /* ---------- the player's other controls on a television ---------- */
 html.tv .p-top .icon-btn:focus, html.tv .p-top .icon-btn:focus-visible { outline: none; background: #fff; color: #111; transform: scale(1.12); box-shadow: var(--tv-ring); }
@@ -1218,7 +1249,9 @@ html.tv .p-seek:focus-visible .p-rail, html.tv .p-seek:focus .p-rail { box-shado
 
 
 /* ---------- search results on a television ---------- */
-html.tv .grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 34px 24px; }
+/* The same size of poster as the rows on Home (168 px, 18 px apart): at 176 px a genre page fitted four across and read as
+   zoomed in next to everything else. */
+html.tv .grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 34px 18px; }
 html.tv .grid .tile { padding-top: 6px; }
 html.tv .empty .btn { margin-top: 4px; }
 
@@ -1251,6 +1284,15 @@ html.tv .chart-wrap { min-height: 220px; }
 
 /* ---------- loading skeletons ---------- */
 .skeleton { animation: fadein .35s var(--ease) .05s both; }
+/* The loading Home's billboard is the real one's height (.hero, and its phone and TV sizes), so the rows do not jump when it arrives. */
+.sk-hero { position: relative; border-radius: 0; min-height: min(80vh, 56.25vw, 860px); }
+@media (max-width: 640px) { .sk-hero { min-height: 52vh; } }
+html.tv .sk-hero { min-height: min(62vh, 540px); }
+.sk-tile { flex: none; width: 168px; }
+@media (max-width: 640px) { .sk-tile { width: 134px; } }
+/* The loading show page's poster: the real one's size (.s-in .poster). */
+.sk-poster { width: 210px; flex: none; aspect-ratio: 2/3; }
+@media (max-width: 640px) { .sk-poster { width: 130px; } }
 .skel { animation-delay: calc(var(--k, 0) * -0.12s); }
 html.tv .skel { animation-duration: 1.8s; }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
@@ -1482,7 +1524,7 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 .dl-ht { display: grid; gap: 4px; min-width: 0; }
 .dl-ht b { font-size: 18px; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .dl-ht span { font-size: 13px; line-height: 1.45; color: var(--dim); }
-.dl-opts { display: grid; gap: 8px; max-height: min(44vh, 380px); overflow-y: auto; padding: 2px; margin: 0 -2px; scrollbar-width: none; }
+.dl-opts { display: grid; gap: 8px; max-height: min(44vh, 380px); overflow-y: auto; padding: 5px; margin: -3px -5px; scrollbar-width: none; }
 .dl-opts::-webkit-scrollbar { display: none; }
 .dl-load { padding: 18px 4px; color: var(--dim); font-size: 14px; text-align: center; }
 .dl-opt { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: left; border-radius: 14px; color: inherit; font: inherit;
@@ -1680,12 +1722,15 @@ html.tv .tile.pv-grow .poster, html.tv .tile.pv-grow:focus .poster { transform: 
 /* ---------- the episode list on a wide screen ----------
    One episode per row, as before, but the description is given room: no 78-character cap on a television, a size you can read from a sofa. */
 html.tv .ep .eo { max-width: none; font-size: 15px; line-height: 1.5; -webkit-line-clamp: 4; }
+/* The same four lines whether or not the episode is highlighted: one that grew a line as the highlight reached it moved
+   every card under it, so the list shifted with each press of Down and the whole of it was laid out again. */
 html.tv .ep .en { font-size: 17px; }
-html.tv .ep:focus .eo { -webkit-line-clamp: 5; }
 
 /* ---------- search on a television ---------- */
 .tvsearch { display: inline-flex; flex: 1; text-decoration: none; color: var(--dim); }
 .tvsearch span { font-size: 15px; }
+/* On the search page itself the page has its own field (and keyboard): the bar's would be a second one. */
+html.on-search .tvsearch { visibility: hidden; }
 html.tv .tvsearch:focus { border-color: var(--accent); box-shadow: var(--tv-ring); color: var(--fg); }
 /* The keyboard down the left quarter of the screen, the results across the rest (searchTvView). */
 .tvs { display: grid; grid-template-columns: minmax(280px, 25%) minmax(0, 1fr); gap: 0 44px; align-items: start; }
@@ -1694,8 +1739,9 @@ html.tv .tvsearch:focus { border-color: var(--accent); box-shadow: var(--tv-ring
   background-color: var(--glass-fill); background-image: var(--glass); box-shadow: var(--glass-edge); }
 .tvs-icon { display: inline-flex; color: var(--dim); margin-right: 8px; } .tvs-icon svg { width: 22px; height: 22px; }
 .tvs-q .dim { font-weight: 500; font-size: 22px; }
-.tvs-caret { display: inline-block; flex: none; width: 3px; height: 28px; margin-left: 2px; border-radius: 2px; background: var(--accent); animation: caretBlink 1s steps(2, start) infinite; }
-@keyframes caretBlink { to { visibility: hidden; } }
+.tvs-caret { display: inline-block; flex: none; width: 3px; height: 28px; margin-left: 2px; border-radius: 2px; background: var(--accent); animation: caretBlink 1s steps(2, start) infinite; will-change: opacity; }
+/* Opacity, not visibility: the compositor blinks it by itself, where visibility repainted the page twice a second. */
+@keyframes caretBlink { to { opacity: 0; } }
 .tvs-q #tvsph:not([hidden]) { margin-left: -4px; }
 .tvs-kb { display: grid; gap: 8px; }
 .tvs-keys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
@@ -1753,6 +1799,13 @@ html.tv .who-tile:focus .who-av { box-shadow: inset 0 0 0 1.5px rgba(255,255,255
    - Entrance cascades, the shimmer and the 8 s backdrop drift kept the compositor busy right when a remote press needs it. */
 html.tv, html.tv .row-scroll { scroll-behavior: auto; }
 html.tv * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+/* The page glide (easeScroll in app.js) jumps the scroll, then slides the page in from where it was by translating #app. A
+   page pushed down like that reached past the bottom of the document, so the document grew and shrank on every frame of the
+   slide and the browser repainted the whole page each time -- fourteen full repaints for one press of Down. The body clips
+   it instead (clip, not hidden: no scroller of its own), and the document keeps its size. The html element takes the
+   viewport's scrolling, so the body's clip is not handed up to the viewport (which would stop the page scrolling). */
+html.tv { overflow-y: auto; }
+html.tv body { overflow: clip; }
 html.tv header#top { transition: background .2s; }
 /* A television has no blur behind the bar (above), so a bar that let a tenth of the page through showed the row scrolled
    under it -- a poster's edge, the season pill -- behind the logo. Solid once scrolled, with a short fade below it so the
@@ -1763,6 +1816,9 @@ html.tv header#top::after { content: ""; position: absolute; left: 0; right: 0; 
 html.tv header#top.solid::after { opacity: 1; }
 html.tv .btn { background: var(--surface); }
 html.tv .btn.primary { background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: none; }
+/* The plain-background rule above outranks a button's own colour; the destructive red and the idle Save keep theirs. */
+html.tv .btn.danger { background: #c62828; }
+html.tv .btn.primary.idle { background: var(--surface); }
 html.tv .icon-btn { background: rgba(0,0,0,.7); }
 html.tv .p-btn.big { background: rgba(255,255,255,.2); }
 html.tv .p-next { background: rgba(18,20,27,.96); }
@@ -1789,6 +1845,7 @@ html.tv .auth-wrap::before, html.tv .auth-wrap::after { filter: none; animation:
 html.tv .auth-wrap::after { --c: var(--accent-2); }
 
 html.tv .rise, html.tv .reveal .tile.rise, html.tv .reveal.in .tile.rise, html.tv h2.sec.rv { animation: none; opacity: 1; transform: none; transition: none; }
+html.tv .ep.rise:disabled { opacity: .45; } /* still dimmed when it cannot be played */
 html.tv .skel { animation: none; }
 html.tv .skeleton { animation: none; }
 html.tv .prog b, html.tv .ep .bar b { animation: none; }
@@ -1816,7 +1873,7 @@ html.tv .qact, html.tv .wide-play { transition: transform .2s var(--ease); }
 /* The highlighted poster swells 7% with a 3px ring, so it stands about 9px proud of its own edge, and a rail clips at its
    padding: with 4px at the start and 8px on top, the first show in a row lost the ring's left side and top corner. The
    rail gets room for the whole ring on every side, and the same amount back as negative margin, so nothing moves. */
-html.tv .row-scroll { padding: 16px 24px 22px 16px; margin: -8px -16px 0; } html.tv .row-scroll { scroll-padding-inline: 16px 24px; }
+html.tv .row-scroll { padding: 16px 56px 22px 16px; margin: -8px -16px 0; } html.tv .row-scroll { scroll-padding-inline: 16px 56px; }
 /* The show page's season pills and cast scroll sideways the same way, and their first entry lost its ring on the left. */
 html.tv .pills { padding: 8px 8px 14px; margin: -2px -8px 0; }
 html.tv .cast { padding: 10px 10px 12px; margin: -10px -10px 0; }
@@ -1892,6 +1949,8 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
 
 /* A row that scrolls on fades out at its right edge, so it reads as more to come rather than cut off. */
 .rowwrap.more .row-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent); }
+/* ...but never over a trailer playing in it: a grown card at the right-hand end would have its far side faded away. */
+.rowwrap.more .row-scroll.pv-row { -webkit-mask-image: none; mask-image: none; }
 
 /* The Queue is a stack of rails, one per group, built on the same .row-scroll as every other row on the screen. Keep watching is
    wide cards (a picture 16:9 with a glass play button, the time left and a progress line); the rest are posters. */
@@ -1949,6 +2008,8 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
 .keys-box .keys { text-align: left; } .keys dt { text-align: right; }
 .empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; } .empty-acts .btn + .btn { margin-left: 0; }
 .prefrow + .prefrow { margin-top: 12px; }
+/* Caption size is a group of its own (a heading, the sizes and a preview): a little more room either side of it. */
+.prefrow + .cue-pref, .cue-pref + .prefrow { margin-top: 22px; }
 #disc { scroll-margin-top: 84px; }
 .hero .actions .btn svg { flex: none; }
 
@@ -1958,6 +2019,10 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
 .p-info-show[hidden] { display: none; }
 .player .p-top .p-title { transition: opacity .3s var(--ease); }
 .player.pinfo-up .p-top .p-title { opacity: 0; }
+/* ...and so does its rating badge: the card has its own beside the title, and two read as a mistake. */
+.player.pinfo-up .p-top .p-rate { opacity: 0; }
+/* The quality ("AUTO · 1080p") on one line: on a phone on its side it broke over two. */
+.player #pq { white-space: nowrap; }
 /* A page for a show that is gone: a heading, a line, and the way on. */
 .gone-h { display: block; color: var(--fg); font-size: 20px; margin-bottom: 6px; }
 /* Family: an allowed rating is a filled pill with a tick, a blocked one is plain, so who can watch what reads at a glance. */

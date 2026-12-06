@@ -13,7 +13,7 @@ process.env.DB_PATH = join(tmp, 'flix.db')
 process.env.DATA_DIR = join(tmp, 'data')
 process.env.LOG_LEVEL = 'silent'
 
-const { sharedRun, introFrom, creditsFrom, pickAgreed, measureSegments, segmentsFor, segmentsNeedWork, PRINT_STEP, tailWindow } = await import('../src/segments.ts')
+const { sharedRun, introFrom, introAgreed, creditsFrom, pickAgreed, measureSegments, segmentsFor, segmentsNeedWork, PRINT_STEP, tailWindow } = await import('../src/segments.ts')
 
 /** A repeatable stream of 32-bit values: what fingerprints of unrelated sound look like to the matcher. */
 function noise(n: number, seed: number) {
@@ -67,6 +67,20 @@ test('an intro is a plausible title sequence; credits are near the end', () => {
   const tail2 = new Uint32Array([...noise(sec(w.dur - 120), 14), ...music, ...noise(sec(40), 15)])
   const c = creditsFrom(tail, tail2, dur)!
   assert.ok(Math.abs(c - (dur - 90 + 1)) <= 1, `credits at ${c}`)
+})
+
+test('a quiet beat inside the title sequence does not cut the intro short', () => {
+  // The theme, six seconds of silence (a held value, never agreement), then the rest of the theme.
+  const one = noise(sec(25), 7), two = noise(sec(20), 8), hush = new Uint32Array(sec(6)).fill(0x2468ace0)
+  const head = new Uint32Array([...noise(sec(20), 1), ...one, ...hush, ...two, ...noise(sec(30), 2)])
+  const other = new Uint32Array([...noise(sec(40), 3), ...blur(one, 5), ...hush, ...blur(two, 6), ...noise(sec(10), 4)])
+  const i = introFrom(head, other)!
+  assert.ok(Math.abs(i.start - 21) <= 1 && Math.abs(i.end - 72) <= 1, 'the whole of it: ' + JSON.stringify(i))
+})
+
+test('of the comparisons that agree where the intro starts, the intro runs to the latest end any of them found', () => {
+  assert.deepEqual(introAgreed([{ start: 10, end: 40 }, { start: 11, end: 62 }, { start: 10, end: 45 }, { start: 300, end: 330 }]), { start: 11, end: 62 })
+  assert.equal(introAgreed([]), null)
 })
 
 test('where episodes disagree, the answer most of them give wins', () => {

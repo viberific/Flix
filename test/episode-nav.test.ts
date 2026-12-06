@@ -248,31 +248,12 @@ test('the Up next card says what the next episode is about, with no picture (the
   } finally { await page.close() }
 })
 
-test('an episode opened partway says where it resumes, and Start over takes it back to the beginning', { skip }, async () => {
-  watch = { ...WATCH, position: 754 }
-  const page = await playing()
-  try {
-    await page.waitForFunction(() => !(document.getElementById('presume') as HTMLElement).hidden, null, { timeout: 5000 })
-    assert.equal(await page.$eval('#prt', (e) => e.textContent), 'Resuming from 12:34')
-    assert.equal(await focused(page), 'prgo', 'on a television Resume has the remote, so a stray OK changes nothing')
-    await page.waitForFunction(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime > 750, null, { timeout: 10_000 })
-    await press(page, 'ArrowRight')
-    assert.equal(await focused(page), 'prso', 'right walks to Start over')
-    await press(page, 'Enter')
-    const t = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
-    assert.ok(t < 2, `back at the start (${t})`)
-    await page.waitForFunction(() => (document.getElementById('presume') as HTMLElement).hidden, null, { timeout: 2000 })
-  } finally { await page.close(); watch = WATCH }
-})
-
-test('the resume card goes by itself a few seconds into the picture', { skip }, async () => {
+test('an episode opened partway just carries on from where it was left, with nothing asked', { skip }, async () => {
   watch = { ...WATCH, position: 300 }
   const page = await playing()
   try {
-    await page.waitForFunction(() => !(document.getElementById('presume') as HTMLElement).hidden, null, { timeout: 5000 })
-    await page.waitForFunction(() => (document.getElementById('presume') as HTMLElement).hidden, null, { timeout: 15_000 })
-    const t = await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime)
-    assert.ok(t >= 300, `and it resumed (${t})`)
+    await page.waitForFunction(() => (document.querySelector('#pl video') as HTMLVideoElement).currentTime >= 300, null, { timeout: 10_000 })
+    assert.equal(await page.$('#presume'), null, 'no resume or start-over card')
   } finally { await page.close(); watch = WATCH }
 })
 

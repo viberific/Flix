@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { qb, type QbTorrent } from './qb.ts'
-import { engineFiles, engineFailure, type EngineFile } from './wanted.ts'
+import { engineFiles, engineFailure, forgetFileDone, type EngineFile } from './wanted.ts'
 import { canView, getRating, parseAllowed } from './ratings.ts'
 import { inside } from './folder.ts'
 import { seedStatus, PRUNE_BUSY_SEC } from './retention.ts'
@@ -167,6 +167,7 @@ export async function trimPack(torrentId: number, wanted: number[], reason: stri
     if (!inside(path)) { console.warn(`[packtrim] refusing to delete ${path}: outside the Downloads folder`); continue }
     try { if (existsSync(path)) rmSync(path, { force: true }) } catch (e: any) { console.warn(`[packtrim] could not delete ${path}: ${e.message}`); continue }
     ins.run(torrentId, f.index, now(), f.bytes)
+    forgetFileDone(torrentId, f.index)
     freed += f.bytes
   }
   await qb.pause(d.info_hash)

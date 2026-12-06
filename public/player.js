@@ -368,7 +368,6 @@ export function playView(seriesId, season, label) {
         <button class="p-skip" id="pskip" hidden>Skip intro ${I.next}</button>
         <div class="p-resume p-still" id="pstill" hidden><span id="pstt"></span><div class="actions"><button class="btn primary" id="pstg">${I.play} Continue</button><button class="btn" id="pstn">Stop</button></div></div>
         <div class="p-resume p-ask" id="pask" hidden><span id="pakt"></span><div class="actions"><button class="btn primary" id="paky">Always skip</button><button class="btn" id="pakn">Not now</button></div></div>
-        <div class="p-resume" id="presume" hidden><span id="prt"></span><div class="actions"><button class="btn primary" id="prgo">${I.play} Resume</button><button class="btn" id="prso">Start over</button></div></div>
         <div class="p-info" id="pinfo" hidden><span class="p-info-show" id="pis"></span><div class="p-info-h"><b id="pit"></b><span class="p-info-rate" id="pir" hidden></span></div><p class="p-info-m" id="pim" hidden></p><p class="p-info-o" id="pio" hidden></p><div class="p-info-c" id="pic" hidden></div></div>
         <div class="p-spin" id="pspin" hidden aria-hidden="true"><i class="ring"></i></div>
         <div class="p-ctl" id="pctl">
@@ -588,7 +587,7 @@ export function playView(seriesId, season, label) {
       const a = document.activeElement
       if (isTv || (to === nn && (!a || a === document.body || a === pl))) to.focus({ preventScroll: true })
     }
-    const showBar = () => pl.classList.remove('p-quiet')
+    const showBar = () => { const was = pl.classList.contains('p-quiet'); pl.classList.remove('p-quiet'); if (was) syncBar() }
     /** The picture is really running. Not `started`, which stays true while it is paused, and not `v.paused` alone, which is
         true of a show that has not opened yet. */
     const runningNow = () => !!v && !v.paused && started
@@ -903,6 +902,12 @@ export function playView(seriesId, season, label) {
       // would drag the bar back to the playback position under the finger four times a second. The same while skip
       // presses are being gathered.
       if ($('#pseek')?.classList.contains('on') || pendingT != null) return
+      // Nobody can see the bar while it is away (p-quiet), so its clock and progress are left as they are until it comes
+      // back (showBar brings them up to date): rewriting them twice a second repainted the screen under a playing episode
+      // for the whole of it, which on a television is time taken from the picture. In the car the bar stays up, and an
+      // open menu or the remote's highlight in it keeps it up too.
+      const ctl = $('#pctl')
+      if (pl.classList.contains('p-quiet') && !isCar && ctl && !ctl.matches(':focus-within') && !ctl.querySelector('.menu:not(.out)')) return
       const d = totalT(), t = nowT(), pct = d ? Math.min(100, (t / d) * 100) : 0
       if (!$('#pprog')) return
       $('#pprog').style.width = pct + '%'; $('#pdot').style.left = pct + '%'
@@ -953,7 +958,7 @@ export function playView(seriesId, season, label) {
       if (!show) return
       const s = meta?.series
       const showName = play?.seriesName || s?.name || ''
-      const head = play?.episodeTitle ? `${play.title} · ${play.episodeTitle}` : (play?.title || showName)
+      const head = play?.episodeTitle ? `${epName(play.title)} · ${play.episodeTitle}` : (play?.title ? epName(play.title) : showName)
       if ($('#pit').textContent !== head) $('#pit').textContent = head
       const sn = head === showName ? '' : showName
       $('#pis').textContent = sn; $('#pis').hidden = !sn
@@ -962,10 +967,10 @@ export function playView(seriesId, season, label) {
       const ep = meta?.episodes?.find((e) => e.label === play?.title && e.season === (season === 'x' ? null : +season))
       const desc = ep?.overview || s?.overview || ''
       $('#pio').textContent = desc; $('#pio').hidden = !desc
-      // Score, year and genres, then how long is left and when it would finish if resumed now.
+      // Score, year and genres, then how long is left. When it would end is on the bar right under this, so not said twice.
       const left = totalT() - nowT()
       const bits = [Number(s?.score) ? `★ ${Number(s.score).toFixed(1)}` : '', s?.year || '', (s?.genres ?? []).slice(0, 3).join(' · '),
-        left > 30 ? `${Math.round(left / 60)} min left · ends ${new Date(Date.now() + left * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''].filter(Boolean)
+        left > 30 ? `${Math.round(left / 60)} min left` : ''].filter(Boolean)
       $('#pim').textContent = bits.join('  ·  '); $('#pim').hidden = !bits.length
       // The top five, which fit on one line at every size: the card is never a second row of faces taller, and so it never
       // has to find its centre again as pictures arrive or fail.
@@ -980,8 +985,6 @@ export function playView(seriesId, season, label) {
       pic.onscroll()
     }
     function wirePlayer() {
-      $('#prgo').onclick = closeResume
-      $('#prso').onclick = startOver
       // Skip intro: straight to where the title sequence ends, as a seek of the viewer's own (it is theirs from here).
       $('#pskip').onclick = () => {
         // "Watch intro" after an automatic skip: back to where it began, and left alone for the rest of this episode.
@@ -1400,6 +1403,11 @@ export function playView(seriesId, season, label) {
       // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
       // screen with a full bar and "Ready — opening it now" over it.
       if (frac >= 0.999 && !fetching) return
+      // Already on the box (the server says so: firstTime is false), the Flix splash stays until the picture starts. The
+      // engine can report a finished file below 100% for a moment (a re-check after a restart), and that used to swap the
+      // splash for the download screen over an episode that was already here. Only a wait that really goes on -- the file
+      // is truly being fetched again -- gets the download screen.
+      if (!play?.firstTime && !fetching && waited < 20000) return
       fetching = true
       const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
       // What the viewer reads: what is happening, then how long. A bar frozen at nothing reads as broken, so until bytes
@@ -1446,8 +1454,6 @@ export function playView(seriesId, season, label) {
         // What the server holds for this file, read fresh as the episode is opened: the resume condition that outranks
         // whatever startAt the caller passed (see resumeTarget in attach).
         savedPos = Number(play.position) > 5 ? Number(play.position) : 0
-        startOverAsked = false
-        if (savedPos > 30) offerResume(savedPos)
         $('#pt').textContent = play.seriesName || label; $('#pe').textContent = epName(label) + (play.episodeTitle ? ' · ' + play.episodeTitle : '')
         if ($('#ptb')) { $('#ptb').textContent = play.seriesName || ''; $('#pts').textContent = epName(label) + (play.episodeTitle ? ' · ' + play.episodeTitle : '') }
         $('#rep').hidden = false
@@ -1610,7 +1616,7 @@ export function playView(seriesId, season, label) {
        * frame, a recovery whose swap zeroed the clock). Behind the live clock it is ignored, not applied.
        */
       const resumeTarget = () => {
-        const at = resumePoint({ clock: v && v.currentTime, held, saved: savedPos, asked: startOverAsked ? 0 : startAt })
+        const at = resumePoint({ clock: v && v.currentTime, held, saved: savedPos, asked: startAt })
         return at > 1 ? at : 0
       }
       if (!v) {
@@ -1711,7 +1717,6 @@ export function playView(seriesId, season, label) {
           // desktop and the moment is a whole minute wide, so this is answered on a throttle rather than on every tick.
           const now = Date.now()
           syncSkip()
-          syncResume()
           if (now - creditChecked > 1000) {
             creditChecked = now
             const m = creditMoment(info, v)
@@ -2099,39 +2104,8 @@ export function playView(seriesId, season, label) {
         would save nothing. */
     const skipShows = (span, t) => !!span && t >= span.start && t < span.end - 3
     /* intro-end */
-    /* ---------- resume, or start over ----------
-       An episode opened partway through says so, with a way back to its start: "Resuming from 23:14", Resume and Start
-       over, over the loading screen and for eight seconds of the picture, then gone by itself. It never waits on an
-       answer -- the episode resumes either way. On a television Resume has the remote, so an OK pressed out of habit
-       changes nothing. */
-    let startOverAsked = false, resumeSince = 0
-    function offerResume(at) {
-      const box = $('#presume')
-      if (!box) return
-      $('#prt').textContent = `Resuming from ${fmtT(at)}`
-      box.hidden = false; box.classList.remove('out'); resumeSince = 0
-      if (isTv) $('#prgo').focus({ preventScroll: true })
-    }
-    function closeResume() {
-      const box = $('#presume')
-      if (!box || box.hidden || box.classList.contains('out')) return
-      const had = box.contains(document.activeElement)
-      box.classList.add('out')
-      setTimeout(() => { box.hidden = true }, 320)
-      if (had) (pl.tabIndex >= 0 ? pl : document.body).focus?.({ preventScroll: true })
-    }
-    /** Eight seconds after the picture is up, the offer goes by itself. */
-    function syncResume() {
-      if ($('#presume')?.hidden || !started || holding) return
-      if (!resumeSince) resumeSince = Date.now()
-      else if (Date.now() - resumeSince > 8000) closeResume()
-    }
-    function startOver() {
-      clog('startover', {}, { from: Math.round(savedPos || held || v?.currentTime || 0) })
-      startOverAsked = true; savedPos = 0; held = 0; resumeOwed = 0
-      if (v && (v.currentSrc || v.getAttribute('src'))) setT(0)
-      closeResume()
-    }
+    /* An episode opened partway through simply carries on from where it was left: no card asks whether to resume or
+       start over (it used to, and could sit over the picture once it was playing). */
     /* ---------- always skip the intro (per show, on this device) ----------
        Pressing Skip intro in two different episodes of a show in a row offers to do it from now on. Said yes to, the intro
        is skipped as it starts, and the button stays a few seconds as "Watch intro" for the time it is wanted after all.
