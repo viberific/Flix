@@ -284,6 +284,8 @@ export const artPathSql = (_col: 'series_poster' | 'series_banner', alias: strin
 /** Widths a poster may be asked for in, so the cache holds a few known sizes rather than one per request. */
 /** 342: a television's tile, and a tile on a computer or a 2x phone; 500: a tile on a 3x phone (134px wide). */
 export const POSTER_WIDTHS = [342, 500] as const
+/** A banner cut down for a television's Continue Watching cards (a few hundred pixels wide on screen; the original is 1280). */
+export const BANNER_WIDTHS = [640] as const
 const shrinking = new Map<string, Promise<string | null>>()
 const unshrinkable = new Set<string>() // ffmpeg could not read it: the original is served, without trying again
 
@@ -293,8 +295,8 @@ const unshrinkable = new Set<string>() // ffmpeg could not read it: the original
  * hundreds of megabytes of picture memory on a set that has little to spare, for tiles a third of that size on screen.
  * Falls back to the original when it is already small enough or ffmpeg cannot read it.
  */
-export async function getPosterThumb(seriesId: number, w: number) {
-  const art = await getArt(seriesId, 'poster')
+export async function getPosterThumb(seriesId: number, w: number, kind: 'poster' | 'banner' = 'poster') {
+  const art = await getArt(seriesId, kind)
   if (!art) return null
   const size = await sizeOf(art.path)
   if (size && size.w <= w) return art

@@ -744,7 +744,7 @@ const rowOf = (items, html) => rowShell(items.map(html).join(''))
 const wideTile = (c, i) => {
   const left = c.next ? 'Up next' : `${Math.max(1, Math.ceil(((c.duration || 0) - (c.position || 0)) / 60))} min left`
   return `<button class="tile wide rise" style="--i:${Math.min(i, 12)}" data-s="${c.seriesId}" data-season="${c.season ?? ''}" data-label="${esc(c.label)}">
-  <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" src="/api/art/${c.seriesId}/banner" alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.src='${esc(c.poster)}'}">
+  <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" decoding="async" src="/api/art/${c.seriesId}/banner${isTv ? '?w=640' : ''}" alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.src='${esc(c.poster)}'}">
     <span class="wide-pill">${left}</span><span class="wide-play">${I.play}</span>${c.next ? '' : `<div class="prog"><b style="width:${pct(c.position, c.duration)}%"></b></div>`}</div>
   <div class="tt">${esc(c.series)}</div><div class="ts">${esc(epName(c.label))}</div></button>`
 }
@@ -2033,8 +2033,8 @@ async function seriesView(id) {
         </div></div></div></section>
       <div class="pad">${series.overview ? `<p class="summary">${esc(series.overview)}</p>` : ''}
       <div class="eps-head"><h2 class="sec">Episodes</h2><span class="hdl-btns"><span class="eps-sum" id="epsum"></span></span></div><div class="pills" role="tablist" aria-label="Seasons">${keys.map((k) => { const list = seasons.get(k), seen = list.every((e) => e.watched || !e.available) && list.some((e) => e.watched), here = curKey !== null && k === curKey && !seen; return `<button class="pill" role="tab" data-k="${k}" aria-selected="${k === cur}"${seen ? ' title="Watched"' : here ? ' title="You are watching this season"' : ''}>${k === 'x' ? 'Episodes' : 'Season ' + k}${seen ? '<span class="pill-ck" aria-label="watched"> ✓</span>' : here ? '<i class="pill-dot" aria-hidden="true"></i>' : ''}</button>` }).join('')}</div><div class="eps" id="eps"></div>
-      ${series.trailerId || series.cast.length ? `<div class="s-extra${series.trailerId && series.cast.length ? ' two' : ''}">${series.trailerId ? `<section><h2 class="sec">Trailer</h2><div class="trailer" id="tr"><button class="tr-play" id="trb" aria-label="Play trailer on YouTube">${series.trailerThumb ? `<img class="tr-thumb fade" src="${esc(series.trailerThumb)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}${I.play}<span>Watch trailer</span></button></div></section>` : ''}
-      ${series.cast.length ? `<section><h2 class="sec">Cast</h2><div class="cast">${series.cast.map((c) => `<div class="actor"${isTv ? ' tabindex="0"' : ''}><span class="ph" style="--h:${hue(c.name)}">${esc(c.name[0])}${c.photo ? `<img class="fade" loading="lazy" src="${esc(c.photo)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span><b>${esc(c.name)}</b><small>${esc(c.role)}</small></div>`).join('')}</div></section>` : ''}</div>` : ''}</div>`
+      ${series.trailerId || series.cast.length ? `<div class="s-extra${series.trailerId && series.cast.length ? ' two' : ''}">${series.trailerId ? `<section><h2 class="sec">Trailer</h2><div class="trailer" id="tr"><button class="tr-play" id="trb" aria-label="Play trailer on YouTube">${series.trailerThumb ? `<img class="tr-thumb fade" decoding="async" src="${esc(series.trailerThumb)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}${I.play}<span>Watch trailer</span></button></div></section>` : ''}
+      ${series.cast.length ? `<section><h2 class="sec">Cast</h2><div class="cast">${series.cast.map((c) => `<div class="actor"${isTv ? ' tabindex="0"' : ''}><span class="ph" style="--h:${hue(c.name)}">${esc(c.name[0])}${c.photo ? `<img class="fade" loading="lazy" decoding="async" src="${esc(c.photo)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span><b>${esc(c.name)}</b><small>${esc(c.role)}</small></div>`).join('')}</div></section>` : ''}</div>` : ''}</div>`
     // On screen, because a home-screen app on a phone has no browser Back, and a desktop's is far from the page. Back where
     // the person came from in Flix, or Home when the show was opened straight from a link.
     const sback = $('#sback'); if (sback) sback.onclick = () => { if (cameFrom && cameFrom !== location.hash && !/^#\/(off)?play\//.test(cameFrom)) history.back(); else go('#/') }
@@ -2106,7 +2106,7 @@ async function seriesView(id) {
       () => api('/api/watch', { seriesId: +id, season: e.season ?? null, label: e.label }))
     const paint = () => {
       $('#eps').innerHTML = (seasons.get(cur) ?? []).map((e, i) => `<button class="ep rise" style="--i:${Math.min(i, 14)}" data-i="${i}" ${e.available ? '' : 'disabled'}>
-        <span class="thumb">${e.still ? `<img class="fade" loading="lazy" src="${esc(e.still)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}<span class="play">${I.play}</span>${e.position > 30 && !e.watched ? `<span class="bar"><b style="width:${pct(e.position, e.duration)}%"></b></span>` : ''}</span>
+        <span class="thumb">${e.still ? `<img class="fade" loading="lazy" decoding="async" src="${esc(e.still)}" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}<span class="play">${I.play}</span>${e.position > 30 && !e.watched ? `<span class="bar"><b style="width:${pct(e.position, e.duration)}%"></b></span>` : ''}</span>
         <span class="etxt"><span class="en">${e.title ? `${e.episode ?? ''}${e.episode !== null ? '. ' : ''}${esc(e.title)}` : esc(epName(e.label))}</span>
           <span class="es">${((rest) => (e.title ? `<span class="elab">${esc(epShort(e))}${rest ? ' · ' : ''}</span>` : '') + rest)([minsLeft(e) ? `<b class="eleft">${minsLeft(e)} min left</b>` : e.runtime ? e.runtime + ' min' : '', stateChip(e, serverGoing.has(key(e)))].filter(Boolean).join(' · '))}</span>
           ${e.overview ? `<span class="eo">${esc(e.overview)}</span>` : ''}</span>
@@ -2541,7 +2541,7 @@ function downloadsPanel(data, root) {
     // removed one at a time, which is what the Remove beside each of them does.
     const groups = d.finished ?? []
     const gKey = (g, season) => `${g.seriesId ?? g.series}|${season == null ? '' : season}`
-    const tposter = (id) => (id == null ? '<span class="tpost"></span>' : `<img class="tpost" src="/api/art/${id}/poster" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`)
+    const tposter = (id) => (id == null ? '<span class="tpost"></span>' : `<img class="tpost" src="/api/art/${id}/poster" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`)
     const chev = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
     // Show > season > episode, one line each. The Remove beside a show or a season takes only what everybody has watched
     // (and that has met BTN's seeding goal); Delete show takes the lot, behind a confirmation dialog.
