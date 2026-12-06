@@ -49,7 +49,7 @@ real devices.
       from its very top; the logo is never highlighted.
 - [ ] Seasons: the chosen season stays black on its white pill under the highlight; holding Right through many seasons
       slides smoothly with no pills running into each other.
-- [ ] The account menu is dark and solid, above the top bar; the profile letter sits in the middle of its circle.
+- [ ] The account menu is the same glass as the PIN box (thicker on the TV, which draws no blur), above the top bar; the profile letter sits in the middle of its circle.
 - [ ] Settings: the keyboard comes up only after OK on a field, not when the highlight passes over it.
 - [ ] Search: keyboard on the left, results on the right; Right from the end of a row of keys goes into the results.
 

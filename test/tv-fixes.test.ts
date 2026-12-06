@@ -178,7 +178,7 @@ test('a show\'s Play button highlighted shows the page from its top; the chosen 
   } finally { await page.close() }
 })
 
-test('the account menu is solid and above the top bar\'s fade', { skip }, async () => {
+test('the account menu is the same thick glass as the TV\'s other cards, above the top bar\'s fade', { skip }, async () => {
   const page = await tvPage()
   try {
     await page.evaluate(() => scrollTo(0, 400))
@@ -186,8 +186,9 @@ test('the account menu is solid and above the top bar\'s fade', { skip }, async 
     await page.click('#av')
     const m = await page.evaluate(() => { const s = getComputedStyle(document.querySelector('#top > .menu')!); return { z: s.zIndex, bg: s.backgroundColor } })
     assert.ok(Number(m.z) > 0, `the menu is lifted above the bar's own layers: ${m.z}`)
-    const alpha = Number(m.bg.match(/rgba?\(([^)]+)\)/)![1].split(',')[3] ?? 1)
-    assert.ok(alpha >= 0.95, `and nearly opaque: ${m.bg}`)
+    // rgba(r, g, b, a) or color(srgb r g b / a), as color-mix reports it.
+    const alpha = Number(/\/\s*([\d.]+)\)/.exec(m.bg)?.[1] ?? m.bg.match(/rgba?\(([^)]+)\)/)?.[1].split(',')[3] ?? 1)
+    assert.ok(alpha >= 0.85 && alpha < 0.97, `readable glass, not a solid slab: ${m.bg}`)
   } finally { await page.close() }
 })
 

@@ -2198,12 +2198,17 @@ html.tv .p-wait.gone.tvfade .p-intro { opacity: 1; }
 html.tv .p-wait.gone.tvfade .mark::after { display: none; }
 
 /* ---------- 0.3.174 fixes ---------- */
-/* The account menu sits above everything in the top bar -- the bar's own fade below it (header#top::after) used to paint over
-   the menu's top -- and is dark enough to read on any page: the bar's blur does not reach a blur nested inside it, so the
-   62% glass let the posters show straight through. */
+/* The account menu is the same glass as the PIN box and the other cards: the surface at two-thirds with the page blurred
+   behind it. It sits above everything in the top bar (the bar's fade, header#top::after, used to paint over its top).
+   Its blur never worked: a blur nested inside the bar's own blur only sees the bar, so the posters showed through it sharp.
+   While it is open the bar sets its own blur aside (it is nearly solid anyway), and the menu's blur reaches the page. */
 #top > .menu { z-index: 5; }
-.menu:not(.p-menu .menu), html.tv .menu:not(.p-menu .menu) { background-color: rgba(16, 18, 25, .97); }
+.menu:not(.p-menu .menu) { background-color: color-mix(in srgb, var(--surface) 66%, transparent); backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4); }
+header#top:has(> .menu:not(.out)) { backdrop-filter: none; -webkit-backdrop-filter: none; background: color-mix(in srgb, var(--bg) 92%, transparent); }
 .menu .who { color: rgba(255,255,255,.72); }
+/* A television draws no blur at all (it costs the chip too much), so glass there is thicker -- the same 92% the player's
+   glass cards use on a TV -- or the page reads straight through the words. The PIN box matches it. */
+html.tv .menu:not(.p-menu .menu), html.tv .pin-box { background-color: color-mix(in srgb, var(--surface) 92%, transparent); background-image: var(--glass); }
 /* A profile's initial, centred on its cap height rather than on the line box: with line-height 1 the room kept for
    descenders sat under a capital letter, which read as the letter riding high in its circle. */
 .avm > span { display: block; transform: translateY(.06em); }
