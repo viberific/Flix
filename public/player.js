@@ -2223,12 +2223,13 @@ export function playView(seriesId, season, label) {
       // twelve seconds a cold one spends waiting for its first bytes. Fire and forget: this box must never wait on it.
       api('/api/warm', { seriesId: +seriesId, season: season === 'x' ? null : +season, label }).catch(() => {})
       const nx = play.next, target = `#/play/${seriesId}/${nx.season ?? 'x'}/${encodeURIComponent(nx.label)}`
-      // The episode as the show page knows it (meta, loaded with the player): its still and the first lines of what it is
-      // about, so the card says what comes next rather than only its number. Without them it is the plain card as before.
+      // The episode as the show page knows it (meta, loaded with the player): the first lines of what it is about, so the
+      // card says what comes next rather than only its number. No picture: not every episode has one, and the card is
+      // the same card every time.
       const known = meta?.episodes?.find((e) => e.label === nx.label && (e.season ?? null) === (nx.season ?? null))
-      const still = known?.still, about = known?.overview
-      const box = document.createElement('div'); box.className = 'p-next' + (still ? ' has-still' : '')
-      box.innerHTML = `${still ? `<div class="p-next-still"><img alt="" src="${esc(still)}" onload="this.classList.add('in')" onerror="this.closest('.p-next').classList.remove('has-still');this.parentElement.remove()"></div>` : ''}<small>Up next</small><b>${esc(epName(nx.label))}${nx.title ? ' · ' + esc(nx.title) : ''}</b>${about ? `<p class="p-next-o">${esc(about)}</p>` : ''}<div class="actions"><button class="btn primary" id="nn">${I.play} Play now</button><button class="btn" id="nc">Not now</button></div><div class="cd"><i id="cdb"></i></div>`
+      const about = known?.overview
+      const box = document.createElement('div'); box.className = 'p-next'
+      box.innerHTML = `<small>Up next</small><b>${esc(epName(nx.label))}${nx.title ? ' · ' + esc(nx.title) : ''}</b>${about ? `<p class="p-next-o">${esc(about)}</p>` : ''}<div class="actions"><button class="btn primary" id="nn">${I.play} Play now</button><button class="btn" id="nc">Not now</button></div><div class="cd"><i id="cdb"></i></div>`
       pl.appendChild(box)
       upNextBox = box
       // The box comes up when the credits are thought to begin, but the countdown does not start until the file itself is

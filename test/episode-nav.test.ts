@@ -238,11 +238,12 @@ test('Skip intro goes by itself once the intro is over', { skip }, async () => {
   } finally { await page.close(); info = INFO }
 })
 
-test('the Up next card shows the next episode\'s still and what it is about', { skip }, async () => {
+test('the Up next card says what the next episode is about, with no picture (the same card every time)', { skip }, async () => {
   const page = await playing()
   try {
     await seek(page, 1210)
-    await page.waitForSelector('#pl .p-next.has-still .p-next-still img.in', { timeout: 6000 })
+    await page.waitForSelector('#pl .p-next .p-next-o', { timeout: 6000 })
+    assert.equal(await page.$('#pl .p-next img, #pl .p-next.has-still'), null, 'no thumbnail')
     assert.match(await page.$eval('#pl .p-next .p-next-o', (p) => p.textContent ?? ''), /comes to a head/)
   } finally { await page.close() }
 })
