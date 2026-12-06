@@ -89,7 +89,8 @@ function flixSting() {
         o.connect(pg); pg.connect(g); o.start(at); o.stop(at + ring + 0.05)
       }
     }
-    const n1 = t + 0.18, n2 = n1 + 0.3
+    // Timed to the logo's flight in (piArrive): the first note as it nears, the second as it lands.
+    const n1 = t + 0.95, n2 = n1 + 0.3
     mallet(440.0, n1, 0.32, 1.4)    // A4
     mallet(587.33, n2, 0.36, 2.4)   // D5
     // 2. A warm D add9 pad: pairs of slightly detuned sines through a low-pass that opens as it swells and closes as it fades.
@@ -445,6 +446,9 @@ export function playView(seriesId, season, label) {
     function introOff(now = false) {
       const x = $('#pintro'), w = $('#wait')
       if (!x || x.classList.contains('off')) return
+      // Still flying in: it lands first, then goes on to the wait screen (a morph from mid-flight would measure it wrong).
+      const landing = 1700 - (Date.now() - introAt)
+      if (!now && landing > 0 && !rmq.matches) { setTimeout(() => { if (alive) introOff() }, landing); return }
       x.classList.add('off')
       const done = () => { w?.classList.remove('intro'); x.remove() }
       const lg = $('.pi-logo', x), mk = w && [...w.children].find((c) => c.classList.contains('mark'))
