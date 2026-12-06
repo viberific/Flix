@@ -70,6 +70,9 @@ header#top > .search { flex: 1; }
 .pform { display: flex; flex-direction: column; gap: 10px; max-width: 360px; margin-bottom: 8px; }
 .pform .btn { align-self: flex-start; }
 .err.ok { color: var(--ok); }
+/* An empty message takes no room: in a flex column it still took a gap, so the sign-in card had more room under its button
+   than over its logo. */
+.auth .err:empty { display: none; }
 .menu { position: absolute; top: 58px; right: var(--gutter-r); min-width: 190px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 6px;
   transform-origin: top right; animation: pop .22s var(--ease); }
 .menu .who { padding: 8px 12px; color: var(--fg); font-size: 13px; }
@@ -1186,7 +1189,7 @@ html.tv summary { padding: 6px 4px; }
 /* ---------- profile pickers and sign-in on a television ---------- */
 html.tv .who-tile { outline: none !important; width: 170px; font-size: 20px; }
 html.tv .who-av { width: 150px; height: 150px; font-size: 64px; border-radius: 28px; }
-html.tv .who-tile:focus { color: var(--fg); }
+html.tv .who-tile:focus { color: var(--fg); box-shadow: none; } /* the ring is on the picture (below), not round the whole tile as well */
 html.tv .who-tile:focus .who-av { transform: scale(1.12); box-shadow: var(--tv-ring), 0 18px 40px rgba(0,0,0,.55); }
 html.tv .who-grid { gap: 36px; max-width: 1100px; }
 html.tv .avpick { outline: none !important; }
