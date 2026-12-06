@@ -456,7 +456,7 @@ export function playView(seriesId, season, label) {
       const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect()
       if (!a.width || !b.width) { done(); return }
       const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
-      lg.style.animation = 'none'; lg.style.opacity = '1'
+      lg.style.scale = getComputedStyle(lg).scale; lg.style.animation = 'none'; lg.style.opacity = '1'
       x.classList.add('morph')
       requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(${b.width / a.width})` }))
       // Landed: the wait screen's own logo takes over in the same spot (its glow fading up), and the rest of the screen
@@ -492,6 +492,11 @@ export function playView(seriesId, season, label) {
         mk.style.setProperty('--drop', Math.round(H / 2 - (mk.offsetTop + mk.offsetHeight / 2)) + 'px')
         mk.style.setProperty('--grow', (Math.min(240, Math.max(120, Math.min(W, H) * .19)) / mk.offsetWidth).toFixed(2))
       }
+      // The opening's logo never stops: it drifts on toward the viewer (piDrift, the separate scale property). Leaving
+      // swaps its animation for the way out, which would drop the drift and snap it back, so the size it has drifted to
+      // is kept, and the window it clears to takes the same size, before the way out begins from there.
+      const ix = $('#pintro'), ilg = ix && $('.pi-logo', ix)
+      if (ilg && !layer.classList.contains('gone')) { const sc = getComputedStyle(ilg).scale; ilg.style.scale = sc; const iw = $('.pi-win', ix); if (iw) iw.style.scale = sc }
       layer.classList.add('gone')
       // On a television the logo does not play its drop over the first second of the picture: that second is when the TV's
       // chip is starting the video decoder, so an animation there stuttered and the mark hung over a show that was already
