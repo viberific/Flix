@@ -34,6 +34,25 @@ real devices.
       but the 15-second countdown only starts with 15 seconds of file left. A show that keeps playing under its credits
       should play them out; Play now still moves on at once.
 
+## TV fixes of 0.3.174 (check on the Sony Bravia)
+
+- [ ] **Trailer on hold**: holding OK on a home-screen poster should show a bright ring round it at once, open the card
+      to 16:9 when the hold completes (about 1.3 s), and fade the trailer in over it a moment later. The TV now plays the
+      trailer as a plain video that the box fetches from YouTube with yt-dlp (`src/ytdirect.ts`), not in YouTube's player.
+      In the log: `trailer` lines with `why: "direct-ok"` (it worked) or `why: "direct-fail"` with a `reason`; on the
+      server side `[trailer] yt-dlp fetched` once after start, and `[trailer] yt-dlp <id>: exit ...` when YouTube refused.
+      The very first hold after an update can fall back to YouTube's player while yt-dlp is still being fetched.
+- [ ] **Ratings**: shows on the home screen get their stars first. When OMDb refuses (its daily limit), the log says
+      `[ratings] OMDb refused (...): trying again at ...`, Settings shows when it will be asked again, and the stars from
+      TMDB/TVmaze are filled in meanwhile.
+- [ ] Right along a row never moves the screen up or down; the billboard (or a show's Play) highlighted shows the page
+      from its very top; the logo is never highlighted.
+- [ ] Seasons: the chosen season stays black on its white pill under the highlight; holding Right through many seasons
+      slides smoothly with no pills running into each other.
+- [ ] The account menu is the same glass as the PIN box (thicker on the TV, which draws no blur), above the top bar; the profile letter sits in the middle of its circle.
+- [ ] Settings: the keyboard comes up only after OK on a field, not when the highlight passes over it.
+- [ ] Search: keyboard on the left, results on the right; Right from the end of a row of keys goes into the results.
+
 ## Reading the log
 
 Since 0.3.126 the log is verbose: Settings → Torrents → **Download the log** gets every file as one `.ndjson`.

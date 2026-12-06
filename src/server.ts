@@ -9,7 +9,7 @@ import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
 import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, isChild, hasPassword } from './auth.ts'
-import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
+import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
@@ -53,6 +53,8 @@ import { trimPlan, trimPack } from './packtrim.ts'
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
 import { getDetails, queueDetails } from './details.ts'
+import { directTrailer, dropDirect, ytDlp } from './ytdirect.ts'
+import { Readable } from 'node:stream'
 import { factsFor } from './facts.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -456,7 +458,8 @@ app.get('/api/home', auth, async (req) => {
   const all = homeRows(req.user).filter(isListed).slice(0, 1500)
   all.forEach((r) => { r.genres = genresOf(r) })
   const byId = new Map<number, any>(all.map((r) => [r.id, r]))
-  all.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id))
+  // Only what this screen actually draws is looked up now, top of the screen first (see the end of this handler); the rest of
+  // the 1,500 is the backlog sweep's, so OMDb's daily budget is never spent on shows nobody is looking at before the ones they are.
   const taste = tasteOf(req.user!.id, (id) => byId.get(id)?.genres ?? [])
   const fresh = now() - NEW_DAYS * 86400
   const clean = ({ genres, ...r }: any) => ({ ...r, isNew: r.latest > fresh })
@@ -533,6 +536,9 @@ app.get('/api/home', auth, async (req) => {
   }
   const { hero, sections } = curateHome(pickable.filter((r) => !started.has(r.id) && !taste.hidden.has(r.id) && !finished.has(r.id)), net, taken, taste)
   const listIds = listed.map((l) => l.series_id)
+  // Stars for what is on screen first, in the order it is drawn: the billboard, the rows at the top, then the rest.
+  prioritizeRatings([hero?.id, ...resuming.map((c: any) => c.seriesId), ...returning, ...ready, ...myList, ...grab, ...(because?.series ?? []), ...(picked ?? []), ...sections.flatMap((s) => s.series)]
+    .map((x: any) => (typeof x === 'number' ? x : Number(x?.id))).filter(Boolean))
   return { hero: hero && clean(hero), listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), continue: resuming, myList, ready, because, picked, grab, returning }
 })
 
@@ -611,6 +617,39 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
   if (!d) { await Promise.race([queueDetails(id).catch(() => {}), new Promise((r) => setTimeout(r, 6000).unref())]); d = getDetails(id) } // BTN's own link is never served unchecked
   const ids = d ? d.trailers : []
   return { ids: ids.slice(0, 3) }
+})
+
+/**
+ * A trailer as a plain video file, for the TV app (see ytdirect.ts): Flix passes YouTube's MP4 through, byte ranges and all,
+ * so the television plays it in an ordinary <video> like an episode. Only a trailer this show really has. 502 when it cannot
+ * be had, and the page then uses YouTube's own player instead.
+ */
+app.get('/api/trailer/:id/video', auth, async (req, reply) => {
+  const id = Number((req.params as any).id), v = String((req.query as any).v ?? '')
+  if (!canViewSeries(req.user, id) || !(getDetails(id)?.trailers ?? []).includes(v)) return reply.code(404).send({ error: 'no trailer' })
+  const d = await directTrailer(v)
+  if (!d) return reply.code(502).send({ error: 'no direct trailer' })
+  const headers: Record<string, string> = { ...d.headers }
+  delete headers['Accept-Encoding']; delete headers['accept-encoding']
+  if (req.headers.range) headers.range = String(req.headers.range)
+  const ac = new AbortController()
+  req.raw.on('close', () => ac.abort())
+  let res: Response
+  try { res = await fetch(d.url, { headers, signal: ac.signal }) } catch { return reply.code(502).send({ error: 'trailer unreachable' }) }
+  if (res.status === 403 || res.status === 410) { dropDirect(v); res.body?.cancel().catch(() => {}); return reply.code(502).send({ error: 'trailer link expired' }) }
+  if (!res.ok || !res.body) { res.body?.cancel().catch(() => {}); return reply.code(502).send({ error: `trailer HTTP ${res.status}` }) }
+  reply.code(res.status).header('content-type', d.type).header('accept-ranges', 'bytes').header('cache-control', 'private, max-age=600')
+  for (const h of ['content-length', 'content-range']) { const x = res.headers.get(h); if (x) reply.header(h, x) }
+  return reply.send(Readable.fromWeb(res.body as any).on('error', () => {}))
+})
+/** Start working out where a show's first trailer is, without waiting for it: asked by the TV while a show is highlighted,
+    so that holding OK on it has nothing left to look up. */
+app.get('/api/trailer/:id/prep', auth, async (req, reply) => {
+  const id = Number((req.params as any).id)
+  if (!canViewSeries(req.user, id)) return reply.code(404).send({ error: 'no trailer' })
+  const first = getDetails(id)?.trailers?.[0]
+  if (first) void directTrailer(first).catch(() => null)
+  return { ok: !!first }
 })
 
 /** "Did you know" facts about a show, for the screen shown while its first episode downloads (see facts.ts). Never an error: no facts is an answer. */
@@ -1869,6 +1908,8 @@ export async function start() {
   try { listable(); unavailableSeries(); hiddenShows(); allShows(); peersByShow() } catch (e: any) { app.log.warn(`could not warm the listings: ${e.message}`) }
   startCrawler()
   startNetworkCrawler()
+  // yt-dlp for the TV's trailers is fetched a couple of minutes after start, so the first trailer held does not wait for it.
+  setTimeout(() => { void ytDlp().catch(() => null) }, 120_000).unref()
   startRatingSweeper() // the shows nobody has opened a page for get their score in the background, inside OMDb's daily cap
   await relocateDownloads() // point every torrent at the Downloads folder Flix is set to use now, without taking any out of the engine
   await recheckMissingFiles() // then let qBittorrent re-verify the ones whose files it cannot find there (a moved folder), nothing re-added or deleted

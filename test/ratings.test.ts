@@ -23,6 +23,7 @@ const server = createServer((req, res) => {
     if (i === 'tt1000003') return json({ Response: 'True', Rated: 'TV-PG', imdbRating: '7.7' })
     if (i === 'tt1000009') return json({ Response: 'True', Rated: 'TV-PG' }) // a certificate, no score: the row that used to stick
     if (i === 'tt7777777') return json({ Response: 'True', Rated: 'TV-MA', imdbRating: '9.1' }) // found back from a title
+    if (i === 'tt4010401') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ Response: 'False', Error: 'Request limit reached!' })) }
     if (t === 'Unknown Show') return json({ Response: 'True', Rated: 'TV-14', imdbRating: '7.5' })
     return json({ Response: 'False', Error: 'Incorrect IMDb ID.' })
   }
@@ -155,4 +156,21 @@ test('the sweep stands down while somebody is watching', async () => {
   const ran = await r.sweepRatings({ limit: 10, at: t0 + 8 * DAY })
   assert.equal(ran, null, 'nothing runs while a play has the box')
   assert.equal(seen.omdb.length, before)
+})
+
+test('the home screen\'s shows are looked up first, in the order they are drawn', async () => {
+  addSeries(60, 'Front Show', 'tt1000003')
+  const before = seen.omdb.length
+  r.prioritizeRatings([60])
+  await new Promise((done) => setTimeout(done, 300))
+  assert.ok(seen.omdb.slice(before).some((q) => q.includes('tt1000003')), 'the show on screen was asked about at once')
+})
+
+test('OMDb refusing (HTTP 401, its daily limit) is not held against the show', async () => {
+  addSeries(61, 'Limited Show', 'tt4010401')
+  r.queueRating(61, true)
+  await new Promise((done) => setTimeout(done, 300))
+  assert.equal(db.prepare('SELECT 1 FROM rating_tries WHERE series_id = 61').get(), undefined, 'no try was charged to the show')
+  const at = r.ratingsStatus().omdb.resumesAt
+  assert.ok(at && at > now(), `the admin can see when OMDb will be asked again: ${at}`)
 })

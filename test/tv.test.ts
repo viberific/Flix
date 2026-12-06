@@ -168,7 +168,8 @@ test('a trailer is on screen two seconds after the press: what it needs is fetch
   assert.match(app, /const PREVIEW_HOLD_MS = 1300/)
   assert.match(app, /const PREVIEW_GROW_MS = 700/)
   assert.match(app, /if \(!id \|\| noTrailer\.has\(id\) \|\| !onHome\(\) \|\| blocked\(\)\) return/, 'only on Home, only with trailers switched on')
-  assert.match(app, /document\.addEventListener\('focusin', \(e\) => \{ const t = e\.target\.closest\?\.\('#app \.tile'\); if \(t\) warm\(t\) \}\)/)
+  // Warmed once the highlight rests on it for a moment, not on every press of a held arrow key.
+  assert.match(app, /warmT = setTimeout\(\(\) => \{ if \(document\.activeElement === t\) warm\(t\) \}, 350\)/)
   assert.match(css, /\.p-wait:has\(> \.mark\) \.p-glass:not\(\[hidden\]\) \{ display: grid; \}/, 'the facts show on a laptop and a phone on its side too')
 })
 
@@ -204,7 +205,7 @@ test('a remote reaches the logo: Left and Right leave a text field at the edge o
 
 test('a television eases its own scrolling and animates the focus ring on the compositor only', () => {
   assert.match(app, /function easeScroll\(box, prop, to\)/)
-  assert.match(app, /if \(isTv\) easeScroll\(window, 'scrollTop', scrollY \+ want\)/)
+  assert.match(app, /if \(isTv\) easeScroll\(window, 'scrollTop', y\)/)
   assert.match(app, /if \(isTv\) easeScroll\(p, 'scrollLeft', p\.scrollLeft \+ dxs\)/)
   assert.match(css, /html\.tv, html\.tv \.row-scroll \{ scroll-behavior: auto; \}/)
   assert.match(css, /html\.tv \.tile:focus \.poster \{ transform: scale\(1\.07\); will-change: transform;/)
@@ -288,7 +289,9 @@ test('a television glides scrolls on the compositor: one jump of the scroll posi
   // No scrollTop written frame by frame from script: that waited on the TV's busy main thread on every frame.
   assert.doesNotMatch(body, /requestAnimationFrame/)
   assert.match(body, /sc\[prop\] = to/)
-  assert.match(body, /el\.animate\(\[\{ transform: `translate\$\{axis\}\(\$\{start\}px\)` \}, \{ transform: 'none' \}\]/)
+  // On `translate` where the WebView has it, so a highlighted pill's own scale is not replaced during the slide.
+  assert.match(body, /el\.animate\(\[glideFrame\(axis, start\), glideFrame\(axis, 0\)\]/)
+  assert.match(app, /CSS\.supports\('translate', '1px 0px'\) \? 'translate' : 'transform'/)
   // A press mid-glide carries on from where the content is drawn, and the reveal measures where things will land.
   assert.match(body, /const carry = glideOffset\(sc\)/)
   assert.match(app, /const pageOff = isTv \? glideOffset\(document\.scrollingElement\) : 0/)

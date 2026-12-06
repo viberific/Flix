@@ -309,34 +309,29 @@ test('a Queue card never changes the row\'s height while it grows or comes back 
   } finally { await p.close() }
 })
 
-test('a player that never plays is put away after a while, never grows the card, and says so once in the log', { skip }, async () => {
+test('a player that never plays is put away after a while, opens the card on the TV meanwhile, and says so once in the log', { skip }, async () => {
   const p = await page(-1)
   try {
     diags.length = 0
     await firstTile(p)
-    // The player is made (invisible, inside the poster), but the card waits for a moving picture before it opens out: a
-    // trailer that never starts must never leave a 16:9 box blown up round the still, which is what the TV showed.
+    // On a television the card opens out the moment the hold completes, with the light still round it, so the hold is seen
+    // to work while the trailer loads; a trailer that never starts then closes it back to its poster.
     await p.waitForFunction(() => !!document.activeElement?.querySelector('.pv-stage'), null, { timeout: 8000 })
-    let grew = false
-    for (let i = 0; i < 24 && !grew; i++) {
-      const s = await snap(p)
-      grew = s.grown
-      if (!s.stage) break
-      await p.waitForTimeout(500)
-    }
-    assert.equal(grew, false, 'the card stays a poster while nothing plays')
-    await p.waitForFunction(() => !document.activeElement?.querySelector('.pv-stage'), null, { timeout: 12_000 })
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-grow'), null, { timeout: 8000 })
+    assert.equal((await snap(p)).live, false, 'opened, but no picture is shown while nothing plays')
+    await p.waitForFunction(() => !document.activeElement?.querySelector('.pv-stage'), null, { timeout: 32_000 })
+    await p.waitForFunction(() => !document.activeElement?.classList.contains('pv-grow'), null, { timeout: 4000 })
     const s = await snap(p)
     assert.equal(s.stage, false, 'no player left behind')
     assert.ok(s.posterVisible, 'the poster is showing, never a black box')
     await p.waitForTimeout(200)
-    const mine = diags.filter((d) => d?.area === 'trailer')
+    const mine = diags.filter((d) => d?.area === 'trailer' && d?.ctx?.where === 'preview' && !d?.ctx?.why)
     assert.equal(mine.length, 1, 'one line per attempt, not one per frame: ' + JSON.stringify(diags))
     assert.equal(mine[0].kind, 'trailer')
-    assert.equal(mine[0].ctx?.where, 'preview', 'the row trailer, not the billboard')
     assert.equal(mine[0].ctx?.video, 'vid1', 'which video it was')
     assert.equal(mine[0].ctx?.state, null, 'the stub never reported a state, so the player had none to give')
     assert.equal(mine[0].ctx?.code, null, 'no error was reported: the wait simply ran out')
+    assert.ok(diags.some((d) => d?.ctx?.why === 'direct-fail'), 'the TV tried Flix\'s own copy first, and the log says it could not: ' + JSON.stringify(diags))
   } finally { await p.close() }
 })
 

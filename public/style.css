@@ -1673,21 +1673,28 @@ html.tv .ep:focus .eo { -webkit-line-clamp: 5; }
 .tvsearch { display: inline-flex; flex: 1; text-decoration: none; color: var(--dim); }
 .tvsearch span { font-size: 15px; }
 html.tv .tvsearch:focus { border-color: var(--accent); box-shadow: var(--tv-ring); color: var(--fg); }
-.tvs { max-width: 1180px; }
-.tvs-q { display: flex; align-items: center; gap: 4px; min-height: 64px; margin: 0 0 14px; padding: 0 22px; border-radius: 18px; font-size: 30px; font-weight: 600; letter-spacing: .01em;
+/* The keyboard down the left quarter of the screen, the results across the rest (searchTvView). */
+.tvs { display: grid; grid-template-columns: minmax(280px, 25%) minmax(0, 1fr); gap: 0 44px; align-items: start; }
+.tvs-side { position: sticky; top: 92px; display: grid; gap: 16px; align-content: start; }
+.tvs-q { display: flex; align-items: center; gap: 4px; min-height: 54px; padding: 0 16px; border-radius: 14px; font-size: 24px; font-weight: 600; letter-spacing: .01em; overflow: hidden; white-space: nowrap;
   background-color: var(--glass-fill); background-image: var(--glass); box-shadow: var(--glass-edge); }
-.tvs-q .dim { font-weight: 500; font-size: 26px; }
-.tvs-caret { display: inline-block; width: 3px; height: 34px; margin-left: 2px; border-radius: 2px; background: var(--accent); animation: caretBlink 1s steps(2, start) infinite; }
+.tvs-icon { display: inline-flex; color: var(--dim); margin-right: 8px; } .tvs-icon svg { width: 22px; height: 22px; }
+.tvs-q .dim { font-weight: 500; font-size: 22px; }
+.tvs-caret { display: inline-block; flex: none; width: 3px; height: 28px; margin-left: 2px; border-radius: 2px; background: var(--accent); animation: caretBlink 1s steps(2, start) infinite; }
 @keyframes caretBlink { to { visibility: hidden; } }
 .tvs-q #tvsph:not([hidden]) { margin-left: -4px; }
-.tvs-kb { display: grid; gap: 10px; }
-.tvs-row { display: flex; gap: 10px; }
-.key { flex: 1 1 0; min-width: 0; height: 58px; padding: 0; border-radius: 14px; font-size: 22px; font-weight: 650; color: var(--fg); border: 1px solid var(--line);
+.tvs-kb { display: grid; gap: 8px; }
+.tvs-keys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.tvs-ops { display: flex; gap: 8px; }
+.key { min-width: 0; height: 46px; padding: 0; border-radius: 10px; font-size: 19px; font-weight: 650; color: var(--fg); border: 1px solid var(--line);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   background-color: var(--glass-fill); background-image: var(--glass); box-shadow: var(--glass-edge); }
-.key.wide { flex: 2 1 0; font-size: 18px; }
-html.tv .key:focus { transform: scale(1.1); box-shadow: var(--tv-ring); background-color: var(--surface-2); transition: transform .15s var(--ease); }
-.tvs-in { margin: 12px 0 0; }
-.tvs .grid { margin-top: 6px; }
+.key svg { width: 18px; height: 18px; }
+.key.wide { flex: 1 1 0; font-size: 16px; }
+html.tv .key:focus { transform: scale(1.08); box-shadow: var(--tv-ring); background-color: var(--fg); color: var(--bg); transition: transform .12s var(--ease); }
+.tvs-main { min-width: 0; }
+.tvs-main .sec { margin-top: 0; }
+html.tv .tvs-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 30px 20px; }
 @media (prefers-reduced-motion: reduce) { .tvs-caret { animation: none; } }
 
 /* ---------- final polish ---------- */
@@ -2189,3 +2196,41 @@ html.tv .p-wait.gone.tvfade { background: #000; opacity: 0; visibility: visible;
 html.tv .p-wait.gone.tvfade *, html.tv .p-wait.gone.tvfade *::before { animation-play-state: paused !important; transition: none !important; }
 html.tv .p-wait.gone.tvfade .p-intro { opacity: 1; }
 html.tv .p-wait.gone.tvfade .mark::after { display: none; }
+
+/* ---------- 0.3.174 fixes ---------- */
+/* The account menu is the same glass as the PIN box and the other cards: the surface at two-thirds with the page blurred
+   behind it. It sits above everything in the top bar (the bar's fade, header#top::after, used to paint over its top).
+   Its blur never worked: a blur nested inside the bar's own blur only sees the bar, so the posters showed through it sharp.
+   While it is open the bar sets its own blur aside (it is nearly solid anyway), and the menu's blur reaches the page. */
+#top > .menu { z-index: 5; }
+.menu:not(.p-menu .menu) { background-color: color-mix(in srgb, var(--surface) 66%, transparent); backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4); }
+header#top:has(> .menu:not(.out)) { backdrop-filter: none; -webkit-backdrop-filter: none; background: color-mix(in srgb, var(--bg) 92%, transparent); }
+.menu .who { color: rgba(255,255,255,.72); }
+/* A television draws no blur at all (it costs the chip too much), so glass there is thicker -- the same 92% the player's
+   glass cards use on a TV -- or the page reads straight through the words. The PIN box matches it. */
+html.tv .menu:not(.p-menu .menu), html.tv .pin-box { background-color: color-mix(in srgb, var(--surface) 92%, transparent); background-image: var(--glass); }
+/* A profile's initial, centred on its cap height rather than on the line box: with line-height 1 the room kept for
+   descenders sat under a capital letter, which read as the letter riding high in its circle. */
+.avm > span { display: block; transform: translateY(.06em); }
+@supports (text-box: trim-both cap alphabetic) { .avm > span { text-box: trim-both cap alphabetic; transform: none; } }
+/* A selected season stays black on its white pill when the highlight is on it (the TV's focus rule turned its text white:
+   white on white). The ring says it is highlighted. */
+html.tv .pills .pill[aria-selected="true"]:focus, html.tv .pills .pill[aria-selected="true"]:focus-visible { background-color: var(--fg); background-image: none; color: var(--bg); }
+html.tv .pills .pill[aria-selected="true"]:focus .pill-ck { color: inherit; }
+/* Settings keeps its accent tab on the highlight, which reads on any tab. */
+html.tv .snav .pills .pill[aria-selected="true"]:focus { background-color: var(--accent); color: #fff; }
+/* The TV app's trailers are a plain <video> of Flix's own copy (videoTrailer in app.js), not YouTube's player: nothing of
+   YouTube's to crop away, so the picture simply fills the card, or the billboard, edge to edge. */
+.pv-stage > video.pv-vid { left: 0; top: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; background: transparent; }
+.hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 0; }
+/* The light round a held poster, on a television: a plain bright ring and halo that brightens over the hold and breathes
+   while the trailer loads. The full version (a masked conic ring and comets) leans on mask compositing and color-mix,
+   and on the TV's WebView nothing of it was seen at all -- the hold looked like it did nothing. Box shadows and opacity
+   only, which every WebView draws. */
+html.tv .pv-glow > b { display: none; }
+html.tv .pv-glow > i::before, html.tv .pv-glow > i::after { display: none; }
+html.tv .pv-glow > i { inset: -5px; border-radius: calc(var(--radius) + 5px); border: 3px solid #fff;
+  box-shadow: 0 0 0 2px var(--accent), 0 0 22px 6px rgba(255, 92, 70, .75), 0 0 46px 12px rgba(255, 61, 110, .35); }
+html.tv .pv-glow > i { animation: pvChargeTv var(--pv-rest, 1.3s) ease-out forwards, pvBreathe 1.6s ease-in-out var(--pv-rest, 1.3s) infinite; }
+html.tv .pv-glow.pop > i { animation: pvPop .85s cubic-bezier(.2,.7,.3,1) forwards; }
+@keyframes pvChargeTv { 0% { opacity: .45; } 100% { opacity: 1; } }
