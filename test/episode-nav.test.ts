@@ -1,4 +1,4 @@
-// Two things a family hit on the TV: the previous/next episode pills could not be reached with the remote, and "Up next"
+// Two things a family hit on the TV: the next-episode pill (since removed: Up next's thumbnail is the one way on) and "Up next"
 // moved on to the next episode while the credits had barely begun (or a reality show was still playing under them).
 // The player runs for real, as in player-bar.test.ts, with a television's user agent.
 import { test, before, after } from 'node:test'
@@ -67,6 +67,7 @@ before(async () => {
       if (p === '/api/continue') return json({ items: [] })
       if (p === '/api/leaving') return json({ items: [] })
       if (p === '/api/watch') return json(watch)
+      if (p === '/api/series') return json({ series: url.searchParams.get('q') === 'nowhere' ? [] : [{ id: 7, name: 'The Other One' }, { id: 5, name: 'Undertow' }] })
       if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: ['S01E01', 'S01E02', 'S01E03'].map((label, i) => ({ label, season: 1, episode: i + 1, available: true,
         still: `/api/still/5/1/${i + 1}`, overview: label === 'S01E03' ? 'The one where everything that was set up comes to a head, at last.' : null })) })
       if (p.startsWith('/api/still/')) { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')) }
@@ -96,8 +97,10 @@ before(async () => {
 after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
 
 /** Open the player and wait until the episode is really playing (the intro holds the picture for four seconds first). */
-async function playing(init = ''): Promise<Page> {
-  const page = await browser!.newPage({ viewport: { width: 1920, height: 1080 }, userAgent: 'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36' })
+const TV_UA = 'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
+const DESKTOP_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
+async function playing(init = '', userAgent = TV_UA): Promise<Page> {
+  const page = await browser!.newPage({ viewport: { width: 1920, height: 1080 }, userAgent })
   await page.addInitScript({ content: MEDIA + ';' + init })
   // Home first, then the episode: opening the app straight onto a deep page is a separate path (the app puts Home behind it
   // in the history), and this test is about the player, not the router.
@@ -112,23 +115,15 @@ async function playing(init = ''): Promise<Page> {
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
 async function press(page: Page, k: string) { await page.keyboard.press(k); await page.waitForTimeout(120) }
 
-test('a remote reaches the next-episode pill, and there is no previous-episode pill', { skip }, async () => {
+test('there is no next-episode pill: moving on is Up next\'s thumbnail, and the bar walks as before', { skip }, async () => {
   const page = await playing()
   try {
-    await page.waitForFunction(() => !document.getElementById('peps')?.hidden, null, { timeout: 10_000 })
-    assert.equal(await page.$('#pl #peps .p-ep.prev'), null, 'going back an episode is the show page\'s job')
+    await page.waitForTimeout(1500)
+    assert.equal(await page.$('#pl #peps, #pl #pnext, #pl .p-ep'), null, 'no pill above the bar')
     await press(page, 'ArrowUp')
     assert.equal(await focused(page), 'ppp', 'up from the picture lands on play/pause')
-    await press(page, 'ArrowUp')
-    assert.equal(await focused(page), 'pnext', 'up again reaches the next-episode pill')
-    await press(page, 'ArrowLeft')
-    assert.equal(await focused(page), 'pnext', 'with nothing beside it, left stays put')
-    await press(page, 'ArrowDown')
-    assert.equal(await focused(page), 'ppp', 'down comes back to play/pause')
     await press(page, 'ArrowLeft'); await press(page, 'ArrowLeft'); await press(page, 'ArrowLeft')
     assert.equal(await focused(page), 'pbw', 'left along the bar stops at back-10')
-    await press(page, 'ArrowUp'); await press(page, 'Enter')
-    await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
   } finally { await page.close() }
 })
 
@@ -243,11 +238,12 @@ test('Skip intro goes by itself once the intro is over', { skip }, async () => {
   } finally { await page.close(); info = INFO }
 })
 
-test('the Up next card shows the next episode\'s still and what it is about', { skip }, async () => {
+test('the Up next card says what the next episode is about, with no picture (the same card every time)', { skip }, async () => {
   const page = await playing()
   try {
     await seek(page, 1210)
-    await page.waitForSelector('#pl .p-next.has-still .p-next-still img.in', { timeout: 6000 })
+    await page.waitForSelector('#pl .p-next .p-next-o', { timeout: 6000 })
+    assert.equal(await page.$('#pl .p-next img, #pl .p-next.has-still'), null, 'no thumbnail')
     assert.match(await page.$eval('#pl .p-next .p-next-o', (p) => p.textContent ?? ''), /comes to a head/)
   } finally { await page.close() }
 })
@@ -337,4 +333,64 @@ test('after ten episodes that started themselves, the next one asks "Still watch
     await press(page, 'Enter')
     await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
   } finally { await page.close(); info = INFO }
+})
+
+test('seeking while paused puts the pause card away, and it comes back once the seeking stops', { skip }, async () => {
+  const page = await playing()
+  try {
+    await page.waitForTimeout(4500) // past the logo's hold
+    await page.evaluate(() => (document.getElementById('ppp') as HTMLButtonElement).click())
+    await page.waitForFunction(() => !document.getElementById('pinfo')?.hidden, null, { timeout: 5000 })
+    await page.evaluate(() => (document.getElementById('pfw') as HTMLButtonElement).click())
+    assert.equal(await page.$eval('#pinfo', (el) => (el as HTMLElement).hidden), true, 'skipping ahead hides the card at once')
+    await page.waitForTimeout(800)
+    assert.equal(await page.$eval('#pinfo', (el) => (el as HTMLElement).hidden), true, 'and it stays down just after')
+    await page.waitForFunction(() => !document.getElementById('pinfo')?.hidden, null, { timeout: 5000 })
+  } finally { await page.close() }
+})
+
+test('once the show starts, the way out plays to its end (not cut short by "playing") and the layer is then put away', { skip }, async () => {
+  const page = await playing('', DESKTOP_UA) // a television fades the layer away at once instead, by design
+  try {
+    const state = () => page.$eval('#wait', (w) => ({ gone: w.classList.contains('gone'), settled: w.classList.contains('settled') }))
+    await page.waitForFunction(() => document.getElementById('wait')?.classList.contains('gone'), null, { timeout: 8000 })
+    await page.waitForTimeout(600)
+    assert.deepEqual(await state(), { gone: true, settled: false }, 'still flying a moment after the show started')
+    await page.waitForFunction(() => document.getElementById('wait')?.classList.contains('settled'), null, { timeout: 4000 })
+  } finally { await page.close() }
+})
+
+test('the TV app\'s media session (Google Assistant) drives the player, and is told what is playing', { skip }, async () => {
+  // window.FlixMedia stands in for the Android app's bridge (FlixMedia.java): it records what the page tells it.
+  const page = await playing(`window.__told = []; window.FlixMedia = { state: (j) => window.__told.push(JSON.parse(j)), end: () => window.__told.push('end'), ready: () => {} }`)
+  try {
+    await page.waitForFunction(() => (window as any).__told.some((o: any) => o.state === 'playing'), null, { timeout: 10_000 })
+    const last = await page.evaluate(() => (window as any).__told.at(-1))
+    assert.equal(typeof last.title, 'string', 'a title is told')
+    assert.ok(last.dur > 0, 'and the length, in ms')
+    assert.equal(await page.evaluate(() => (window as any).__flixMedia('pause')), true)
+    await page.waitForFunction(() => (document.querySelector('#pl video') as HTMLVideoElement).paused)
+    await page.waitForFunction(() => (window as any).__told.at(-1).state === 'paused', null, { timeout: 5000 })
+    // "Skip forward 30 seconds" comes as an absolute position worked out from what the session was told
+    await page.evaluate(() => (window as any).__flixMedia('seek', 300))
+    await page.waitForFunction(() => Math.abs((document.querySelector('#pl video') as HTMLVideoElement).currentTime - 300) < 1)
+    await page.evaluate(() => (window as any).__flixMedia('play'))
+    await page.waitForFunction(() => !(document.querySelector('#pl video') as HTMLVideoElement).paused)
+    // "Next episode"
+    await page.evaluate(() => (window as any).__flixMedia('next'))
+    await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
+  } finally { await page.close() }
+})
+
+test('"Play <show> on Flix" plays the closest match from where the viewer is; an unknown name opens search', { skip }, async () => {
+  const page = await playing()
+  try {
+    await page.evaluate(() => { location.hash = '#/' })
+    await page.waitForFunction(() => !document.querySelector('#pl'))
+    await page.evaluate(() => (window as any).__flixVoice('play', 'undertow'))
+    await page.waitForFunction(() => location.hash.startsWith('#/play/5/1/'), null, { timeout: 8000 })
+    await page.evaluate(() => (window as any).__flixVoice('play', 'nowhere'))
+    await page.waitForFunction(() => location.hash === '#/search', null, { timeout: 8000 })
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('flix.tvq')), 'nowhere')
+  } finally { await page.close() }
 })

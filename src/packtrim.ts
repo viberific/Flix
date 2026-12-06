@@ -171,7 +171,7 @@ export async function trimPack(torrentId: number, wanted: number[], reason: stri
   }
   await qb.pause(d.info_hash)
   await qb.recheck(d.info_hash).catch(() => {})
-  console.log(`[packtrim] torrent ${torrentId}: removed ${picked.map((f) => f.label).join(', ')} (${(freed / 1e9).toFixed(1)} GB), stopped seeding: ${reason}`)
+  console.log(`[packtrim] torrent ${torrentId}: removed ${picked.map((f) => f.label).join(', ')} (${(freed / 1073741824).toFixed(1)} GB), stopped seeding: ${reason}`)
   return { trimmed: picked, freed }
 }
 

@@ -1,4 +1,4 @@
-// The sit-back screensavers: the player's artwork after 30 seconds paused (it was 60), and the home page's slideshow staying
+// The sit-back screensavers: the player's artwork after 60 seconds paused (counted from the pause), and the home page's slideshow staying
 // away while a trailer is playing -- it used to fade posters over a running trailer, two moving pictures at once.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -8,11 +8,11 @@ const app = ['app', 'player'].map((f) => readFileSync(new URL(`../public/${f}.js
 const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8')
 const line = (re: RegExp) => app.split('\n').find((l) => re.test(l)) ?? ''
 
-test('paused playback sits back after 30 seconds, not 60', () => {
+test('paused playback sits back after 60 seconds, counted from the pause', () => {
   const wake = line(/idleT = setTimeout\(\(\) => \{ if \(v && v\.paused\)/)
   assert.ok(wake, 'the paused-playback timer is still there')
-  assert.match(wake, /\}, 30000\)/, '30 seconds')
-  assert.doesNotMatch(wake, /60000/, 'not the old minute')
+  assert.match(wake, /\}, 60000\)/, '60 seconds')
+  assert.match(app, /addEventListener\('pause', \(\) => \{ if \(alive && started && !holding\) wake\(\) \}\)/, 'pausing restarts the count (not the intro\'s own hold behind the logo)')
 })
 
 test('the home slideshow is put away when a trailer starts, and comes back after', () => {

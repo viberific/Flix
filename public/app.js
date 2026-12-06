@@ -139,7 +139,8 @@ async function apiFetch(path, body, method, timeoutMs) {
   return data
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-const gb = (n) => (n / 1073741824).toFixed(2) + ' GB'
+const GIB = 1073741824, TIB = GIB * 1024 // every size is binary, the server's messages included
+const gb = (n) => (n / GIB).toFixed(2) + ' GB'
 const mbps = (n) => (n / 1048576).toFixed(1) + ' MB/s'
 const go = (h) => { location.hash = h }
 const hue = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)
@@ -516,7 +517,7 @@ function downloadSheet({ seriesId, name, season }) {
       if (!m.isConnected) return
       let space = plan?.space ?? null                                     // what the server has to spare, or null when it cannot say
       const bytesOf = (k) => (plan?.seasons ?? []).find((x) => String(x.season ?? 'x') === String(k))?.bytes ?? 0
-      const size = (b) => (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
+      const size = (b) => (b >= 10 * GIB ? Math.round(b / GIB) : (b / GIB).toFixed(1)) + ' GB'
       const by = new Map()
       for (const e of d.episodes ?? []) { const k = e.season ?? 'x'; (by.get(k) ?? by.set(k, []).get(k)).push(e) }
       const rows = [...by.entries()].sort((a, b) => (a[0] === 'x' ? 1e9 : a[0]) - (b[0] === 'x' ? 1e9 : b[0])).map(([k, list]) => ({
@@ -615,7 +616,7 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
     $('#pok', m).onclick = () => end(true)
     m.addEventListener('click', (e) => { if (e.target === m) end(false) })
     m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(false) } })
-    const size = (b) => b >= 1e12 ? (b / 1e12).toFixed(b >= 1e13 ? 0 : 1).replace(/\.0$/, '') + ' TB' : (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
+    const size = (b) => b >= TIB ? (b / TIB).toFixed(b >= 10 * TIB ? 0 : 1).replace(/\.0$/, '') + ' TB' : (b >= 10 * GIB ? Math.round(b / GIB) : (b / GIB).toFixed(1)) + ' GB'
     const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
     const meter = (sp) => {
       if (!sp) { $('#spm', m).hidden = true; return }
@@ -1938,15 +1939,15 @@ async function seriesView(id) {
     
     app.innerHTML = `<section class="s-hero${isTv || isCar ? '' : ' has-back'}"><div class="bd" id="sbd"></div>${isTv || isCar ? '' : `<button class="icon-btn s-back" id="sback" aria-label="Back" title="Back">${I.back}</button>`}<div class="s-in pad">${art(series.poster, series.name)}
       <div class="s-meta"><h1 class="rise">${esc(series.name)}</h1>
-      <div class="line rise" style="--i:1"><span class="chip" id="rchip" title="${series.source === 'imdb' ? 'From IMDb' : series.source === 'tmdb' ? 'From TMDB' : 'No rating known'}">${esc(series.rating || 'Unrated')}</span><span class="facts">${[
+      <div class="line rise" style="--i:1"><span class="chip" id="rchip" title="${series.source === 'imdb' ? 'From IMDb' : series.source === 'tmdb' ? 'From TMDB' : 'No rating known'}">${esc(series.rating || 'Unrated')}</span><span class="facts"><span class="fl">${[
         series.score ? `<span title="${esc(SCORE_NAME[series.scoreSource] ?? 'IMDb')} rating"><span class="star">★ ${esc(series.score.toFixed(1))}</span> ${esc(SCORE_NAME[series.scoreSource] ?? 'IMDb')}</span>` : '',
         series.year ? String(series.year) : '', `${episodes.length} episode${episodes.length === 1 ? '' : 's'}`, keys.length > 1 ? `${keys.length} seasons` : '',
         ...series.genres.slice(0, 3).map(esc),
-      ].filter(Boolean).join(' · ')}</span>${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
+      ].filter(Boolean).map((f) => `<span>${f}</span>`).join('')}</span></span>${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
         </div>
       <div class="rise" style="--i:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
         ${hero ? `<button class="btn primary" id="hp">${I.play} ${started ? 'Resume' : 'Play'} ${esc(epShort(hero))}${minsLeft(hero) ? `<span class="btn-sub">${minsLeft(hero)} min left</span>` : ''}</button>` : `<span class="dim">Nothing is available to play right now.</span>`}
-        ${episodes.some((e) => e.available) ? `<button class="btn" id="sdl" title="Have Flix download this show so every episode starts instantly">${I.dl} <span>Download</span></button>` : ''}
+        ${me.is_admin && episodes.some((e) => e.available) ? `<button class="btn" id="sdl" title="Have Flix download this show so every episode starts instantly">${I.dl} <span>Download</span></button>` : ''}
         <span class="thumbs" role="group" aria-label="Rate this show"><button class="btn icon-thumb" id="tu" aria-label="Thumbs up" title="I like this" aria-pressed="${series.vote === 1}">${I.up}</button><button class="btn icon-thumb" id="td" aria-label="Thumbs down" title="Not for me" aria-pressed="${series.vote === -1}">${I.down}</button></span>
         </div></div></div></section>
       <div class="pad">${series.overview ? `<p class="summary">${esc(series.overview)}</p>` : ''}
@@ -2128,6 +2129,16 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('flix.' + k); return v === null ? d : JSON.parse(v) } catch { return d } },
   set(k, v) { try { localStorage.setItem('flix.' + k, JSON.stringify(v)) } catch { /* private mode */ } },
 }
+
+/** How big captions are drawn: small, medium (the default) or large. Each person picks it for each kind of screen -- what
+    they choose on the TV stays the TV's, wherever they sign in on one, and a phone keeps its own -- and it is kept on
+    their account (me.prefs, 'cueSize.<platform>'). One attribute on the page, which every way captions are drawn (the
+    browser's own, the TV app's layer, the car's) reads in style.css. */
+const CUE_SIZES = [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']]
+const PLATFORM = isTv ? 'tv' : isCar ? 'car' : matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches ? 'phone' : 'computer'
+const cueKey = 'cueSize.' + PLATFORM
+const cueSize = () => { const v = me?.prefs?.[cueKey]; return CUE_SIZES.some(([k]) => k === v) ? v : 'm' }
+function applyCueSize() { document.documentElement.dataset.cue = cueSize() }
 
 /** A short line that says why something did not happen, in place, and goes away by itself. One at a time. */
 let noteTimer
@@ -2362,12 +2373,12 @@ function storageChart(el, h) {
   const pts = h.points
   const W = Math.max(300, el.clientWidth || 720), H = 220, L = 46, R = 14, T = 14, B = 26 // drawn at the real width, so text is never stretched
   const max = Math.max(...pts.map((p) => p[1]), 1)
-  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].map((g) => g * 1e9).find((s) => max * 1.08 / s <= 4) ?? 1e13
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].map((g) => g * GIB).find((s) => max * 1.08 / s <= 4) ?? 10000 * GIB
   const top = Math.max(step, Math.ceil((max * 1.05) / step) * step)
   const t0 = pts[0][0], t1 = pts[pts.length - 1][0]
   const x = (t) => L + ((t - t0) / (t1 - t0 || 1)) * (W - L - R)
   const y = (b) => T + (1 - b / top) * (H - T - B)
-  const unit = (b) => (top >= 1e12 ? (b / 1e12).toFixed(1) + ' TB' : Math.round(b / 1e9) + ' GB')
+  const unit = (b) => (top >= TIB ? (b / TIB).toFixed(1) + ' TB' : Math.round(b / GIB) + ' GB')
   const line = (list) => list.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join('')
   // Before real measuring began the line is an estimate (from when downloads were added and removed): drawn dashed.
   const cut = h.since ? pts.findIndex((p) => p[0] >= h.since) : -1
@@ -2431,7 +2442,7 @@ function downloadsPanel(data, root) {
   const shortName = (x) => esc(x.group_name.includes(' - ') ? x.group_name.slice(x.group_name.lastIndexOf(' - ') + 3) : x.group_name)
   const storage = (d, h) => {
     const disk = d.disk, pct = disk ? Math.round((disk.free / disk.total) * 100) : 100
-    const state = !disk ? '' : disk.free < Math.max(d.minFreeGb * 1e9, (d.minFreePct / 100) * disk.total) ? ['bad', 'Almost full'] : pct < d.warnFreePct ? ['warn', 'Getting low'] : ['ok', 'Healthy']
+    const state = !disk ? '' : disk.free < Math.max(d.minFreeGb * GIB, (d.minFreePct / 100) * disk.total) ? ['bad', 'Almost full'] : pct < d.warnFreePct ? ['warn', 'Getting low'] : ['ok', 'Healthy']
     const issues = (h?.issues ?? []).map((i) => `<li class="iss ${i.level}"><b>${esc(i.title)}</b><span>${esc(i.detail)}</span>${i.link ? `<a href="${esc(i.link)}">Fix</a>` : ''}</li>`).join('')
     // Everything finished on disk, biggest first. Torrents still short of their seeding goal are listed but cannot be
     // removed (BTN's rule), and are never in the grouped view below either.
@@ -3182,7 +3193,7 @@ function settingsPanel(data, root) {  let btn = data.btn, qbs = data.qb, tm = da
 }
 
 /* ---------- downloads (watch without a connection) ---------- */
-const mb = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB')
+const mb = (n) => (n >= GIB ? (n / GIB).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB')
 
 /** Your own account: your colour, the name, the password. Each part saves on its own. */
 function profileView() {
@@ -3194,6 +3205,9 @@ function profileView() {
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Your initial, in the colour you pick, is how you appear beside your name and on “Who’s watching?”.</p>
       <h2 class="sec">On this device</h2>
       <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you press and hold a show. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <div class="prefrow cue-pref"><span><b>Caption size</b><span class="dim">For subtitles on ${{ tv: 'TVs', phone: 'phones and tablets', computer: 'computers', car: 'the car' }[PLATFORM]}, wherever you sign in. Each kind of screen keeps its own.</span>
+        <span class="pills cue-pick" role="radiogroup" aria-label="Caption size">${CUE_SIZES.map(([k, l]) => `<button type="button" class="pill" role="radio" data-cue="${k}" aria-checked="${cueSize() === k}" aria-selected="${cueSize() === k}">${l}</button>`).join('')}</span>
+        <span class="cue-sample" aria-hidden="true"><span>This is how captions will look.</span></span></span></div>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       ${(() => { const n = Object.values(store.get('autoskip', {})).filter((x) => x === 1).length; return n ? `<div class="prefrow" id="pautoskip"><span><b>Skipping intros</b><span class="dim"> automatically for ${n} show${n === 1 ? '' : 's'} on this device.</span></span><button class="btn" id="pautostop" type="button">Stop</button></div>` : '' })()}
       <h2 class="sec">Name</h2>
@@ -3203,6 +3217,14 @@ function profileView() {
 
     $('#pprev').onchange = (e) => store.set('previews', e.target.checked)
     $('#psting').onchange = (e) => store.set('sting', e.target.checked)
+    app.querySelectorAll('.cue-pick .pill').forEach((b) => b.onclick = () => {
+      const was = cueSize(), v = b.dataset.cue
+      const mark = (k) => app.querySelectorAll('.cue-pick .pill').forEach((x) => { const on = x.dataset.cue === k; x.setAttribute('aria-checked', String(on)); x.setAttribute('aria-selected', String(on)) })
+      me = { ...me, prefs: { ...me.prefs, [cueKey]: v } }; applyCueSize(); mark(v)
+      api('/api/me', { prefs: { [cueKey]: v } }, 'PATCH').then((r) => { if (r?.user) me = r.user }).catch((e) => {
+        me = { ...me, prefs: { ...me.prefs, [cueKey]: was } }; applyCueSize(); mark(was)
+      })
+    })
     // Stop always skipping: every show goes back to the button (and may be offered "always skip" again later).
     if ($('#pautostop')) $('#pautostop').onclick = () => { const a = store.get('autoskip', {}); for (const k of Object.keys(a)) if (a[k] === 1) delete a[k]; store.set('autoskip', a); store.set('skipruns', {}); $('#pautoskip')?.remove() }
     // Save name is only offered once the name is actually different.
@@ -3374,21 +3396,70 @@ function offlineView(why, isGate) {
 }
 
 /** Admins see a red/amber strip on any page when something needs attention (BTN refused us, disk full, engine down). */
+// A dismissed strip stays dismissed (across reloads) until its situation changes: once the issue is gone from the health report
+// its key is forgotten, so the same problem coming back weeks later is a new strip. Kept per device, which is what a dismiss is.
 const HB_KEY = 'flix.hb.dismissed'
-const hbKey = (i) => `${i.level}|${i.title}`
-function hbDismissed() { try { return new Set(JSON.parse(sessionStorage.getItem(HB_KEY) || '[]')) } catch { return new Set() } }
+const HB_LOW = 'Storage almost full'
+const hbKey = (i) => `${i.level}|${i.title}${i.variant ? '|' + i.variant : ''}`
+function hbDismissed() { try { return new Set(JSON.parse(localStorage.getItem(HB_KEY) || '[]')) } catch { return new Set() } }
+function hbSave(s) { try { localStorage.setItem(HB_KEY, JSON.stringify([...s])) } catch {} }
+/** Is there anything "Remove all Watched+Seeded" would actually take? The same test as the bulk button on the Torrents page. */
+// Kept for ten minutes: /api/admin/downloads asks the engine about every torrent, too much to repeat on each minute's refresh.
+let hbCan = null
+async function hbRemovable(fresh) {
+  if (!fresh && hbCan && Date.now() - hbCan.at < 600_000) return hbCan.v
+  const d = await api('/api/admin/downloads').catch(() => null)
+  if (!d) return null
+  hbCan = { at: Date.now(), v: hbHasRemovable(d) }
+  return hbCan.v
+}
+function hbHasRemovable(d) {
+  return d.downloads.some((x) => x.state === 'active' && !x.missing && x.series_id != null && ((x.packWatched?.length ?? 0) > 0 || ((x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length))))
+}
 
-async function healthBanner() {
-  document.getElementById('hb')?.remove()
+let hbTimer = 0, hbRun = 0
+/** Draws (or clears) the strip from a fresh health report. A strip that has not changed is left alone, so the minute-by-minute
+    refresh never flickers; one that has is replaced. `after` re-checks once after that many ms (a removal frees space a little
+    after it is asked for, while the download engine deletes the files). */
+async function healthBanner(after) {
+  clearTimeout(hbTimer)
+  const run = ++hbRun
+  // Keep the numbers current while the strip is up (not during an episode: leaving it runs this again): it used to show the free space from whenever the page was opened.
+  hbTimer = setTimeout(() => { if ($('.player')) return; if (document.visibilityState === 'visible') healthBanner().catch(() => {}); else healthBanner.stale = true }, after ?? 60_000)
   const h = await api('/api/admin/health').catch(() => null)
-  const seen = hbDismissed()
   // banner === false: Settings-only issues (reported problems) never get a strip over the page.
-  const bad = (h?.issues ?? []).filter((i) => i.level !== 'info' && i.banner !== false && !seen.has(hbKey(i)))
-  if (!bad.length || $('.player') || location.hash.startsWith('#/settings')) return
+  const issues = (h?.issues ?? []).filter((i) => i.level !== 'info' && i.banner !== false).map((i) => ({ ...i }))
+  const low = issues.find((i) => i.title === HB_LOW)
+  if (low) {
+    // Sized the way the Torrents page sizes them, so the two never disagree about what is left.
+    if (low.total) low.detail = `${gb(low.free)} (${Math.round((low.free / low.total) * 100)}%) left. Free up space on the Torrents page.`
+    const can = await hbRemovable()
+    if (can === false) Object.assign(low, { variant: 'none', title: 'Storage is getting low', detail: `${low.total ? gb(low.free) + ' left. ' : ''}No watched and seeded shows found.` })
+    else low.variant = 'free' // something to remove, or the list could not be read: offer the button as before
+  }
+  if (run !== hbRun) return // a newer check started meanwhile; it draws
+  const seen = hbDismissed()
+  if (h) {
+    // Forget dismissals for anything that is no longer happening, so it can be shown again if it comes back.
+    const live = new Set(issues.map(hbKey))
+    const kept = new Set([...seen].filter((k) => live.has(k)))
+    if (kept.size !== seen.size) hbSave(kept)
+  }
+  const old = document.getElementById('hb')
+  if (!h && old) return // could not ask: keep what is up rather than blanking it
+  const bad = issues.filter((i) => !seen.has(hbKey(i)))
+  if (!bad.length || $('.player') || location.hash.startsWith('#/settings')) { old?.remove(); return }
   const first = bad[0]
+  const more = bad.length > 1 ? ` <span class="hbmore" title="${esc(bad.slice(1).map((i) => i.title).join('\n'))}">(+${bad.length - 1} more: ${esc(bad.slice(1).map((i) => i.title).join(', '))})</span>` : ''
+  const text = `<b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${more}`
+  // The low-space strip is not a link: its only actions are the button and the dismiss.
+  const isLow = first.variant != null
+  const html = `${isLow ? `<div class="hbmain">${text}</div>` : `<a class="hbmain" href="${esc(first.link || '#/settings')}">${text}</a>`}${first.variant === 'free' ? '<button type="button" class="hbfree"><span class="hbf-l">Remove all Watched+Seeded</span><span class="hbf-s">Free up space</span></button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
+  const cls = 'hbanner ' + first.level
+  if (old && old.dataset.html === html && old.className === cls && old.parentNode === app) return
   const el = document.createElement('div')
-  el.id = 'hb'; el.className = 'hbanner ' + first.level + (location.hash.startsWith('#/settings') ? ' static' : '')
-  el.innerHTML = `<a class="hbmain" href="${esc(first.link || '#/settings')}"><b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${bad.length > 1 ? ` <span class="hbmore" title="${esc(bad.slice(1).map((i) => i.title).join('\n'))}">(+${bad.length - 1} more: ${esc(bad.slice(1).map((i) => i.title).join(', '))})</span>` : ''}</a>${first.title === 'Storage almost full' ? '<button type="button" class="hbfree">Remove all Watched+Seeded</button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
+  el.id = 'hb'; el.className = cls; el.dataset.html = html
+  el.innerHTML = html
   // The low-space strip can clear itself: every episode everybody has finished and that has done its seeding, across every
   // show. The seeding gate is the server's (the same rule as Remove beside a show), so this button never deletes more.
   el.querySelector('.hbfree')?.addEventListener('click', async (e) => {
@@ -3398,20 +3469,24 @@ async function healthBanner() {
       const r = await api('/api/admin/downloads/remove-watched-seeded', {})
       flashNote(`Removed ${r.removed} watched episode${r.removed === 1 ? '' : 's'}, ${gb(r.freed)} freed${r.failed.length ? `; ${r.failed.length} could not go` : ''}`)
       el.remove()
-      healthBanner().catch(() => {})
+      // The engine deletes the files in the background, so the disk is read again once it has had a moment.
+      hbCan = null
+      healthBanner(4000).catch(() => {})
     } catch (err) {
-      b.disabled = false; b.textContent = 'Remove all Watched+Seeded'
+      b.disabled = false; b.innerHTML = '<span class="hbf-l">Remove all Watched+Seeded</span><span class="hbf-s">Free up space</span>'
       flashNote(err.message)
     }
   })
   el.querySelector('.hbx').addEventListener('click', () => {
     const s = hbDismissed()
     for (const i of bad) s.add(hbKey(i))
-    try { sessionStorage.setItem(HB_KEY, JSON.stringify([...s])) } catch {}
+    hbSave(s)
     el.remove()
   })
-  app.prepend(el)
+  if (old) old.replaceWith(el); else app.prepend(el)
 }
+// Back on a tab that sat hidden past a refresh: check now rather than show what it said then.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && healthBanner.stale) { healthBanner.stale = false; healthBanner().catch(() => {}) } })
 
 /* ---------- TVs and keyboards: arrow keys move between things, Back goes back ---------- */
 // A text field is a stop like any other: without it here a remote can never reach the search bar, which is what made
@@ -3844,6 +3919,7 @@ async function route() {
   }
   me = st.user
   myState = st
+  applyCueSize()
   if (me && !logHelloSent) { logHelloSent = true; logHello() }
   if (me && !profiles().some((p) => p.name === me.name)) rememberProfile()
   else if (me) syncProfileAvatar()
@@ -3905,6 +3981,38 @@ async function route() {
   }
 }
 addEventListener('hashchange', route)
+
+/**
+ * Asked for by voice, through the Android app (MainActivity): "Play Severance on Flix" plays it, from the episode this
+ * person is on (the show page's own Play: the one in progress, else the next one not watched); "Search for ... on Flix"
+ * opens search with the words typed in. A show that cannot be played right now opens its page instead, and words that
+ * match no show open search for them, so a voice request always lands somewhere that answers it.
+ */
+window.__flixVoice = async (kind, words) => {
+  const q = String(words || '').trim()
+  const search = () => { try { sessionStorage.setItem('flix.tvq', q.toLowerCase().slice(0, 40)) } catch { /* no storage */ } if (location.hash === '#/search') route(); else go('#/search') }
+  for (let i = 0; !me && i < 60; i++) await new Promise((r) => setTimeout(r, 250)) // just opened: wait for the sign-in to be read
+  if (!me) return
+  if (kind === 'search') return isTv ? search() : go('#/')
+  // "Play Flix" / "resume" with nothing named: the episode at the head of Continue watching, if there is one.
+  if (!q) {
+    if (window.__flixMedia?.('play')) return
+    const c = await api('/api/continue').catch(() => null), it = c?.items?.[0]
+    return it ? go(`#/series/${it.seriesId}`) : go('#/')
+  }
+  const norm = (x) => String(x).toLowerCase().replace(/^the\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim()
+  const find = async (local) => (await api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : '')).catch(() => null))?.series || []
+  let list = await find(true)
+  if (!list.length) list = await find(false)
+  const want = norm(q)
+  const pick = list.find((x) => norm(x.name) === want) || list.find((x) => norm(x.name).startsWith(want)) || list[0]
+  if (!pick) return isTv ? search() : go('#/')
+  const s = await api('/api/series/' + pick.id).catch(() => null)
+  const ep = s && nextEpisode(s.episodes, freshCurrent(pick.id, s.current)).hero
+  go(ep ? playHref(pick.id, ep) : `#/series/${pick.id}`)
+}
+// The app started (or was brought back) by a voice request before this page was ready: it is handed over now.
+try { window.FlixMedia?.ready?.() } catch { /* not the Android app */ }
 if ('serviceWorker' in navigator) {
   // A new version takes over (sw.js skips waiting) while this page is still running the old code against the new server, which
   // is what needed the app force-closed. Start over on the new one -- at the next page change when a film is playing.

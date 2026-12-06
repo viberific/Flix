@@ -542,6 +542,17 @@ test('profile: a person picks their own creature, renames themselves and changes
   assert.ok(await loginAs('prof2', 'anotherpass1'))
   // and a picture can be given up again
   assert.equal((await (await as(c2, () => api('/api/me', { method: 'PATCH', body: JSON.stringify({ avatar: null }) }))).json() as any).user.avatar, null)
+  // caption size is the person's own, kept per kind of screen, and only known settings are taken
+  const setPref = (prefs: any) => as(c2, () => api('/api/me', { method: 'PATCH', body: JSON.stringify({ prefs }) }))
+  assert.equal((await setPref({ 'cueSize.tv': 'l' })).status, 200)
+  assert.equal((await setPref({ 'cueSize.phone': 's' })).status, 200)
+  await as(c2, async () => assert.deepEqual((await jget('/api/me')).user.prefs, { 'cueSize.tv': 'l', 'cueSize.phone': 's' }))
+  assert.equal((await setPref({ 'cueSize.tv': 'huge' })).status, 400)
+  assert.equal((await setPref({ 'evil.tv': 'l' })).status, 400)
+  assert.equal((await setPref({ 'cueSize.fridge': 'm' })).status, 400)
+  await as(c2, async () => assert.equal((await jget('/api/me')).user.prefs['cueSize.tv'], 'l', 'a refused change leaves the rest as it was'))
+  // and they are this person's: someone else on the server has none
+  assert.deepEqual((await jget('/api/me')).user.prefs, {})
 })
 
 test('accounts: guards for last admin / self, password reset signs the user out, removal works', async () => {

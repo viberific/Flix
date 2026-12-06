@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     private FrameLayout stage;
     private WebView web;
     private NativeVideo nativeVideo;
+    private FlixMedia media;
     private View setup, fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
 
@@ -66,6 +67,27 @@ public class MainActivity extends Activity {
         String url = prefs().getString(KEY_URL, null);
         if (url == null) showSetup(null);
         else openFlix(url, state);
+        if (state == null) handleVoice(getIntent());
+    }
+
+    /** Opened again while it runs (singleTask): a voice request ("Play ... on Flix") arrives here. */
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleVoice(intent);
+    }
+
+    /**
+     * Google Assistant naming a show: "Play Severance on Flix" (MEDIA_PLAY_FROM_SEARCH) or "Search for The Bear on Flix"
+     * (SEARCH). Handed to the page (FlixMedia.voice), which plays it or opens search; with no server set up yet there is
+     * nothing to hand it to, and the setup screen stays.
+     */
+    private void handleVoice(android.content.Intent intent) {
+        if (intent == null || media == null) return;
+        String action = intent.getAction(), query = intent.getStringExtra(android.app.SearchManager.QUERY);
+        if (android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH.equals(action)) media.voice("play", query);
+        else if (android.content.Intent.ACTION_SEARCH.equals(action)) media.voice("search", query);
     }
 
     private SharedPreferences prefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
@@ -190,6 +212,9 @@ public class MainActivity extends Activity {
             // The TV's own player, for the files a WebView cannot play the sound of (AC-3 / E-AC-3): see NativeVideo.
             nativeVideo = new NativeVideo(this, root, stage, web, BG, isTv());
             web.addJavascriptInterface(nativeVideo, "FlixNative");
+            // The media session: Google Assistant and the system's media controls (see FlixMedia).
+            media = new FlixMedia(this, web);
+            web.addJavascriptInterface(media, "FlixMedia");
             web.requestFocus();
         }
         if (state == null || web.restoreState(state) == null) web.loadUrl(url);
@@ -430,6 +455,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (nativeVideo != null) { nativeVideo.release(); nativeVideo = null; }
+        if (media != null) { media.release(); media = null; }
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
     }

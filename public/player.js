@@ -89,7 +89,8 @@ function flixSting() {
         o.connect(pg); pg.connect(g); o.start(at); o.stop(at + ring + 0.05)
       }
     }
-    const n1 = t + 0.18, n2 = n1 + 0.3
+    // Timed to the logo's flight in (piArrive): the first note as it nears, the second as it lands.
+    const n1 = t + 0.95, n2 = n1 + 0.3
     mallet(440.0, n1, 0.32, 1.4)    // A4
     mallet(587.33, n2, 0.36, 2.4)   // D5
     // 2. A warm D add9 pad: pairs of slightly detuned sines through a low-pass that opens as it swells and closes as it fades.
@@ -105,6 +106,76 @@ function flixSting() {
       }
     }
   } catch { /* silent intro */ }
+}
+
+/**
+ * The wait, when it runs long: a soft, slowly breathing bed under the logo, in the same key and colour as the sting (D, add9,
+ * rounded sines through a low-pass and the same small room) -- a pad that swells and settles on its own, a filter that drifts,
+ * and now and then a faint high mallet note from the D pentatonic, far back in the reverb. It comes in slowly, stays quiet, and
+ * goes with a fade the moment the picture starts, the player closes, or the first-download trailer brings its own sound in.
+ * Off with the Flix sound (Profile). Returns stop(), and never throws.
+ */
+function waitAmbience() {
+  let stopped = false, notes = null
+  const stop = (fade = 1.6) => {
+    if (stopped) return
+    stopped = true; clearTimeout(notes)
+    try {
+      const c = audioCtx, t = c.currentTime
+      out.gain.cancelScheduledValues(t); out.gain.setValueAtTime(Math.max(0.0001, out.gain.value), t); out.gain.exponentialRampToValueAtTime(0.0001, t + fade)
+      setTimeout(() => { for (const o of oscs) { try { o.stop() } catch { /* already */ } } try { out.disconnect() } catch { /* gone */ } }, fade * 1000 + 200)
+    } catch { /* never started */ }
+  }
+  let out = null; const oscs = []
+  try {
+    if (store.get('sting', true) === false) return stop
+    const AC = window.AudioContext || window.webkitAudioContext
+    if (!AC) return stop
+    audioCtx ??= new AC()
+    const c = audioCtx
+    if (c.state === 'suspended') c.resume().catch(() => {})
+    const t = c.currentTime + 0.05
+    out = c.createGain(); out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(0.07, t + 5)
+    const tone = c.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 2400; tone.Q.value = 0.5
+    out.connect(tone); tone.connect(c.destination)
+    if (!roomIR) {
+      const len = Math.floor(c.sampleRate * 2.4); roomIR = c.createBuffer(2, len, c.sampleRate)
+      for (let ch = 0; ch < 2; ch++) { const d = roomIR.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3.2 }
+    }
+    const verb = c.createConvolver(); verb.buffer = roomIR
+    const wet = c.createGain(); wet.gain.value = 0.6; verb.connect(wet); wet.connect(out)
+    // The pad: D add9 spread wide, each note a detuned pair, through a low-pass whose cutoff drifts slowly with an LFO.
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.9; lp.frequency.value = 700
+    const drift = c.createOscillator(), driftAmt = c.createGain(); drift.frequency.value = 0.045; driftAmt.gain.value = 380
+    drift.connect(driftAmt); driftAmt.connect(lp.frequency); drift.start(t); oscs.push(drift)
+    const pad = c.createGain(); pad.gain.value = 0.5; lp.connect(pad); pad.connect(out); pad.connect(verb)
+    for (const [f, lvl, rate] of [[73.42, 0.34, 0.031], [146.83, 0.3, 0.053], [220.0, 0.24, 0.041], [329.63, 0.16, 0.067], [369.99, 0.13, 0.037]]) {
+      const g = c.createGain(); g.gain.value = lvl
+      // Each note breathes on its own slow cycle, so the chord shifts colour rather than sitting still.
+      const lfo = c.createOscillator(), amt = c.createGain(); lfo.frequency.value = rate; amt.gain.value = lvl * 0.6
+      lfo.connect(amt); amt.connect(g.gain); lfo.start(t); oscs.push(lfo)
+      for (const cents of [-6, 6]) {
+        const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.detune.value = cents
+        o.connect(g); o.start(t); oscs.push(o)
+      }
+      g.connect(lp)
+    }
+    // The glints: a faint, soft mallet note now and then, mostly reverb.
+    const SCALE = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66]
+    // Placed on the audio clock (a timer only wakes up to queue the next one), so they keep an even, unhurried pace.
+    let nextAt = t + 3
+    const glint = () => {
+      if (stopped) return
+      const at = Math.max(nextAt, c.currentTime + 0.05), f = SCALE[Math.floor(Math.random() * SCALE.length)]
+      nextAt = at + 2.6 + Math.random() * 3.4
+      const g = c.createGain(); g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.05, at + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, at + 3)
+      g.connect(verb); const dry = c.createGain(); dry.gain.value = 0.35; g.connect(dry); dry.connect(out)
+      const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.connect(g); o.start(at); o.stop(at + 3.1)
+      notes = setTimeout(glint, Math.max(0, (nextAt - c.currentTime - 0.5) * 1000))
+    }
+    notes = setTimeout(glint, 2500)
+  } catch { /* silent wait */ }
+  return stop
 }
 
 /* ---------- still watching? ----------
@@ -169,7 +240,6 @@ const qAsk = () => { const s = qSetting(); return s === 'auto' ? autoQuality : s
 
 /** "S01E03" reads as "E03" in a short note, the way it is said out loud; anything else is left alone. */
 const ICON = {
-  nextEp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 5v14"/><path d="M6 6l9 6-9 6z" fill="currentColor"/></svg>',
   back10: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">10</text></svg>',
   fwd10: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">10</text></svg>',
   audio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>',
@@ -262,7 +332,7 @@ function warpIntro() {
     const t = 1 + Math.random() * 1.2, first = i < n / 2
     fx += `<i style="--a:${(Math.random() * 360).toFixed(1)}deg;--h:${(1.5 + Math.random() * 4.5).toFixed(1)}px;--w:${(14 + Math.random() * 34).toFixed(1)}vmax;--c:${warm[i % warm.length]};--t:${t.toFixed(2)}s;--d:${(first ? .45 + Math.random() * .25 : .45 + Math.random() * t).toFixed(2)}s"></i>`
   }
-  return `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
+  return `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><i class="pi-win"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
 }
 
 /**
@@ -303,7 +373,6 @@ export function playView(seriesId, season, label) {
         <div class="p-ctl" id="pctl">
           ${isCar ? `<div class="p-title"><b id="pt">${esc(epName(label))}</b><span id="pe"></span></div>` : ''}
           ${isCar ? '<div class="p-sync" id="psync"><span>Sound delay</span><button class="p-btn" id="psyncm" aria-label="Show the picture sooner">−</button><b id="psyncv"></b><button class="p-btn" id="psyncp" aria-label="Hold the picture back longer">+</button></div>' : ''}
-          ${isCar ? '' : `<div class="p-eps" id="peps" hidden><button class="p-btn p-ep next" id="pnext" aria-label="Next episode"><span class="p-ep-t"><small>Next episode</small><b></b></span>${ICON.nextEp}</button></div>`}
           <div class="p-seek" id="pseek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="p-tip" id="ptip" hidden><i class="p-tipshot" id="ptipimg" aria-hidden="true"></i><b id="ptipt">0:00</b></div><div class="p-rail"><i class="p-have" id="phave"></i><i class="p-buf" id="pbuf"></i><i class="p-fill" id="pprog"></i><i class="p-dot" id="pdot"></i></div></div>
           <div class="p-row"><div class="p-l"><span class="p-time" id="ptime">0:00</span><span class="p-ends" id="pends"></span></div>
             <div class="p-c"><button class="p-btn" id="pbw" aria-label="Back 10 seconds">${ICON.back10}</button><button class="p-btn big" id="ppp" aria-label="Play">${ICON.play}</button><button class="p-btn" id="pfw" aria-label="Forward 10 seconds">${ICON.fwd10}</button></div>
@@ -313,8 +382,12 @@ export function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
+    // A wait past the sting and the logo gets the soft ambience (see waitAmbience); a quick start never hears it.
+    let ambStop = null
+    const ambT = setTimeout(() => { if (alive && !started && !$('.pf-tr.on')) ambStop = waitAmbience() }, 6000)
+    const ambEnd = (fade) => { clearTimeout(ambT); ambStop?.(fade); ambStop = null }
     const INTRO_MS = 4000, introAt = Date.now()
     let holding = false, holdT = null
     /**
@@ -373,6 +446,9 @@ export function playView(seriesId, season, label) {
     function introOff(now = false) {
       const x = $('#pintro'), w = $('#wait')
       if (!x || x.classList.contains('off')) return
+      // Still flying in: it lands first, then goes on to the wait screen (a morph from mid-flight would measure it wrong).
+      const landing = 1700 - (Date.now() - introAt)
+      if (!now && landing > 0 && !rmq.matches) { setTimeout(() => { if (alive) introOff() }, landing); return }
       x.classList.add('off')
       const done = () => { w?.classList.remove('intro'); x.remove() }
       const lg = $('.pi-logo', x), mk = w && [...w.children].find((c) => c.classList.contains('mark'))
@@ -380,9 +456,9 @@ export function playView(seriesId, season, label) {
       const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect()
       if (!a.width || !b.width) { done(); return }
       const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
-      lg.style.animation = 'none'; lg.style.opacity = '1'
+      const sc0 = parseFloat(getComputedStyle(lg).scale) || 1; lg.style.scale = String(sc0); lg.style.animation = 'none'; lg.style.opacity = '1'
       x.classList.add('morph')
-      requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(${b.width / a.width})` }))
+      requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(${dx / sc0}px, ${dy / sc0}px) scale(${b.width / a.width})` }))
       // Landed: the wait screen's own logo takes over in the same spot (its glow fading up), and the rest of the screen
       // comes in -- its entrances run from here, as nothing under the opening was drawn before.
       setTimeout(() => {
@@ -395,11 +471,19 @@ export function playView(seriesId, season, label) {
     // takes: the download screen is only for an episode that is really being fetched (see begin and showWaiting). An error
     // still drops the opening for its message (fail).
     let frameTr = null // stops the first download's trailer (startWhileYouWait)
+    // How long the way out takes: the rays go, the logo clears to a window onto the show and that window flies at the
+    // camera until the black is gone (piWindow / markWindow in style.css). The layer is only put away after it.
+    const EXIT_MS = 2000
+    let goneAt = 0
     function revealWait(settled = false) {
       const layer = $('#wait')
+      // Already on its way out: a 'playing' or the watchdog asking again must not cut the window's flight short (they used
+      // to settle the layer at once, the moment the show started after the hold). It is settled by the clock when done.
+      if (!isTv && layer.classList.contains('gone') && !layer.classList.contains('settled') && Date.now() - goneAt < EXIT_MS) return
       frameTr?.(settled || isTv)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
-      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, 1300)
+      goneAt = Date.now()
+      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, isTv ? 1300 : EXIT_MS)
       // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
       // Measured from where the logo rests in the layout (offsetTop), not from its drawn box: a large screen draws it a
       // little bigger while it waits, and that box put the landing below the middle.
@@ -408,6 +492,11 @@ export function playView(seriesId, season, label) {
         mk.style.setProperty('--drop', Math.round(H / 2 - (mk.offsetTop + mk.offsetHeight / 2)) + 'px')
         mk.style.setProperty('--grow', (Math.min(240, Math.max(120, Math.min(W, H) * .19)) / mk.offsetWidth).toFixed(2))
       }
+      // The opening's logo never stops: it drifts on toward the viewer (piDrift, the separate scale property). Leaving
+      // swaps its animation for the way out, which would drop the drift and snap it back, so the size it has drifted to
+      // is kept, and the window it clears to takes the same size, before the way out begins from there.
+      const ix = $('#pintro'), ilg = ix && $('.pi-logo', ix)
+      if (ilg && !layer.classList.contains('gone')) { const sc = getComputedStyle(ilg).scale; ilg.style.scale = sc; const iw = $('.pi-win', ix); if (iw) iw.style.scale = sc; $('.pi-fx', ix)?.style.setProperty('--sc', sc === 'none' ? '1' : sc) }
       layer.classList.add('gone')
       // On a television the logo does not play its drop over the first second of the picture: that second is when the TV's
       // chip is starting the video decoder, so an animation there stuttered and the mark hung over a show that was already
@@ -421,7 +510,7 @@ export function playView(seriesId, season, label) {
       pl.classList.add('live') // the logo leaves the top bar with the wait screen
       // The fade-out hands the layer over to `visibility: hidden` by a delayed transition, and a TV's WebView sometimes never
       // finishes one -- the mark and the black were left up over the picture. So the layer is settled by the clock as well.
-      setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, 1300)
+      setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, isTv ? 1300 : EXIT_MS)
     }
     function restoreWait() {
       $('#wait').classList.remove('gone', 'settled', 'tvfade')
@@ -433,6 +522,8 @@ export function playView(seriesId, season, label) {
       if (!alive || !pl.isConnected) { clearInterval(liveWatch); return }
       const layer = $('#wait')
       if (!layer || !v || layer.classList.contains('settled')) return
+      // Already on its way out: let the window finish its flight (revealWait settles the layer when it has).
+      if (layer.classList.contains('gone') && Date.now() - goneAt < EXIT_MS + 500) return
       // The picture is running when the element says it is playing and holds data at its playhead. A clock that went
       // FORWARD is not the test: a seek in a copied picture moves the clock backwards, and the old rule (t > seenT + 0.2)
       // then never fired again -- the logo sat over a playing episode for good (Single Ladies, 19:12).
@@ -465,7 +556,7 @@ export function playView(seriesId, season, label) {
     // playing?" -- so the artwork slid over a show that was playing and had simply not been touched for three seconds.
     // `started` keeps it away during the loading screen, and paint() (which wakes while paused) keeps re-arming this
     // timer for as long as the show is stopped, so the artwork still arrives on a paused show left alone.
-    const wake = () => { pl.classList.remove('idle'); artRun++; idleArt?.hide(); clearTimeout(idleT); idleT = setTimeout(() => { if (v && v.paused) { pl.classList.add('idle'); startIdleArt() } }, 30000); armQuiet() }
+    const wake = () => { pl.classList.remove('idle'); artRun++; idleArt?.hide(); clearTimeout(idleT); idleT = setTimeout(() => { if (v && v.paused) { pl.classList.add('idle'); startIdleArt() } }, 60000); armQuiet() }
     // The bar goes away while the show plays: five seconds with no input and the top bar and the control bar fade out with
     // the cursor, and any pointer move, tap, key or remote press brings them straight back and starts the five again.
     // A class of its own -- NOT `idle`, whose timer arms the paused-state artwork slideshow: hiding the bar in the middle
@@ -615,7 +706,6 @@ export function playView(seriesId, season, label) {
     })
     // What a remote can reach on the black screen (Details and Cancel while it waits, Try again and Back when it failed) and in the top bar.
     const waitBtns = () => [...pl.querySelectorAll('#wait a[href], #wait button')].filter((x) => !x.closest('[hidden]') && x.offsetParent !== null && getComputedStyle(x).visibility !== 'hidden')
-    const epBtns = () => [...pl.querySelectorAll('#peps .p-ep')].filter((x) => !x.disabled && !x.closest('[hidden]') && x.offsetParent !== null)
     const topBtns = () => [...pl.querySelectorAll('.p-top a, .p-top button')].filter((x) => !x.closest('[hidden]') && !x.closest('.menu'))
     const key = (e) => {
       if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || document.querySelector('.pin-modal')) return
@@ -665,25 +755,10 @@ export function playView(seriesId, season, label) {
       // The bar's buttons are walked with the arrow keys, like on any TV: up from the picture lands on play/pause, left and
       // right move along the row (back 10, play/pause, forward 10, quality, captions, fill), down returns to the picture.
       // Enter presses the highlighted button. With nothing highlighted, left and right still skip 10 seconds.
-      // The previous/next episode pills are a row of their own above the seek bar: Up from the bar reaches them (next
-      // first), Left and Right walk between them, Up again goes on to the top bar and Down comes back to play/pause. They
-      // used to be counted as the first two buttons of the bar's row, so only Left past back-10 reached them, and a greyed
-      // one at either end of the show stopped the walk dead.
-      const inEps = e.target.closest?.('#peps .p-ep')
-      if (inEps && (k === 'ArrowLeft' || k === 'ArrowRight')) {
-        e.preventDefault()
-        const b = epBtns(), n = b.indexOf(inEps) + (k === 'ArrowRight' ? 1 : -1)
-        if (n >= 0 && n < b.length) b[n].focus()
-        wake()
-        return
-      }
-      if (inEps && k === 'ArrowDown') { e.preventDefault(); ($('#ppp') || e.target).focus(); wake(); return }
-      if (inEps && k === 'ArrowUp') { e.preventDefault(); (topBtns()[0] || e.target).focus(); wake(); return }
-      const inBar = e.target.closest?.('#pctl .p-btn') && !e.target.closest('.menu') && !inEps
-      if (inBar && k === 'ArrowUp' && epBtns().length) { e.preventDefault(); const b = epBtns(); (b.find((x) => x.id === 'pnext') || b[0]).focus(); wake(); return }
+      const inBar = e.target.closest?.('#pctl .p-btn') && !e.target.closest('.menu')
       if (inBar && (k === 'ArrowLeft' || k === 'ArrowRight')) {
         e.preventDefault()
-        const b = [...pl.querySelectorAll('#pctl .p-btn')].filter((x) => !x.hidden && !x.disabled && !x.closest('.menu') && !x.closest('#peps') && !x.closest('[hidden]'))
+        const b = [...pl.querySelectorAll('#pctl .p-btn')].filter((x) => !x.hidden && !x.disabled && !x.closest('.menu') && !x.closest('[hidden]'))
         const i = b.indexOf(e.target.closest('.p-btn'))
         const n = i + (k === 'ArrowRight' ? 1 : -1)
         if (n >= 0 && n < b.length) b[n].focus()
@@ -858,11 +933,19 @@ export function playView(seriesId, season, label) {
     /** What you are watching, centre-left over the dimmed frame while paused: the episode's title with its age
         rating beside it, the episode's own description under that, then the cast. Only once playback has really
         started -- the loading screen must never show it. */
+    // Seeking is not pausing: while the viewer drags the bar, skips, or the picture is finding its new place (and for two
+    // seconds after the last of it), the card stays down even if the picture is paused under it, and comes back after.
+    let seekAt = 0, seekFillT = 0
+    function markSeek() {
+      seekAt = Date.now(); fillPause()
+      clearTimeout(seekFillT); seekFillT = setTimeout(() => { if (alive) fillPause() }, 2100)
+    }
     function fillPause() {
       const card = $('#pinfo')
       if (!card) return
       const paused = (!v || v.paused) && !holding
-      const show = paused && started
+      const seekingNow = Date.now() - seekAt < 2000 || pendingT != null || !!v?.seeking || !!$('#pseek')?.classList.contains('on')
+      const show = paused && started && !seekingNow
       card.hidden = !show
       // While this card is up it says what is playing, so the top bar's own title steps aside rather than say it twice.
       pl.classList.toggle('pinfo-up', show)
@@ -983,7 +1066,7 @@ export function playView(seriesId, season, label) {
         $('#ptime').textContent = fmtT(dragT)
         bar.setAttribute('aria-valuenow', String(Math.round(pct)))
       }
-      const onMove = (e) => { dragT = at(e); showTip(dragT); paintDrag(); if (bar.classList.contains('on')) liveSeek(dragT) }
+      const onMove = (e) => { dragT = at(e); showTip(dragT); paintDrag(); if (bar.classList.contains('on')) { markSeek(); liveSeek(dragT) } }
       const endDrag = (commit) => {
         const was = bar.classList.contains('on')
         bar.classList.remove('on')
@@ -1013,6 +1096,7 @@ export function playView(seriesId, season, label) {
         const d0 = totalT() || 1e9
         pendingT = Math.max(0, Math.min(d0 - 0.4, (pendingT ?? nowT()) + d))
         dragT = pendingT
+        markSeek()
         paintDrag()
         showTip(pendingT, true)
         clearTimeout(nudgeT)
@@ -1050,34 +1134,46 @@ export function playView(seriesId, season, label) {
       if (el) { el.hidden = !rate; el.textContent = rate }
       meta = s
       fillPause()
-      fillEpisodeButtons()
-    }
-    /**
-     * Next episode, above the bar on the right: a white pill naming the one after. (There was a previous-episode pill beside
-     * it; going back an episode is the show page's job, and the pill was one more thing in the remote's way.) Next is the
-     * server's own choice (play.next, the same one Up next offers) when it has one, else the following playable episode in
-     * the show's order. At the end of the show it greys out rather than going, so nothing moves between episodes. Moving on
-     * keeps the place in this episode (it is not marked watched) and replaces it in the history, so Back still goes to the show.
-     */
-    function fillEpisodeButtons() {
-      const box = $('#peps'); if (!box || !meta?.episodes?.length || !play) return
-      const list = meta.episodes.filter((e) => e.available)
-      const here = meta.episodes.findIndex((e) => e.label === play.title && (e.season ?? null) === (season === 'x' ? null : +season))
-      const after = here >= 0 ? meta.episodes.slice(here + 1).find((e) => e.available) : null
-      const next = play.next ? meta.episodes.find((e) => e.label === play.next.label && (e.season ?? null) === (play.next.season ?? null)) ?? { ...play.next, available: true } : after
-      box.hidden = list.length < 2
-      const name = (e) => `${epShort(e)}${e.title ? ' · ' + e.title : ''}`
-      const nb = $('#pnext')
-      nb.disabled = !next; $('b', nb).textContent = next ? name(next) : 'Last episode'
-      nb.setAttribute('aria-label', next ? `Next episode: ${name(next)}` : 'No next episode')
-      nb.onclick = async () => {
-        if (!next) return
-        closeWhy = 'next episode button'; clog('nav', {}, { via: 'next', to: next.label })
-        await Promise.race([report(), new Promise((res) => setTimeout(res, 1200))])
-        location.replace(`#/play/${seriesId}/${next.season ?? 'x'}/${encodeURIComponent(next.label)}`)
-      }
     }
     addEventListener('keydown', key)
+    // The Android app's media session (MainActivity): Google Assistant ("pause", "skip forward 30 seconds", "next
+    // episode"), the Google TV remote's media keys when the page is not in front, and the system's own media controls all
+    // arrive here, and do what the same press on the remote would. The state goes back the other way (mediaTell), so the
+    // Assistant and the system know what is playing, where it is, and whether it is paused.
+    const onMedia = (cmd, arg) => {
+      if (!alive) return false
+      wake()
+      if (cmd === 'stop') { leavePlayer(); return true }
+      if (cmd === 'next') { if (play?.next) location.replace(`#/play/${seriesId}/${play.next.season ?? 'x'}/${encodeURIComponent(play.next.label)}`); return true }
+      if (!v) return cmd === 'play' || cmd === 'pause' || cmd === 'toggle'
+      if (cmd === 'play') userPlay().catch(() => {})
+      else if (cmd === 'pause') userPause()
+      else if (cmd === 'toggle') v.paused ? userPlay().catch(() => {}) : userPause()
+      else if (cmd === 'seek') { markSeek(); setT(Number(arg) || 0) }
+      else if (cmd === 'by') { markSeek(); setT(nowT() + (Number(arg) || 0)) }
+      else if (cmd === 'ff') nudge(10)
+      else if (cmd === 'rw') nudge(-10)
+      else if (cmd === 'prev') { markSeek(); setT(0) }
+      else return false
+      mediaTell(true)
+      return true
+    }
+    window.__flixMedia = onMedia
+    let toldMedia = ''
+    const mediaTell = (now = false) => {
+      const fm = window.FlixMedia
+      if (!fm?.state || !alive) return
+      const st = !v ? 'loading' : v.paused ? 'paused' : v.readyState < 3 || v.seeking ? 'buffering' : 'playing'
+      const o = { state: st, pos: Math.round(nowT() * 1000), dur: Math.round(totalT() * 1000), title: play?.seriesName || '',
+        subtitle: play ? epName(label) + (play.episodeTitle ? ' · ' + play.episodeTitle : '') : '', next: !!play?.next }
+      // Sent when something changed other than the clock moving on as it should (the session works the position out
+      // from the time it was told, while playing).
+      const key = JSON.stringify({ ...o, pos: st === 'playing' ? Math.round((o.pos - Date.now()) / 2000) : Math.round(o.pos / 1000) })
+      if (!now && key === toldMedia) return
+      toldMedia = key
+      try { fm.state(JSON.stringify(o)) } catch { /* the app went away */ }
+    }
+    const mediaT = setInterval(mediaTell, 1000)
     // The app was in the background and has been brought back to the front. Android keeps the page exactly as it was, and
     // a source that stopped while it was away -- a TV link whose token ran out, a socket that dropped, the decoder released
     // with the surface -- stays stopped: nothing in here ever asked for it again, so the only way back was force-closing
@@ -1112,7 +1208,7 @@ export function playView(seriesId, season, label) {
       // Where the viewer stopped, written now rather than at the next ten-second tick that will never come. Left in the
       // credits, the episode is finished, and the show moves on to the next one.
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
-      alive = false; removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
+      alive = false; ambEnd(0.4); clearInterval(mediaT); if (window.__flixMedia === onMedia) { window.__flixMedia = null; try { window.FlixMedia?.end?.() } catch { /* gone */ } } removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
     })
@@ -1131,7 +1227,7 @@ export function playView(seriesId, season, label) {
       // The screen a viewer sees, with everything the player knew: until now this left only the generic sentence behind.
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
-      clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null
+      clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null; ambEnd()
       $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
       $('#msg').innerHTML = `<div style="max-width:34ch;line-height:1.5">${esc(said)}</div>${me?.is_admin && said.replace(/\.$/, '') !== String(msg).trim().replace(/\.$/, '') && !/^Something went wrong playing this\.( Go back and try again\.)?$/i.test(msg) ? `<div class="dim" style="font-size:12px;margin-top:8px;color:rgba(255,255,255,.55)">${esc(msg)}</div>` : ''}
@@ -1271,7 +1367,7 @@ export function playView(seriesId, season, label) {
               if (dead) return
               last = e.data
               if (e.data === 2 && sound?.refused()) return
-              if (e.data === 1 && !box.classList.contains('on')) settling ??= ytSettled(player, () => last, () => { settling = null; if (dead) return; fade(true); sound?.up() })
+              if (e.data === 1 && !box.classList.contains('on')) settling ??= ytSettled(player, () => last, () => { settling = null; if (dead) return; fade(true); ambEnd(); sound?.up() })
               else if (e.data === 0) { n++; play1() } // the next trailer, round and round until the episode is ready
             },
             // Private, removed or not embeddable: dropped, and the next one tried; with none left the banner stays.
@@ -1297,8 +1393,13 @@ export function playView(seriesId, season, label) {
         w.classList.add('swap'); setTimeout(() => { put(); w.classList.remove('swap') }, 320)
       }, 11000)
     }
+    let fetching = false // the file has been seen short of complete on this opening
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
+      // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
+      // screen with a full bar and "Ready — opening it now" over it.
+      if (frac >= 0.999 && !fetching) return
+      fetching = true
       const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
       // What the viewer reads: what is happening, then how long. A bar frozen at nothing reads as broken, so until bytes
       // arrive it drifts instead of sitting still.
@@ -1349,8 +1450,7 @@ export function playView(seriesId, season, label) {
         $('#pt').textContent = play.seriesName || label; $('#pe').textContent = epName(label) + (play.episodeTitle ? ' · ' + play.episodeTitle : '')
         if ($('#ptb')) { $('#ptb').textContent = play.seriesName || ''; $('#pts').textContent = epName(label) + (play.episodeTitle ? ' · ' + play.episodeTitle : '') }
         $('#rep').hidden = false
-        fillEpisodeButtons()
-        const qc = $('#q'); qc.textContent = play.quality; qc.hidden = false
+          const qc = $('#q'); qc.textContent = play.quality; qc.hidden = false
         const base = `/api/stream/${play.torrentId}/${play.fileIndex}`
         // The wait screen's numbers, once a second until the picture starts -- and then no more: this used to keep asking
         // every second for the whole episode, a request (and a call into qBittorrent) a second spent on a screen nobody
@@ -1530,6 +1630,7 @@ export function playView(seriesId, season, label) {
           if (started) return
           started = true
           startedAt = Date.now()
+          ambEnd()
           clog('firstframe', {}, { ms: startedAt - openedAt })
           clearTimeout(stuckT)
           // The picture waits on its first frame behind the logo; the show starts at the moment the logo begins to fade (4 seconds after opening).
@@ -1551,6 +1652,7 @@ export function playView(seriesId, season, label) {
         // is shown while the element is waiting for data (and not before the first frame, where the loading mark is up).
         const spin = (on) => { const el = $('#pspin'); if (el) el.hidden = !(on && started) }
         for (const ev of ['waiting', 'seeking']) v.addEventListener(ev, () => spin(v.readyState < 3))
+        v.addEventListener('seeking', () => { if (started) markSeek() })
         for (const ev of ['playing', 'seeked', 'canplay', 'pause', 'emptied']) v.addEventListener(ev, () => spin(false))
         // ...and a clock that is moving takes it away whatever the element says. A TV's WebView playing at the edge of what
         // has arrived can stay at HAVE_CURRENT_DATA (2) and never fire 'playing' or 'canplay' after a stall or a seek, so
@@ -1586,6 +1688,8 @@ export function playView(seriesId, season, label) {
         // Only what nobody asked for is written: a pause while the viewer had it playing (not a reload this player started, not
         // the intro hold), and a play while the viewer had paused it.
         v.addEventListener('pause', () => { if (alive && started && !holding && !userPaused && !v.ended && !v.seeking && Date.now() - selfAt > 1500 && Date.now() - userActAt > 800) clog('autopause') })
+        // The screensaver waits a full minute from the pause itself, not from whenever the mouse or remote last moved.
+        v.addEventListener('pause', () => { if (alive && started && !holding) wake() })
         v.addEventListener('play', () => { if (alive && started && userPaused && Date.now() - userActAt > 800) clog('autoplay', {}, { whilePausedByViewer: true }) })
         v.addEventListener('play', () => { if (!holding) { userPaused = false; v.autoplay = true }; artRun++; idleArt?.hide(); pl.classList.remove('idle'); armQuiet() })
         let lastT = -1
@@ -2119,12 +2223,13 @@ export function playView(seriesId, season, label) {
       // twelve seconds a cold one spends waiting for its first bytes. Fire and forget: this box must never wait on it.
       api('/api/warm', { seriesId: +seriesId, season: season === 'x' ? null : +season, label }).catch(() => {})
       const nx = play.next, target = `#/play/${seriesId}/${nx.season ?? 'x'}/${encodeURIComponent(nx.label)}`
-      // The episode as the show page knows it (meta, loaded with the player): its still and the first lines of what it is
-      // about, so the card says what comes next rather than only its number. Without them it is the plain card as before.
+      // The episode as the show page knows it (meta, loaded with the player): the first lines of what it is about, so the
+      // card says what comes next rather than only its number. No picture: not every episode has one, and the card is
+      // the same card every time.
       const known = meta?.episodes?.find((e) => e.label === nx.label && (e.season ?? null) === (nx.season ?? null))
-      const still = known?.still, about = known?.overview
-      const box = document.createElement('div'); box.className = 'p-next' + (still ? ' has-still' : '')
-      box.innerHTML = `${still ? `<div class="p-next-still"><img alt="" src="${esc(still)}" onload="this.classList.add('in')" onerror="this.closest('.p-next').classList.remove('has-still');this.parentElement.remove()"></div>` : ''}<small>Up next</small><b>${esc(epName(nx.label))}${nx.title ? ' · ' + esc(nx.title) : ''}</b>${about ? `<p class="p-next-o">${esc(about)}</p>` : ''}<div class="actions"><button class="btn primary" id="nn">${I.play} Play now</button><button class="btn" id="nc">Not now</button></div><div class="cd"><i id="cdb"></i></div>`
+      const about = known?.overview
+      const box = document.createElement('div'); box.className = 'p-next'
+      box.innerHTML = `<small>Up next</small><b>${esc(epName(nx.label))}${nx.title ? ' · ' + esc(nx.title) : ''}</b>${about ? `<p class="p-next-o">${esc(about)}</p>` : ''}<div class="actions"><button class="btn primary" id="nn">${I.play} Play now</button><button class="btn" id="nc">Not now</button></div><div class="cd"><i id="cdb"></i></div>`
       pl.appendChild(box)
       upNextBox = box
       // The box comes up when the credits are thought to begin, but the countdown does not start until the file itself is
@@ -2317,11 +2422,18 @@ export function playView(seriesId, season, label) {
     }
 
     /* picture size: Auto, the original, or a smaller converted cut for a slow connection. Picking one carries on at the same spot. */
+    /** What the quality button says: the size playing now, and under Auto that Auto chose it ("AUTO · 1080p"). The size is
+        the converted cut when one is playing, else the original file's own (info.source), and AUTO alone when neither is known. */
+    function qLabel(set) {
+      const h = info.quality || info.source || 0
+      if (set === 'auto') return h ? `AUTO \u00b7 ${h}p` : 'AUTO'
+      return h ? h + 'p' : 'HD'
+    }
     function wireQuality() {
       const btn = $('#pq')
       const sizes = info.qualities || []
       btn.hidden = !sizes.length
-      btn.textContent = info.quality ? info.quality + 'p' : qSetting() === 'auto' ? 'AUTO' : 'HD'
+      btn.textContent = qLabel(qSetting())
       btn.onclick = (e) => {
         e.stopPropagation()
         const mine = btn.parentElement.querySelector('.menu:not(.out)')
@@ -2333,7 +2445,7 @@ export function playView(seriesId, season, label) {
           return `<button role="menuitemradio" aria-checked="${on}" data-q="${val}"${on ? ' aria-current="true"' : ''}>${on ? '\u2713 ' : ''}${esc(label)}</button>`
         }
         const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu')
-        m.innerHTML = `<div class="who">Quality</div>` + row('auto', 'Auto' + (pick === 'auto' && info.quality ? ` (${info.quality}p now)` : '')) + row('orig', 'Original') +
+        m.innerHTML = `<div class="who">Quality</div>` + row('auto', 'Auto' + (pick === 'auto' && (info.quality || info.source) ? ` (${info.quality || info.source}p now)` : '')) + row('orig', 'Original') +
           sizes.map((h) => row(h, `${h}p \u00b7 slow connection`)).join('')
         btn.parentElement.appendChild(m)
         m.querySelectorAll('button[data-q]').forEach((b) => b.onclick = async (ev) => {
@@ -2341,7 +2453,7 @@ export function playView(seriesId, season, label) {
           const val = b.dataset.q === 'auto' || b.dataset.q === 'orig' ? b.dataset.q : Number(b.dataset.q)
           if (val === 'auto') autoQuality = 0 // a fresh start: the original first, stepping down again only if it stalls
           store.set('quality', val)
-          if (qAsk() === (info.quality || 0)) { btn.textContent = info.quality ? info.quality + 'p' : val === 'auto' ? 'AUTO' : 'HD'; return }
+          if (qAsk() === (info.quality || 0)) { btn.textContent = qLabel(val); return }
           switchQuality()
         })
       }

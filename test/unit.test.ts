@@ -605,7 +605,7 @@ test('low storage: the larger of 10 GB and 10% is kept free; automatic downloads
   const { autoBlocked } = await import('../src/autodl.ts')
   const { db } = await import('../src/db.ts')
   assert.equal(freeFloor({ total: 1e12 }), 1e11)  // 10% of 1 TB beats 10 GB
-  assert.equal(freeFloor({ total: 5e10 }), 1e10)  // on a small disk the 10 GB floor applies
+  assert.equal(freeFloor({ total: 5e10 }), 10 * 1073741824)  // on a small disk the 10 GB floor applies (binary GB, as shown)
   const keep = { ...config.auto }, pct = config.minFreePct, gbMin = config.minFreeGb
   config.minFreePct = 0; config.minFreeGb = 0; config.auto.pausePct = 0
   // The floor the person asked about: it used to hold the next episode back at 25% free, which is nowhere near full.
@@ -1652,4 +1652,15 @@ test('when two shows share a name, a trailer has to say which one it is', async 
   assert.ok(!fits('Ghosts | Trailer - BBC', 'Ghosts (US)', cbs))
   assert.ok(fits('Sky Rojo | Official Trailer | Netflix', 'Sky Rojo', { year: 2021, network: 'Netflix', ambiguous: true }), 'its own name does not name Sky')
   assert.ok(fits('Severance — Official Trailer | Apple TV+', 'Severance', { year: 2022, country: 'US', network: 'Apple TV+' }), 'a name only one show has needs no more')
+})
+
+test('prefs: caption size is kept per person and per kind of screen; anything else is refused', async () => {
+  const { createUser, setPrefs, login, userFor } = await import('../src/auth.ts')
+  const a = createUser('prefa', 'password123', false), b = createUser('prefb', 'password123', false)
+  setPrefs(a.id, { 'cueSize.tv': 'l' })
+  assert.deepEqual(setPrefs(a.id, { 'cueSize.phone': 's' }).prefs, { 'cueSize.tv': 'l', 'cueSize.phone': 's' })
+  for (const bad of [{ 'cueSize.tv': 'huge' }, { 'evil.tv': 'l' }, { 'cueSize.fridge': 'm' }, { 'cueSize.tv.x': 'm' }]) assert.throws(() => setPrefs(a.id, bad), /Not a setting/)
+  const tok = login('prefa', 'password123')!
+  assert.deepEqual(userFor({ headers: { cookie: `flix_session=${tok}` } } as any)!.prefs, { 'cueSize.tv': 'l', 'cueSize.phone': 's' }, 'a refused change leaves the rest')
+  assert.deepEqual(setPrefs(b.id, {}).prefs, {}, 'another person has their own')
 })

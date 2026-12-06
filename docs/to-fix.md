@@ -101,11 +101,9 @@ refused and slow requests, with stack), `play` → `chose how to play` (codec an
 
 ## Decisions left open
 
-- [ ] Player title: it stays in the top bar. Mockup B had it at the bottom left, beside the controls; moving it touches
-      the car layout and the paused card.
-- [ ] The quality button reads "AUTO", not "AUTO · 1080p": showing the size needs the player to know which one Auto
-      settled on.
-- [ ] "Get season ready" / "Get all episodes ready" on a show page are shown to kids' profiles too. Admin only?
+- [x] Player title: it stays in the top bar (decided: not moving it).
+- [x] The quality button reads "AUTO · 1080p": /info now sends the original's size as `source` (1920x800 counts as 1080p).
+- [x] The show page's Download (whole seasons onto the server) is admin only, in the page and on the server.
 - [ ] Search: a misspelt name finds shows Flix already knows, but the live BroadcasTheNet lookup still needs the exact
       name, so a misspelt show Flix has never seen is not brought in.
 

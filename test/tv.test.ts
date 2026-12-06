@@ -223,7 +223,8 @@ test('a television has no downloads: no page, no buttons, nothing kept in its st
 })
 
 test('the logo cannot stay up over a playing show: the layer is settled by the clock and a watchdog takes it down', () => {
-  assert.match(app, /setTimeout\(\(\) => \{ if \(alive && layer\.classList\.contains\('gone'\)\) layer\.classList\.add\('settled'\) \}, 1300\)/)
+  assert.match(app, /setTimeout\(\(\) => \{ if \(alive && layer\.classList\.contains\('gone'\)\) layer\.classList\.add\('settled'\) \}, isTv \? 1300 : EXIT_MS\)/)
+  assert.match(app, /const EXIT_MS = 2000/)
   assert.match(app, /const liveWatch = setInterval\(/)
   assert.match(app, /if \(!moving \|\| \$\('#again'\)\) return/)
 })

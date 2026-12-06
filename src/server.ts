@@ -8,7 +8,7 @@ import { cpus, freemem, loadavg, totalmem, uptime } from 'node:os'
 import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
-import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, isChild, hasPassword } from './auth.ts'
+import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, setPrefs, isChild, hasPassword } from './auth.ts'
 import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
@@ -20,7 +20,7 @@ import { bufferStatus, fileInfo, readRange, startPlayback } from './streaming.ts
 import { enableNextFile, forceNextFile, nextFileNoRoom } from './ahead.ts'
 import { recoverPace, setWatching, tick as paceTick } from './pace.ts'
 import { manualOffset, needsMeasure, offsetAsk, setManualOffset, shiftFor, shiftVtt, startSync, syncRow } from './subsync.ts'
-import { wantedBytes, withFileProgress } from './wanted.ts'
+import { fileProgress, wantedBytes, withFileProgress } from './wanted.ts'
 import { bestOnlineSubVtt, findOnlineSubs, forgetOnlineSubs } from './onlinesubs.ts'
 import { SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt } from './transcode.ts'
 import { offlineCopy, offlineReadyPath, startOfflineSweeper } from './offline.ts'
@@ -40,7 +40,7 @@ import { unavailableSeries } from './candidates.ts'
 import { hiddenList, hiddenSeries, hiddenShows, hideSeries, unhideSeries } from './hidden.ts'
 import { discoverGenres, inDiscoverGenre } from './genres.ts'
 import { ensurePackFiles } from './packs.ts'
-import { diskInfo, freeFloor, health, lastBackup, startBackups } from './health.ts'
+import { diskInfo, freeFloor, GIB, health, lastBackup, startBackups } from './health.ts'
 import { ROW_SIZE, curateHome } from './home.ts'
 import { finishedShows, returningShows } from './finished.ts'
 import { fullInDays, storageHistory } from './storage.ts'
@@ -176,6 +176,7 @@ app.patch('/api/me', { preHandler: requireUser }, async (req, reply) => {
   const b = req.body as any
   let out = me
   if (b.newPassword !== undefined) setOwnPassword(me.id, String(b.currentPassword ?? ''), String(b.newPassword))
+  if (b.prefs !== undefined) out = setPrefs(me.id, b.prefs && typeof b.prefs === 'object' ? b.prefs : {})
   if (b.avatar !== undefined) out = setAvatar(me.id, b.avatar === null || b.avatar === '' ? null : String(b.avatar))
   if (b.name !== undefined) out = renameUser(me.id, String(b.name))
   // A new password signs every device out, this one included -- so give this browser a fresh session and keep them here.
@@ -713,10 +714,15 @@ app.post('/api/watch', auth, async (req) => {
     const r = db.prepare('SELECT position, duration, watched_at, updated_at FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ?').get(req.user!.id, play.torrentId, play.fileIndex) as any
     if (r?.watched_at && r.updated_at - r.watched_at > 60 && r.position > 30 && !watchedAt(play.torrentId, play.fileIndex, r.position, r.duration)) position = r.position
   }
-  diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: !!ep.onServer, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
+  // On the box already? This episode's own file decides, not the release's flag: an episode that finished inside a season pack
+  // still downloading is ready to play, and used to get the first-download screen (trailer, facts, "Nobody has watched this
+  // one yet") anyway. The flag is only the fallback for when the engine cannot be asked.
+  const fp = await Promise.race([fileProgress(play.torrentId, play.fileIndex).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 2000))])
+  const onDisk = fp != null ? fp >= 0.999 : !!ep.onServer
+  diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: onDisk, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
   return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep),
     // For the wait screen: whether this is the first time the episode is fetched (it is not on the box yet), and what it is about.
-    firstTime: !ep.onServer, overview: (ep as any).overview ?? null, next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
+    firstTime: !onDisk, overview: (ep as any).overview ?? null, next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
 })
 
 /**
@@ -784,7 +790,7 @@ function downloadPlan(id: number, uid: number, pick: { season?: number | null; l
   return { todo, episodes, bytes: [...todo.values()].reduce((n, t) => n + t.bytes, 0), seasons: per }
 }
 const spaceNow = () => { const d = diskInfo(); return d ? { free: d.free, total: d.total, floor: freeFloor(d), room: Math.max(0, d.free - freeFloor(d)) } : null }
-const niceGb = (b: number) => (b >= 1e11 ? `${Math.round(b / 1e9)} GB` : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`)
+const niceGb = (b: number) => { const g = b / GIB; return g >= 100 ? `${Math.round(g)} GB` : `${g.toFixed(g >= 10 ? 0 : 1)} GB` }
 
 /**
  * Low on space: what could go to make room, best first. Only what is safe to take: the whole file is here, BTN's seeding goal
@@ -850,7 +856,8 @@ app.get('/api/series/:id/download-plan', auth, async (req) => {
  * starts: it used to answer "ok" and then have each torrent refused, one by one, in the log, with the page saying "Downloading".
  * Answers at once with what will be queued; it carries on behind.
  */
-app.post('/api/series/:id/download-all', auth, async (req) => {
+// Admins only: a whole season (or show) on the server's disk is a call about space, not something a kid's profile makes.
+app.post('/api/series/:id/download-all', { preHandler: requireAdmin }, async (req) => {
   const id = Number((req.params as any).id)
   if (!canViewSeries(req.user, id)) throw notFound()
   await Promise.race([ensurePackFiles(id), new Promise((r) => setTimeout(r, 4000))])
@@ -977,6 +984,13 @@ function markers(t: number, f: number, duration: number) {
   return { creditsAt: seg.creditsAt ?? black, creditsFrom: seg.creditsAt != null ? 'print' : black != null ? 'black' : null, intro, recap }
 }
 
+/** The size a file is called by (1080p, 720p...), not its raw height: a 1920x800 film is 1080p, not "800p". From the width as
+    well, since a letterboxed or cropped picture is short for its class. Null when the probe has no picture size. */
+export function nominalHeight(w?: number, h?: number): number | null {
+  if (!h) return null
+  const e = Math.max(h, w ? Math.round((w * 9) / 16) : 0)
+  return [2160, 1440, 1080, 720, 576, 480].find((r) => e >= r * 0.9) ?? h
+}
 app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const t0 = Date.now()
   const { t, f } = req.params as any
@@ -1050,7 +1064,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
     return {
       mode: 'hls', url: `${base}/${seg}/index.m3u8`, tvUrl: `${ht}/index.m3u8`, tvType: mt, seekable: complete || encode, converting: encode,
       duration: p.duration, audioIndex: a, hdr: p.hdr, hdrUrl: null, hdrTvUrl: null,
-      ...markers(+t, +f, p.duration ?? 0), audio: p.audio, chapters: p.chapters, subs: subsList, quality: q || null, qualities,
+      ...markers(+t, +f, p.duration ?? 0), audio: p.audio, chapters: p.chapters, subs: subsList, quality: q || null, qualities, source: nominalHeight(p.width, p.height),
     }
   }
   const path = direct ? 'raw' : 'offline/file'
@@ -1075,7 +1089,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
     // finished downloading (see planExtras); null when neither has one, and the player then estimates the credits.
     ...markers(+t, +f, p.duration ?? 0),
     audio: p.audio, chapters: p.chapters,
-    subs: subsList, quality: null, qualities,
+    subs: subsList, quality: null, qualities, source: nominalHeight(p.width, p.height),
   }
 })
 
@@ -1869,7 +1883,7 @@ app.post('/api/admin/settings/qb/test', admin, async () => {
 // ---- boot -------------------------------------------------------------------
 // Not wiped on boot any more: a copy made ahead of time is worth keeping across a restart. It is trimmed to the cache cap
 // instead, oldest first, which is the same guard that runs while the app is up.
-evictHls(Math.round(config.hls.cacheMaxGb * 1e9))
+evictHls(Math.round(config.hls.cacheMaxGb * GIB))
 startPrebuild()
 startOfflineSweeper()
 startSpriteSweeper()

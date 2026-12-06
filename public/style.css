@@ -186,7 +186,7 @@ img.fade.in { opacity: 1; }
 .qcard.sugg:hover .tt, .qcard.sugg:focus-within .tt { color: var(--fg); }
 
 /* ---------- home hero ---------- */
-.hero { position: relative; min-height: min(66vh, 620px); display: flex; align-items: flex-end; overflow: hidden; }
+.hero { position: relative; min-height: min(80vh, 56.25vw, 860px); display: flex; align-items: flex-end; overflow: hidden; }
 .bd { position: absolute; inset: 0; background-size: cover; background-position: center 25%; opacity: 0; transform: scale(1.06); transition: opacity 1s var(--ease), transform 8s linear; filter: saturate(1.1); }
 .bd.in { opacity: 1; transform: scale(1); }
 .bd.blur { filter: blur(34px) saturate(1.3) brightness(.7); transform: scale(1.3); }
@@ -201,7 +201,10 @@ img.fade.in { opacity: 1; }
 
 /* ---------- series page ---------- */
 .s-hero { position: relative; overflow: hidden; }
-.s-hero .bd { height: 100%; }
+.s-hero .bd { height: 100%; background-position: center 12%; }
+/* A show's banner is a 16:9 picture behind a short band, so it is cropped hard on a wide screen: anchored near its top (where
+   the faces are) and given more height as the window widens, so heads are not cut off under the header. */
+@media (min-width: 900px) { .s-in { min-height: min(38vw, 640px); } }
 .s-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 6%, color-mix(in srgb, var(--bg) 60%, transparent) 50%, color-mix(in srgb, var(--bg) 35%, transparent)); }
 .s-in { position: relative; z-index: 2; display: flex; gap: 32px; align-items: flex-end; padding-top: 120px; padding-bottom: 36px; }
 .s-in .poster { width: 210px; flex: none; }
@@ -215,7 +218,12 @@ img.fade.in { opacity: 1; }
 .s-meta h1 { font-size: clamp(30px, 5vw, 54px); font-weight: 800; line-height: 1.04; margin-bottom: 8px; }
 .s-meta .line { color: var(--dim); margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 /* Score, year, episodes, seasons and genres are one run of text with a dot between each, so it wraps like a sentence. */
-.s-meta .line .facts { min-width: 0; }
+.s-meta .line .facts { min-width: 0; overflow: hidden; }
+/* Each fact stays whole, and the dot before one that starts a new line falls into the clipped margin, so a wrapped line never
+   ends or starts on a stray "·". */
+.s-meta .line .fl { display: flex; flex-wrap: wrap; margin-left: -1.1em; }
+.s-meta .line .fl > span { white-space: nowrap; }
+.s-meta .line .fl > span::before { content: "·"; display: inline-block; width: 1.1em; text-align: center; }
 .trailer-link svg { width: 16px; height: 16px; }
 .trailer-link { display: inline-flex; align-items: center; gap: 8px; color: var(--dim); font-weight: 600; padding: 12px 6px; transition: color .2s; } .trailer-link:hover { color: var(--fg); }
 .pills { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0 14px; scrollbar-width: none; }
@@ -309,7 +317,7 @@ html.tv .disc-sub { font-size: 14px; }
 .p-wait.gone { background: transparent; pointer-events: none; }
 .p-wait.gone #msg, .p-wait.gone #pnow, .p-wait.gone #cnc { visibility: hidden; }
 /* A TV WebView may not finish the visibility transition; once playback advances, JS settles the layer immediately. */
-.p-wait.gone { visibility: hidden; transition: opacity .9s ease, visibility 0s linear 1.25s; }
+.p-wait.gone { visibility: hidden; transition: opacity .9s ease, visibility 0s linear 1.95s; }
 /* Settled is out of the page altogether, not just invisible: a hidden layer keeps its looping aura and sheen running,
    and a TV or phone WebView can keep compositing those layers over the picture after the parent is hidden. */
 .p-wait.settled { visibility: hidden; transition: none; display: none; }
@@ -368,7 +376,7 @@ html.tv .p-skip { left: 48px; bottom: 48px; transform-origin: left center; backg
 html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: var(--tv-ring); transform: scale(1.06); outline: none; }
 /* The up-next box and the skip button never share the corner: the box is the credits, the button the intro. */
 @media (prefers-reduced-motion: reduce) { .p-skip { animation: none; transition: none; } }
-.p-next { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(340px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
+.p-next { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(356px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
   background: rgba(18,20,27,.82); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,.12); box-shadow: var(--shadow); animation: rise .5s var(--ease); transition: bottom .35s var(--ease); }
 /* Up next sits in the bottom-right corner, where the bar would be: like Skip intro it is only there while the bar is away. */
 .player.idle .p-next, .player.p-quiet .p-next { bottom: max(28px, env(safe-area-inset-bottom, 0px)); }
@@ -432,29 +440,17 @@ html.tv:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visi
 /* More faces than fit (a phone's scrolling row, or a TV's if it ever ran out of room): the last ones fade out at the
    right edge, and the fade lifts once the row is scrolled to its end. */
 .p-info-c.more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
-.p-next small { color: rgba(255,255,255,.65); } .p-next b { display: block; font-size: 20px; margin: 2px 0 14px; } .p-next .actions { display: flex; gap: 10px; }
+.p-next small { color: rgba(255,255,255,.65); } .p-next b { display: block; font-size: 20px; margin: 2px 0 14px; } .p-next .actions { display: flex; gap: 14px; }
 /* The richer card: the next episode's still across the top (16:9), and two lines of what it is
    about under its title. The still fades in as it arrives; one that never does takes the space it had with it.
    Kept compact -- about half the size of the full-width card it used to be -- so it never covers much of the credits. */
-.p-next.has-still { width: min(250px, calc(100vw - 36px)); padding: 10px 12px 12px; border-radius: 14px; }
-.p-next-still { position: relative; aspect-ratio: 16 / 9; margin: 0 -2px 8px; border-radius: 8px; overflow: hidden; background: rgba(255,255,255,.06); }
-.p-next.has-still small { font-size: 12px; }
-.p-next.has-still b { font-size: 15px; margin: 1px 0 10px; }
-.p-next.has-still b:has(+ .p-next-o) { margin-bottom: 4px; }
-.p-next.has-still .p-next-o { margin-bottom: 10px; font-size: 12px; line-height: 1.4; }
-.p-next.has-still .actions { gap: 8px; }
-.p-next.has-still .btn { padding: 8px 10px; font-size: 13px; gap: 6px; }
-.p-next.has-still .cd { margin-top: 10px; }
-.p-next-still img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .5s ease; }
-.p-next-still img.in { opacity: 1; }
 .p-next b:has(+ .p-next-o) { margin-bottom: 6px; }
 .p-next-o { margin: 0 0 14px; font-size: 13px; line-height: 1.45; color: rgba(255,255,255,.72); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* A short screen (a phone on its side) keeps the plain card: the still would push it up over the picture. */
 /* Up next is the next episode, so the "Next episode" pill under it would only say it twice (and on a phone sat beneath the
    box, half covered). On a narrow phone held upright the card loses its still and synopsis as on a short screen, so it
    stays below the centred play and skip buttons instead of climbing over them. */
-.player:has(> .p-next:not(.out)) #pnext { display: none; }
-@media (max-height: 560px), (max-width: 640px) { .p-next-still, .p-next-o { display: none; } .p-next.has-still { width: min(340px, calc(100vw - 36px)); padding: 18px; } .p-next.has-still b { font-size: 20px; margin: 2px 0 14px; } .p-next.has-still .btn { padding: 10px 16px; font-size: inherit; } }
+@media (max-height: 560px), (max-width: 640px) { .p-next-o { display: none; } }
 .p-next .btn { padding: 10px 16px; flex: 1; }
 
 /* ---------- Flix's own player bar ----------
@@ -544,7 +540,11 @@ html.tv .p-btn:focus { outline: none; box-shadow: var(--tv-ring); }
    placeholder card with a play glyph on it turned up often enough to ruin the screen. The frame itself, dimmed, with a
    scrim over it, is always right. */
 .p-spin { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; pointer-events: none; } .p-spin[hidden] { display: none; }
-.player::after { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0; background: rgba(0,0,0,.5); transition: opacity .4s var(--ease); }
+/* Darkest on the left, where the paused card's title and synopsis sit, fading out toward the right so the picture still shows. */
+.player::after { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity .4s var(--ease);
+  background: linear-gradient(to right, rgba(0,0,0,.9) 0%, rgba(0,0,0,.82) 40%, rgba(0,0,0,.55) 68%, rgba(0,0,0,.3) 100%); }
+/* A phone held upright has the card above the picture, across the whole width: there the shade runs top to bottom instead. */
+@media (max-width: 640px) and (orientation: portrait) { html:not(.tv):not(.car) .player::after { background: linear-gradient(to bottom, rgba(0,0,0,.85) 0%, rgba(0,0,0,.7) 40%, rgba(0,0,0,.45) 70%, rgba(0,0,0,.35) 100%); } }
 .player.paused::after { opacity: 1; }
 @media (max-width: 640px) {
   .p-btn { width: 38px; height: 38px; } .p-btn.big { width: 54px; height: 54px; }
@@ -623,7 +623,7 @@ html.car .player.car-max .p-top, html.car .player.car-max .p-ctl { animation: ca
   html.car .player:not(.car-max) .p-next, html.car .player:not(.car-max).idle .p-next, html.car .player:not(.car-max).p-quiet .p-next { right: calc(var(--side) + 14px); bottom: 14px; width: min(300px, calc(100vw - var(--side) - 28px)); }
 }
 @media (prefers-reduced-motion: reduce) { html.car .player .p-top, html.car .player .p-ctl { animation: none; } html.car .player #vw, html.car header#top > .search { transition: none; } }
-.p-next:not(.counting) .cd { opacity: 0; } .cd { transition: opacity .3s; height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); margin-top: 14px; overflow: hidden; } .cd i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
+.p-next .cd { margin-top: 18px; } .p-next:not(.counting) .cd { opacity: 0; } .cd { transition: opacity .3s; height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); margin-top: 14px; overflow: hidden; } .cd i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
 
 /* ---------- auth ---------- */
 .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; position: relative; overflow: hidden; }
@@ -749,13 +749,15 @@ a.pill { display: inline-block; }
 .tile { position: relative; }
 .new-badge { position: absolute; top: 8px; left: 8px; z-index: 2; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px; color: var(--accent-fg); background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 #ml[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
-.hbanner { display: flex; gap: 12px; align-items: center; position: sticky; top: 66px; margin-top: 66px; z-index: 40; padding: 8px calc(var(--gutter-r, 20px) + 8px) 8px var(--gutter, 20px); font-size: 13px; line-height: 1.4; color: #fff; text-decoration: none; box-shadow: 0 6px 18px rgba(0,0,0,.25); max-width: 100%; overflow-wrap: anywhere; }
+.hbanner { -webkit-user-select: none; user-select: none; display: flex; gap: 12px; align-items: center; position: sticky; top: 66px; margin-top: 66px; z-index: 40; padding: 8px calc(var(--gutter-r, 20px) + 8px) 8px var(--gutter, 20px); font-size: 13px; line-height: 1.4; color: #fff; text-decoration: none; box-shadow: 0 6px 18px rgba(0,0,0,.25); max-width: 100%; overflow-wrap: anywhere; }
 .hbanner .hbmain { flex: 1 1 auto; min-width: 0; color: inherit; text-decoration: none; }
 .hbanner .hbx { flex: 0 0 auto; background: none; border: 0; color: inherit; font: inherit; font-size: 20px; line-height: 1; padding: 0 6px; cursor: pointer; opacity: .85; }
 .hbanner .hbx:hover, .hbanner .hbx:focus-visible { opacity: 1; }
 .hbanner .hbfree { flex: 0 0 auto; background: var(--fg); color: var(--bg); border: 0; border-radius: 999px; font: inherit; font-weight: 600; font-size: 12px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
 .hbanner .hbfree:hover, .hbanner .hbfree:focus-visible { filter: brightness(1.1); }
 .hbanner .hbfree:disabled { opacity: .6; cursor: default; }
+.hbanner .hbf-s { display: none; }
+@media (max-width: 600px) { .hbanner .hbf-l { display: none; } .hbanner .hbf-s { display: inline; } .hbanner b { white-space: nowrap; } }
 /* Dark mode: a tinted strip with a coloured edge rather than a slab of saturated red across the top of every page. */
 .hbanner.bad { background: color-mix(in srgb, var(--bad) 20%, var(--bg-2)); box-shadow: inset 3px 0 0 var(--bad), 0 6px 18px rgba(0,0,0,.35); }
 .hbanner.warn { background: color-mix(in srgb, var(--warn) 18%, var(--bg-2)); box-shadow: inset 3px 0 0 var(--warn), 0 6px 18px rgba(0,0,0,.35); }
@@ -1001,18 +1003,18 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: var(--tv-ring); ou
   /* A wide, soft band that rises and falls slowly, the way light moves across frosted glass: no hard edge anywhere in it. */
   background: linear-gradient(100deg, transparent 0%, rgba(255,255,255,.015) 14%, rgba(255,255,255,.05) 28%, rgba(255,255,255,.11) 42%, rgba(255,255,255,.17) 50%, rgba(255,255,255,.11) 58%, rgba(255,255,255,.05) 72%, rgba(255,255,255,.015) 86%, transparent 100%);
   animation: sweep 3.4s cubic-bezier(.45,0,.2,1) .95s infinite; }
-/* The picture is ready: what is under the logo goes, the logo drops to the middle of the screen, growing as it falls,
-   lands, and blinks out like an old set switching off -- flat to a line, then to nothing. --drop and --grow are measured
-   by revealWait. A television never plays it: its layer is settled at once (see revealWait). */
-.p-wait.gone .mark { animation: markDrop 1.1s linear forwards; }
-/* Switching off: the glow goes, the tile flattens to a bright line, the line draws in to a point, and the point fades. */
-.p-wait.gone .mark .mark-lift { animation: markCollapse 1.1s linear forwards; }
-.p-wait.gone .mark .aura { animation: markAuraOff 1.1s linear forwards; }
+/* The picture is ready: what is under the logo goes, the logo eases to the middle of the screen at the opening's size and
+   flies on through the screen. --drop and --grow are measured by revealWait. A television never plays it: its layer fades
+   as one surface (see revealWait). */
+.p-wait.gone .mark { animation: markDrop .5s cubic-bezier(.45,0,.55,1) forwards; }
+/* As the opening's logo does (piWindow): the glow goes, the tile clears to a window onto the show and flies at the camera. */
+.p-wait.gone .mark .mark-lift { animation: markClear 1.6s linear forwards; }
+.mark .mark-win { position: absolute; inset: 0; border-radius: 26px; box-shadow: 0 0 0 130vmax #000; opacity: 0; pointer-events: none; }
+.p-wait.gone .mark .mark-win { opacity: 1; animation: markWindow 1.6s linear forwards; will-change: transform; }
+.p-wait:has(> .mark).gone { background: transparent; }
+.p-wait.gone .mark .aura { animation: markAuraOff .35s linear forwards; }
 .p-wait.gone .mark .ripple, .p-wait.gone .mark .sweep { display: none; }
-.p-wait.gone .mark::after { content: ""; position: absolute; left: 50%; top: 50%; width: 108%; height: 1px; transform: translate(-50%, -50%); border-radius: 1px; pointer-events: none;
-  background: #fff; box-shadow: 0 0 3px 1px #fff, 0 0 10px 3px rgba(255,150,120,.95), 0 0 22px 6px rgba(255,61,113,.6); opacity: 0;
-  animation: markLine 1.1s linear forwards; }
-.p-wait:has(> .mark).gone { transition: background .3s ease .9s, opacity .9s ease, visibility 0s linear 1.25s; }
+.p-wait:has(> .mark).gone { transition: opacity .9s ease, visibility 0s linear 1.95s; }
 /* One float for the whole mark: the tile and its sheen share this one wrapper, so they cannot drift apart the way two
    copies of the same keyframes can on a television's WebView. The aura and the ripples stay behind it -- they are light in
    the room rather than part of the mark. No light runs round the tile while an episode loads: the bar under it says that. */
@@ -1029,26 +1031,25 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: var(--tv-ring); ou
 /* Moved by transform, not by left: a left that changes is a layout and a repaint on every frame for as long as the episode
    is loading, on the same chip that is starting the video. 382% of its own 55% width is the 210% of the tile it crosses. */
 @keyframes sweep { 0% { transform: translateX(0) skewX(-20deg); } 42% { transform: translateX(240%) skewX(-20deg); } 100% { transform: translateX(240%) skewX(-20deg); } }
-@keyframes markDrop {
-  0% { transform: none; animation-timing-function: cubic-bezier(.55,0,.75,.4); }
-  42% { transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); animation-timing-function: cubic-bezier(.2,.7,.3,1); }
-  50% { transform: translateY(calc(var(--drop, 0px) - 10px)) scale(var(--grow, 1)); animation-timing-function: cubic-bezier(.6,0,.8,.4); }
-  57%, 100% { transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); }
+/* To the middle of the screen at the opening's size, eased both ways, while the fly-through begins inside it. */
+@keyframes markWindow {
+  0% { transform: scale(1) rotate(0deg); animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
+  25% { transform: scale(1.3) rotate(-3deg); animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  50% { transform: scale(2.2) rotate(-6deg); animation-timing-function: linear; }
+  70% { transform: scale(4) rotate(-9deg); animation-timing-function: linear; }
+  85% { transform: scale(7.5) rotate(-11deg); animation-timing-function: linear; }
+  100% { transform: scale(16) rotate(-13deg); }
 }
-@keyframes markCollapse {
-  0%, 62% { transform: none; opacity: 1; filter: none; animation-timing-function: cubic-bezier(.7,0,.9,.5); }
-  73% { transform: scale(1.08, .02); opacity: 1; filter: brightness(2.4); }
-  75%, 100% { transform: scale(1.08, .02); opacity: 0; }
+@keyframes markClear {
+  0% { transform: scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
+  25% { transform: scale(1.3) rotate(-3deg); opacity: 0.35; animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  50% { transform: scale(2.2) rotate(-6deg); opacity: 0; animation-timing-function: linear; }
+  70% { transform: scale(4) rotate(-9deg); opacity: 0; animation-timing-function: linear; }
+  85% { transform: scale(7.5) rotate(-11deg); opacity: 0; animation-timing-function: linear; }
+  100% { transform: scale(16) rotate(-13deg); opacity: 0; }
 }
+@keyframes markDrop { 0% { transform: none; } 100% { transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); } }
 @keyframes markAuraOff { 0%, 55% { opacity: 1; } 70%, 100% { opacity: 0; } }
-/* Drawn in by its width, not by a scale: a scaled line squeezes its glow into a streak instead of leaving a round point. */
-@keyframes markLine {
-  0%, 70% { opacity: 0; width: 108%; height: 1px; }
-  74% { opacity: 1; width: 108%; height: 1px; animation-timing-function: cubic-bezier(.75,0,.25,1); }
-  88% { opacity: 1; width: 2px; height: 2px; border-radius: 50%; }
-  93% { opacity: 1; width: 3px; height: 3px; border-radius: 50%; }
-  100% { opacity: 0; width: 1px; height: 1px; border-radius: 50%; }
-}
 @keyframes markOut {
   0% { opacity: 1; transform: none; filter: none; }
   40% { opacity: 1; transform: scale(1.07); filter: brightness(1.3); }
@@ -1182,7 +1183,7 @@ html.tv .empty .btn:focus { box-shadow: var(--tv-ring); }
 
 /* ---------- the home billboard on a television ---------- */
 /* Shorter, so the first row of shows shows beneath it instead of being a scroll away; the text is set for a sofa. */
-html.tv .hero { min-height: min(52vh, 440px); }
+html.tv .hero { min-height: min(62vh, 540px); }
 html.tv .hero-in { padding-top: 96px; padding-bottom: 40px; }
 html.tv .hero h1 { font-size: clamp(40px, 5.4vw, 64px); text-shadow: 0 2px 28px rgba(0,0,0,.6); }
 html.tv .hero .sub { font-size: 19px; }
@@ -1250,7 +1251,7 @@ html.tv .skel { animation-duration: 1.8s; }
 .hero:not(:has(.bd.in)) .hero-tr:not(.on) { opacity: 0; }
 .hero .bd.in { transition: opacity 1.4s var(--ease), transform 8s linear; }
 .hero.tr-on .bd.in, html.tv .hero.tr-on .bd.in { opacity: 0; } /* also over the TV's dimmed poster backdrop */
-.hero-tr iframe { position: absolute; left: 50%; top: 50%; width: max(100%, 177.78vh); height: max(56.25vw, 100%); min-width: 100%; min-height: 100%; transform: translate(-50%, -50%) scale(1.3); border: 0; }
+.hero-tr iframe { position: absolute; left: 50%; top: 50%; width: max(100%, 177.78vh); height: max(56.25vw, 100%); min-width: 100%; min-height: 100%; transform: translate(-50%, -50%) scale(1.12); border: 0; }
 .prefrow { display: flex; gap: 14px; align-items: flex-start; max-width: 70ch; cursor: pointer; line-height: 1.45; }
 .prefrow input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); flex: none; }
 .prefrow b { color: var(--fg); }
@@ -1980,19 +1981,7 @@ form.person .rcell, form.person > * { padding-left: 0; grid-column: auto; grid-r
 @keyframes whoJiggle { from { transform: rotate(-1.5deg); } to { transform: rotate(1.5deg); } }
 @media (max-width: 560px) { .pmore .pm-l { display: none; } .pmore { padding: 8px 12px; font-size: 18px; line-height: 1; } }
 
-/* ---------- player: previous / next episode, and the clock (layout B, 2026-11-18) ---------- */
-/* Above the bar on the right: a quiet pill for the episode before, a white one naming the one after. */
-.p-eps { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 10px; }
-.p-eps[hidden] { display: none; }
-.p-btn.p-ep { width: auto; height: 44px; border-radius: 99px; display: inline-flex; align-items: center; gap: 9px; font: 600 14px/1.15 inherit; font-family: inherit; opacity: 1; }
-.p-btn.p-ep svg { width: 18px; height: 18px; flex: none; }
-.p-btn.p-ep.next { padding: 0 12px 0 18px; background: #fff; color: #111; max-width: min(340px, 60vw); }
-.p-btn.p-ep.next:hover { background: #f0f1f4; }
-.p-ep-t { display: flex; flex-direction: column; gap: 2px; text-align: left; min-width: 0; }
-.p-ep-t small { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #5b6170; }
-.p-ep-t b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.p-btn.p-ep:disabled { opacity: .38; cursor: default; }
-.p-btn.p-ep:focus-visible, html.tv .p-btn.p-ep:focus { transform: scale(1.06); outline: 3px solid var(--accent); outline-offset: 3px; }
+/* ---------- player: play / pause and the clock (layout B, 2026-11-18). Moving on to the next episode is Up next's thumbnail. ---------- */
 /* Play / pause: a solid white circle, the one thing on the bar that is never missed. */
 .p-btn.big { background: #fff; color: #111; backdrop-filter: none; opacity: 1; }
 .p-btn.big:hover { background: #f0f1f4; }
@@ -2000,8 +1989,6 @@ form.person .rcell, form.person > * { padding-left: 0; grid-column: auto; grid-r
 .p-l { align-items: baseline; gap: 12px; }
 .p-ends { font-size: 12px; color: rgba(255,255,255,.62); white-space: nowrap; }
 @media (max-width: 640px) {
-  .p-btn.p-ep { height: 40px; font-size: 13px; }
-  .p-btn.p-ep.next { max-width: 62vw; }
   .p-ends { display: none; }
 }
 @media (max-width: 640px) { html:not(.car) .p-c .p-btn.big { background: #fff; color: #111; backdrop-filter: none; } }
@@ -2126,8 +2113,8 @@ html.tv .p-wait .p-bar i::before { display: none; }
 /* ---------- the opening: the logo pops in and light streaks out from behind it ----------
    Laid over the wait screen inside #wait, so it leaves with it. An episode still to fetch drops it (.off) to show the framed
    wait screen underneath. */
-.p-intro { position: absolute; inset: 0; z-index: 3; background: #000; overflow: hidden; transition: opacity .6s ease; }
-.p-intro.off:not(.morph), .p-wait.gone .p-intro { opacity: 0; pointer-events: none; }
+.p-intro { position: absolute; inset: 0; z-index: 3; background: #000; overflow: hidden; transition: opacity .6s ease; perspective: 900px; }
+.p-intro.off:not(.morph) { opacity: 0; pointer-events: none; }
 /* Nothing of the wait screen is drawn under the opening: its entrances must run when it is uncovered, not behind it. */
 .p-wait.intro > .p-under, .p-wait.intro > .p-art { display: none; }
 .p-wait.intro > .mark { visibility: hidden; }
@@ -2137,30 +2124,95 @@ html.tv .p-wait .p-bar i::before { display: none; }
 .p-intro.morph .pi-logo { transition: transform .8s cubic-bezier(.65,0,.25,1); }
 .p-intro.landed .pi-logo { opacity: 0 !important; transition: opacity .4s ease .05s; }
 .mark.from-intro { animation: piFade .45s ease both; }
-.p-wait.gone .p-intro { transition: opacity .8s ease; }
+/* The picture is ready. The rays and the glow fade first, and the black stays. Then the logo clears -- its glass and its
+   mark fade -- leaving a window of its exact shape cut in the black with the show playing in it, and that window flies at
+   the camera, tilting to the side, until the black has gone past the edges. The black is now the window's own surround
+   (.pi-win's spread shadow), so the opening's own background goes at once with nothing to see change. */
+.p-wait.gone .p-intro { pointer-events: none; background: transparent; transition: none; }
+.p-wait.gone .p-intro .pi-glow, .p-wait.gone .p-intro .pi-flash { opacity: 0 !important; transition: opacity .35s ease; animation-play-state: paused; }
+/* The rays keep streaming through the way out, drawn over the black (and the logo over them), so the flight into the
+   window reads as speed; they only thin away as the black passes the edges of the screen. */
+/* They never cross the logo as it clears, nor the show in the window: a round hole just wider than the window (so its
+   corners are covered whatever its turn) is cut out of them, and grows exactly as the window does (piHole follows
+   piWindow; --sc is the logo's drifted size, set by revealWait). The rays themselves stay put and stream on around it. */
+.p-wait.gone .p-intro .pi-fx { z-index: 1; opacity: 0; transition: opacity .5s ease .8s; --hole: calc(clamp(120px, 19vmin, 240px) * var(--sc, 1) * 1.26);
+  -webkit-mask: linear-gradient(#000 0 0), radial-gradient(closest-side, #000 97%, transparent) center / var(--hole) var(--hole) no-repeat;
+  -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0), radial-gradient(closest-side, #000 97%, transparent) center / var(--hole) var(--hole) no-repeat;
+  mask-composite: exclude; animation: piHole 1.6s linear forwards; }
+@keyframes piHole {
+  0% { -webkit-mask-size: auto, calc(var(--hole) * 1) calc(var(--hole) * 1); mask-size: auto, calc(var(--hole) * 1) calc(var(--hole) * 1); animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
+  25% { -webkit-mask-size: auto, calc(var(--hole) * 1.3) calc(var(--hole) * 1.3); mask-size: auto, calc(var(--hole) * 1.3) calc(var(--hole) * 1.3); animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  50% { -webkit-mask-size: auto, calc(var(--hole) * 2.2) calc(var(--hole) * 2.2); mask-size: auto, calc(var(--hole) * 2.2) calc(var(--hole) * 2.2); animation-timing-function: linear; }
+  70% { -webkit-mask-size: auto, calc(var(--hole) * 4) calc(var(--hole) * 4); mask-size: auto, calc(var(--hole) * 4) calc(var(--hole) * 4); animation-timing-function: linear; }
+  85% { -webkit-mask-size: auto, calc(var(--hole) * 7.5) calc(var(--hole) * 7.5); mask-size: auto, calc(var(--hole) * 7.5) calc(var(--hole) * 7.5); animation-timing-function: linear; }
+  100% { -webkit-mask-size: auto, calc(var(--hole) * 16) calc(var(--hole) * 16); mask-size: auto, calc(var(--hole) * 16) calc(var(--hole) * 16); }
+}
+.p-wait.gone .p-intro .pi-logo { z-index: 2; }
+.p-intro .pi-win { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; border-radius: 23%; transform: none;
+  box-shadow: 0 0 0 130vmax #000; opacity: 0; pointer-events: none; }
+.p-wait.gone .p-intro .pi-win { opacity: 1; animation: piWindow 1.6s linear forwards; will-change: transform; }
 .player:has(#pintro) .p-mark { opacity: 0; }
 .p-intro .pi-glow { position: absolute; left: 50%; top: 50%; width: 110vmax; height: 110vmax; margin: -55vmax; border-radius: 50%; opacity: 0;
   background: radial-gradient(circle, rgba(255,61,113,.35), rgba(255,107,74,.12) 25%, transparent 55%); animation: piFade 1.2s ease-out .45s forwards; }
-.p-intro .pi-fx { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-.p-intro .pi-fx i { position: absolute; left: 0; top: 0; height: var(--h); margin-top: calc(var(--h) / -2); width: var(--w); transform-origin: 0 50%; border-radius: 9px;
+.p-intro .pi-fx { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 200vmax; height: 200vmax; transform: none; pointer-events: none; }
+.p-intro .pi-fx i { position: absolute; left: 50%; top: 50%; height: var(--h); margin-top: calc(var(--h) / -2); width: var(--w); transform-origin: 0 50%; border-radius: 9px;
   mix-blend-mode: screen; background: linear-gradient(90deg, transparent, var(--c) 70%, rgba(255,255,255,.9)); opacity: 0;
   animation: piWarp var(--t) cubic-bezier(.55,0,.9,.5) var(--d) infinite; will-change: transform, opacity; }
 .p-intro .pi-flash { position: absolute; left: 50%; top: 50%; width: 70vmin; height: 70vmin; margin: -35vmin; border-radius: 50%; mix-blend-mode: screen; opacity: 0;
-  background: radial-gradient(circle, rgba(255,240,230,.95), rgba(255,107,74,.55) 18%, rgba(255,61,113,.2) 40%, transparent 68%); animation: piFlash 1.6s ease-out .55s forwards; }
-.p-intro .pi-logo { position: absolute; left: 50%; top: 50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; transform: translate(-50%, -50%) scale(.55); opacity: 0;
-  animation: piPop .9s cubic-bezier(.16,1.3,.3,1) .15s forwards; }
+  background: radial-gradient(circle, rgba(255,240,230,.95), rgba(255,107,74,.55) 18%, rgba(255,61,113,.2) 40%, transparent 68%); animation: piFlash 1.6s ease-out 1.1s forwards; }
+.p-intro .pi-logo { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; transform: scale(.55); opacity: 0;
+  will-change: transform, opacity;
+  animation: piArrive 1.5s linear .1s both, piDrift 9s cubic-bezier(.25, .45, .6, 1) 1.3s both; }
+/* After the arrival it never comes to rest: a slow drift on toward the viewer (the scale property, apart from the
+   arrival's transform), so it slows to a crawl and then speeds away into the window. */
+@keyframes piDrift { from { scale: 1; } to { scale: 2.4; } }
 .p-intro .pi-logo::before { content: ""; position: absolute; inset: 1.5%; border-radius: 23%; background: #0d0f15; }
 .p-intro .pi-logo svg { position: relative; width: 100%; height: 100%; display: block; filter: drop-shadow(0 18px 50px rgba(0,0,0,.6)); }
-.p-wait.gone .p-intro .pi-logo { animation: piOut .8s ease forwards; }
+.p-wait.gone .p-intro .pi-logo { animation: piClear 1.6s linear forwards; }
 @keyframes piFade { to { opacity: 1; } }
 @keyframes piWarp { 0% { opacity: 0; transform: rotate(var(--a)) translateX(4vmin) scaleX(.05); } 15% { opacity: 1; } 100% { opacity: 0; transform: rotate(var(--a)) translateX(75vmax) scaleX(1); } }
 @keyframes piFlash { 0% { opacity: 0; transform: scale(.2); } 12% { opacity: 1; transform: scale(.7); } 100% { opacity: .35; transform: scale(1.25); } }
-@keyframes piPop { to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
-@keyframes piOut { from { opacity: 1; transform: translate(-50%, -50%) scale(1); } to { opacity: 0; transform: translate(-50%, -50%) scale(1.3); } }
+/* Arriving from the distance: far off, small, a little tilted and soft, it eases out of the depth, picks up speed through
+   the middle, and eases in as it nears -- never quite stopping: piDrift carries it on toward the viewer, slowly, until
+   the way out speeds it up again. Every leg has its own ease, so nothing starts or stops dead. */
+/* (Centred by the translate property, not by a translate() in these transforms: the drift's scale property is applied
+   outside the transform, so it would have scaled that offset too and pulled the logo up and to the left as it grew.) */
+/* The way out, shared by the window and the logo on it so they move as one: from the drift it picks up speed at once,
+   away toward the camera with a turn to the side. The sizes double step by step (1.9, 3.6, 7, 16), so the approach reads as
+   steady and quickening rather than sitting still and then jumping; the logo has cleared to the window by 50%. */
+@keyframes piWindow {
+  0% { transform: scale(1) rotate(0deg); animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
+  25% { transform: scale(1.3) rotate(-3deg); animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  50% { transform: scale(2.2) rotate(-6deg); animation-timing-function: linear; }
+  70% { transform: scale(4) rotate(-9deg); animation-timing-function: linear; }
+  85% { transform: scale(7.5) rotate(-11deg); animation-timing-function: linear; }
+  100% { transform: scale(16) rotate(-13deg); }
+}
+@keyframes piClear {
+  0% { transform: scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
+  25% { transform: scale(1.3) rotate(-3deg); opacity: 0.35; animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  50% { transform: scale(2.2) rotate(-6deg); opacity: 0; animation-timing-function: linear; }
+  70% { transform: scale(4) rotate(-9deg); opacity: 0; animation-timing-function: linear; }
+  85% { transform: scale(7.5) rotate(-11deg); opacity: 0; animation-timing-function: linear; }
+  100% { transform: scale(16) rotate(-13deg); opacity: 0; }
+}
+@keyframes piArrive {
+  0% { opacity: 0; transform: translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); filter: blur(10px); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
+  30% { opacity: 1; filter: blur(3px); }
+  78% { opacity: 1; transform: translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); filter: blur(0); animation-timing-function: cubic-bezier(.3, .5, .65, .85); }
+  100% { opacity: 1; transform: translateZ(0) rotateX(0) rotateY(0) rotateZ(0); filter: none; }
+}
 html.tv .p-intro .pi-fx i, html.tv .p-intro .pi-flash { mix-blend-mode: normal; }
 html.tv .p-intro .pi-logo svg { filter: none; }
+html.tv .p-intro .pi-logo { animation-name: piArriveTv, piDrift; }
+@keyframes piArriveTv {
+  0% { opacity: 0; transform: translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
+  30% { opacity: 1; }
+  78% { opacity: 1; transform: translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); animation-timing-function: cubic-bezier(.3, .5, .65, .85); }
+  100% { opacity: 1; transform: translateZ(0) rotateX(0) rotateY(0) rotateZ(0); }
+}
 .p-intro.still .pi-glow { animation: none; opacity: 1; }
-.p-intro.still .pi-logo { animation: piFade .5s ease forwards; transform: translate(-50%, -50%); }
+.p-intro.still .pi-logo { animation: piFade .5s ease forwards; scale: none; transform: none; }
 @media (prefers-reduced-motion: reduce) { .p-wait.gone .mark::after { display: none; } }
 /* The space box read from across the room: bigger words, a roomier list, and buttons in proportion to them. (Last in the
    file, so it outranks the TV's general .pin-box width and button size.) */
@@ -2222,7 +2274,7 @@ html.tv .snav .pills .pill[aria-selected="true"]:focus { background-color: var(-
 /* The TV app's trailers are a plain <video> of Flix's own copy (videoTrailer in app.js), not YouTube's player: nothing of
    YouTube's to crop away, so the picture simply fills the card, or the billboard, edge to edge. */
 .pv-stage > video.pv-vid { left: 0; top: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; background: transparent; }
-.hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 0; }
+.hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; border: 0; }
 /* The light round a held poster, on a television: a plain bright ring and halo that brightens over the hold and breathes
    while the trailer loads. The full version (a masked conic ring and comets) leans on mask compositing and color-mix,
    and on the TV's WebView nothing of it was seen at all -- the hold looked like it did nothing. Box shadows and opacity
@@ -2234,3 +2286,22 @@ html.tv .pv-glow > i { inset: -5px; border-radius: calc(var(--radius) + 5px); bo
 html.tv .pv-glow > i { animation: pvChargeTv var(--pv-rest, 1.3s) ease-out forwards, pvBreathe 1.6s ease-in-out var(--pv-rest, 1.3s) infinite; }
 html.tv .pv-glow.pop > i { animation: pvPop .85s cubic-bezier(.2,.7,.3,1) forwards; }
 @keyframes pvChargeTv { 0% { opacity: .45; } 100% { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) { .p-wait.gone .p-intro { background: #000; opacity: 0; transition: opacity .5s ease; } .p-wait.gone .p-intro .pi-logo, .p-wait.gone .p-intro .pi-win, .p-wait.gone .mark .mark-win, .p-wait.gone .mark .mark-lift { animation: none; } .p-wait.gone .p-intro .pi-win, .p-wait.gone .mark .mark-win { opacity: 0; } }
+
+/* ---------- caption size (Profile -> Caption size; html[data-cue] is set by applyCueSize in app.js) ---------- */
+html[data-cue="s"] .player video::cue { font-size: .85em; }
+html[data-cue="l"] .player video::cue { font-size: 1.45em; }
+html[data-cue="s"] .player .n-cues { font-size: clamp(15px, 2.7vh, 35px); }
+html[data-cue="l"] .player .n-cues { font-size: clamp(23px, 4.6vh, 58px); }
+html[data-cue="s"] .p-carcue { font-size: clamp(14px, 4vh, 21px); }
+html[data-cue="l"] .p-carcue { font-size: clamp(19px, 6.6vh, 34px); }
+.cue-pref > span { display: grid; gap: 4px; }
+.cue-pick { margin-top: 8px; gap: 8px; flex-wrap: wrap; }
+/* The sample: the caption style itself (white, outlined, on a dark frame), at the size picked, relative to a 1080p screen. */
+.cue-sample { display: grid; place-items: end center; margin-top: 10px; height: 92px; max-width: 420px; padding: 10px; border-radius: 12px;
+  background: radial-gradient(ellipse at 70% 30%, rgba(255,170,120,.35), transparent 60%), linear-gradient(160deg, #2b3550, #120f18); }
+.cue-sample span { color: #fff; font-weight: 600; line-height: 1.3; text-align: center; font-size: 15px;
+  text-shadow: 1.5px 0 0 rgba(0,0,0,.55), -1.5px 0 0 rgba(0,0,0,.55), 0 1.5px 0 rgba(0,0,0,.55), 0 -1.5px 0 rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.55); transition: font-size .2s ease; }
+html[data-cue="s"] .cue-sample span { font-size: 12px; }
+html[data-cue="l"] .cue-sample span { font-size: 20px; }

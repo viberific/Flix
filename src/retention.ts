@@ -364,7 +364,7 @@ export async function pruneUnderPressure(cands: PruneCandidate[], hooks: PruneHo
       continue // it stays; try the next one rather than giving up on the pass
     }
     removed.push(c.hash)
-    console.log(`[retention] prune: deleted ${c.hash} (${(c.bytes / 1e9).toFixed(1)} GB), ${before.toFixed(1)}% free`)
+    console.log(`[retention] prune: deleted ${c.hash} (${(c.bytes / 1073741824).toFixed(1)} GB), ${before.toFixed(1)}% free`)
     const after = freeShare(hooks.free())
     if (after !== null && after <= before) {
       console.log('[retention] prune: the volume has not reflected the space freed yet; stopping this pass')

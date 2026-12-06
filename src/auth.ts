@@ -4,7 +4,20 @@ import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { parseAllowed, type Allowed } from './ratings.ts'
 
-export interface User { id: number; name: string; is_admin: number; allowed: Allowed; avatar?: string | null }
+export interface User { id: number; name: string; is_admin: number; allowed: Allowed; avatar?: string | null; prefs?: Prefs }
+
+/** A person's own choices that follow them from device to device, kept apart for each kind of screen: the caption size
+    picked on the TV is the TV's, and a phone keeps its own. Only the keys and values listed here are ever stored. */
+export type Prefs = Record<string, string>
+const PREF_PLATFORMS = ['tv', 'phone', 'computer', 'car'] as const
+const PREF_VALUES: Record<string, readonly string[]> = { cueSize: ['s', 'm', 'l'] }
+function prefOk(key: string, value: unknown): boolean {
+  const [name, plat, extra] = key.split('.')
+  return extra === undefined && (PREF_PLATFORMS as readonly string[]).includes(plat) && !!PREF_VALUES[name]?.includes(value as string)
+}
+function parsePrefs(raw: unknown): Prefs {
+  try { const o = JSON.parse(String(raw ?? '{}')); return Object.fromEntries(Object.entries(o ?? {}).filter(([k, v]) => prefOk(k, v))) as Prefs } catch { return {} }
+}
 
 /** The little creatures a person can pick for their picture. The app draws each one from this id. */
 export const AVATAR_IDS = ['fox', 'owl', 'cat', 'bunny', 'frog', 'whale', 'octopus', 'bee', 'panda', 'axolotl', 'raccoon', 'hedgehog'] as const
@@ -122,8 +135,8 @@ export function userForTvToken(token: string): User | null {
   if (!m || Number(m[2]) < now()) return null
   const want = createHmac('sha256', tvSecret).update(`${m[1]}.${m[2]}`).digest('hex').slice(0, 32)
   if (!timingSafeEqual(Buffer.from(want), Buffer.from(m[3]))) return null
-  const r = db.prepare('SELECT id, name, is_admin, allowed_ratings, avatar FROM users WHERE id = ?').get(Number(m[1])) as any
-  return r ? { id: r.id, name: r.name, is_admin: r.is_admin, allowed: parseAllowed(r.allowed_ratings), avatar: r.avatar ?? null } : null
+  const r = db.prepare('SELECT id, name, is_admin, allowed_ratings, avatar, prefs FROM users WHERE id = ?').get(Number(m[1])) as any
+  return r ? { id: r.id, name: r.name, is_admin: r.is_admin, allowed: parseAllowed(r.allowed_ratings), avatar: r.avatar ?? null, prefs: parsePrefs(r.prefs) } : null
 }
 
 export const userCount = () => (db.prepare('SELECT COUNT(*) c FROM users').get() as any).c as number
@@ -136,11 +149,11 @@ function cookieToken(req: FastifyRequest): string | null {
 export function userFor(req: FastifyRequest): User | null {
   const t = cookieToken(req)
   if (!t) return null
-  const r = db.prepare(`SELECT u.id, u.name, u.is_admin, u.allowed_ratings, u.avatar, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+  const r = db.prepare(`SELECT u.id, u.name, u.is_admin, u.allowed_ratings, u.avatar, u.prefs, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > ?`).get(sha(t), now()) as any
   // Sliding expiry: a device in regular use never gets signed out. Written at most about once a day.
   if (r && r.expires_at < now() + (SESSION_DAYS - 1) * 86400) db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(now() + SESSION_DAYS * 86400, sha(t))
-  return r ? { id: r.id, name: r.name, is_admin: r.is_admin, allowed: parseAllowed(r.allowed_ratings), avatar: r.avatar ?? null } : null
+  return r ? { id: r.id, name: r.name, is_admin: r.is_admin, allowed: parseAllowed(r.allowed_ratings), avatar: r.avatar ?? null, prefs: parsePrefs(r.prefs) } : null
 }
 
 export function logout(req: FastifyRequest) {
@@ -185,8 +198,19 @@ export function renameUser(id: number, name: string): User {
   return renameBack(id)
 }
 function renameBack(id: number): User {
-  const r = db.prepare('SELECT id, name, is_admin, allowed_ratings, avatar FROM users WHERE id = ?').get(id) as any
-  return { id: r.id, name: r.name, is_admin: r.is_admin, allowed: parseAllowed(r.allowed_ratings), avatar: r.avatar ?? null }
+  const r = db.prepare('SELECT id, name, is_admin, allowed_ratings, avatar, prefs FROM users WHERE id = ?').get(id) as any
+  return { id: r.id, name: r.name, is_admin: r.is_admin, allowed: parseAllowed(r.allowed_ratings), avatar: r.avatar ?? null, prefs: parsePrefs(r.prefs) }
+}
+
+/** Change some of this account's own preferences (see Prefs); anything not on the list is refused, the rest kept. */
+export function setPrefs(id: number, changes: Record<string, unknown>): User {
+  const cur = parsePrefs((db.prepare('SELECT prefs FROM users WHERE id = ?').get(id) as any)?.prefs)
+  for (const [k, v] of Object.entries(changes ?? {})) {
+    if (!prefOk(k, v)) throw Object.assign(new Error('Not a setting that can be saved'), { statusCode: 400 })
+    cur[k] = v as string
+  }
+  db.prepare('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify(cur), id)
+  return renameBack(id)
 }
 
 /** Put one of the little creatures on this account, or none (null) for their initial. */
