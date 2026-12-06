@@ -2143,7 +2143,21 @@ html.tv .p-wait .p-bar i::before { display: none; }
 .p-wait.gone .p-intro .pi-glow, .p-wait.gone .p-intro .pi-flash { opacity: 0 !important; transition: opacity .35s ease; animation-play-state: paused; }
 /* The rays keep streaming through the way out, drawn over the black (and the logo over them), so the flight into the
    window reads as speed; they only thin away as the black passes the edges of the screen. */
-.p-wait.gone .p-intro .pi-fx { z-index: 1; opacity: 0; transition: opacity .55s ease .95s; }
+/* They never cross the logo as it clears, nor the show in the window: a round hole just wider than the window (so its
+   corners are covered whatever its turn) is cut out of them, and grows exactly as the window does (piHole follows
+   piWindow; --sc is the logo's drifted size, set by revealWait). The rays themselves stay put and stream on around it. */
+.p-wait.gone .p-intro .pi-fx { z-index: 1; opacity: 0; transition: opacity .5s ease .8s; --hole: calc(clamp(120px, 19vmin, 240px) * var(--sc, 1) * 1.26);
+  -webkit-mask: linear-gradient(#000 0 0), radial-gradient(closest-side, #000 97%, transparent) center / var(--hole) var(--hole) no-repeat;
+  -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0), radial-gradient(closest-side, #000 97%, transparent) center / var(--hole) var(--hole) no-repeat;
+  mask-composite: exclude; animation: piHole 1.6s linear forwards; }
+@keyframes piHole {
+  0% { -webkit-mask-size: auto, calc(var(--hole) * 1) calc(var(--hole) * 1); mask-size: auto, calc(var(--hole) * 1) calc(var(--hole) * 1); animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
+  25% { -webkit-mask-size: auto, calc(var(--hole) * 1.3) calc(var(--hole) * 1.3); mask-size: auto, calc(var(--hole) * 1.3) calc(var(--hole) * 1.3); animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  50% { -webkit-mask-size: auto, calc(var(--hole) * 2.2) calc(var(--hole) * 2.2); mask-size: auto, calc(var(--hole) * 2.2) calc(var(--hole) * 2.2); animation-timing-function: linear; }
+  70% { -webkit-mask-size: auto, calc(var(--hole) * 4) calc(var(--hole) * 4); mask-size: auto, calc(var(--hole) * 4) calc(var(--hole) * 4); animation-timing-function: linear; }
+  85% { -webkit-mask-size: auto, calc(var(--hole) * 7.5) calc(var(--hole) * 7.5); mask-size: auto, calc(var(--hole) * 7.5) calc(var(--hole) * 7.5); animation-timing-function: linear; }
+  100% { -webkit-mask-size: auto, calc(var(--hole) * 16) calc(var(--hole) * 16); mask-size: auto, calc(var(--hole) * 16) calc(var(--hole) * 16); }
+}
 .p-wait.gone .p-intro .pi-logo { z-index: 2; }
 .p-intro .pi-win { position: absolute; left: 50%; top: 50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; border-radius: 23%; transform: translate(-50%, -50%);
   box-shadow: 0 0 0 130vmax #000; opacity: 0; pointer-events: none; }
@@ -2151,18 +2165,18 @@ html.tv .p-wait .p-bar i::before { display: none; }
 .player:has(#pintro) .p-mark { opacity: 0; }
 .p-intro .pi-glow { position: absolute; left: 50%; top: 50%; width: 110vmax; height: 110vmax; margin: -55vmax; border-radius: 50%; opacity: 0;
   background: radial-gradient(circle, rgba(255,61,113,.35), rgba(255,107,74,.12) 25%, transparent 55%); animation: piFade 1.2s ease-out .45s forwards; }
-.p-intro .pi-fx { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-.p-intro .pi-fx i { position: absolute; left: 0; top: 0; height: var(--h); margin-top: calc(var(--h) / -2); width: var(--w); transform-origin: 0 50%; border-radius: 9px;
+.p-intro .pi-fx { position: absolute; left: 50%; top: 50%; width: 200vmax; height: 200vmax; transform: translate(-50%, -50%); pointer-events: none; }
+.p-intro .pi-fx i { position: absolute; left: 50%; top: 50%; height: var(--h); margin-top: calc(var(--h) / -2); width: var(--w); transform-origin: 0 50%; border-radius: 9px;
   mix-blend-mode: screen; background: linear-gradient(90deg, transparent, var(--c) 70%, rgba(255,255,255,.9)); opacity: 0;
   animation: piWarp var(--t) cubic-bezier(.55,0,.9,.5) var(--d) infinite; will-change: transform, opacity; }
 .p-intro .pi-flash { position: absolute; left: 50%; top: 50%; width: 70vmin; height: 70vmin; margin: -35vmin; border-radius: 50%; mix-blend-mode: screen; opacity: 0;
   background: radial-gradient(circle, rgba(255,240,230,.95), rgba(255,107,74,.55) 18%, rgba(255,61,113,.2) 40%, transparent 68%); animation: piFlash 1.6s ease-out 1.1s forwards; }
 .p-intro .pi-logo { position: absolute; left: 50%; top: 50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; transform: translate(-50%, -50%) scale(.55); opacity: 0;
   will-change: transform, opacity;
-  animation: piArrive 1.5s linear .1s both, piDrift 30s cubic-bezier(.25, .5, .6, 1) .1s both; }
+  animation: piArrive 1.5s linear .1s both, piDrift 9s cubic-bezier(.25, .45, .6, 1) 1.3s both; }
 /* After the arrival it never comes to rest: a slow drift on toward the viewer (the scale property, apart from the
    arrival's transform), so it slows to a crawl and then speeds away into the window. */
-@keyframes piDrift { from { scale: 1; } to { scale: 2.2; } }
+@keyframes piDrift { from { scale: 1; } to { scale: 2.4; } }
 .p-intro .pi-logo::before { content: ""; position: absolute; inset: 1.5%; border-radius: 23%; background: #0d0f15; }
 .p-intro .pi-logo svg { position: relative; width: 100%; height: 100%; display: block; filter: drop-shadow(0 18px 50px rgba(0,0,0,.6)); }
 .p-wait.gone .p-intro .pi-logo { animation: piClear 1.6s linear forwards; }
@@ -2194,7 +2208,7 @@ html.tv .p-wait .p-bar i::before { display: none; }
 @keyframes piArrive {
   0% { opacity: 0; transform: translate(-50%, -50%) translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); filter: blur(10px); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
   30% { opacity: 1; filter: blur(3px); }
-  78% { opacity: 1; transform: translate(-50%, -50%) translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); filter: blur(0); animation-timing-function: cubic-bezier(.25, .45, .55, 1); }
+  78% { opacity: 1; transform: translate(-50%, -50%) translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); filter: blur(0); animation-timing-function: cubic-bezier(.3, .5, .65, .85); }
   100% { opacity: 1; transform: translate(-50%, -50%) translateZ(0) rotateX(0) rotateY(0) rotateZ(0); filter: none; }
 }
 html.tv .p-intro .pi-fx i, html.tv .p-intro .pi-flash { mix-blend-mode: normal; }
@@ -2203,7 +2217,7 @@ html.tv .p-intro .pi-logo { animation-name: piArriveTv, piDrift; }
 @keyframes piArriveTv {
   0% { opacity: 0; transform: translate(-50%, -50%) translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
   30% { opacity: 1; }
-  78% { opacity: 1; transform: translate(-50%, -50%) translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); animation-timing-function: cubic-bezier(.25, .45, .55, 1); }
+  78% { opacity: 1; transform: translate(-50%, -50%) translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); animation-timing-function: cubic-bezier(.3, .5, .65, .85); }
   100% { opacity: 1; transform: translate(-50%, -50%) translateZ(0) rotateX(0) rotateY(0) rotateZ(0); }
 }
 .p-intro.still .pi-glow { animation: none; opacity: 1; }

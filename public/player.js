@@ -496,7 +496,7 @@ export function playView(seriesId, season, label) {
       // swaps its animation for the way out, which would drop the drift and snap it back, so the size it has drifted to
       // is kept, and the window it clears to takes the same size, before the way out begins from there.
       const ix = $('#pintro'), ilg = ix && $('.pi-logo', ix)
-      if (ilg && !layer.classList.contains('gone')) { const sc = getComputedStyle(ilg).scale; ilg.style.scale = sc; const iw = $('.pi-win', ix); if (iw) iw.style.scale = sc }
+      if (ilg && !layer.classList.contains('gone')) { const sc = getComputedStyle(ilg).scale; ilg.style.scale = sc; const iw = $('.pi-win', ix); if (iw) iw.style.scale = sc; $('.pi-fx', ix)?.style.setProperty('--sc', sc === 'none' ? '1' : sc) }
       layer.classList.add('gone')
       // On a television the logo does not play its drop over the first second of the picture: that second is when the TV's
       // chip is starting the video decoder, so an animation there stuttered and the mark hung over a show that was already
