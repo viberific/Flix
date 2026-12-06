@@ -2317,11 +2317,18 @@ export function playView(seriesId, season, label) {
     }
 
     /* picture size: Auto, the original, or a smaller converted cut for a slow connection. Picking one carries on at the same spot. */
+    /** What the quality button says: the size playing now, and under Auto that Auto chose it ("AUTO · 1080p"). The size is
+        the converted cut when one is playing, else the original file's own (info.source), and AUTO alone when neither is known. */
+    function qLabel(set) {
+      const h = info.quality || info.source || 0
+      if (set === 'auto') return h ? `AUTO \u00b7 ${h}p` : 'AUTO'
+      return h ? h + 'p' : 'HD'
+    }
     function wireQuality() {
       const btn = $('#pq')
       const sizes = info.qualities || []
       btn.hidden = !sizes.length
-      btn.textContent = info.quality ? info.quality + 'p' : qSetting() === 'auto' ? 'AUTO' : 'HD'
+      btn.textContent = qLabel(qSetting())
       btn.onclick = (e) => {
         e.stopPropagation()
         const mine = btn.parentElement.querySelector('.menu:not(.out)')
@@ -2333,7 +2340,7 @@ export function playView(seriesId, season, label) {
           return `<button role="menuitemradio" aria-checked="${on}" data-q="${val}"${on ? ' aria-current="true"' : ''}>${on ? '\u2713 ' : ''}${esc(label)}</button>`
         }
         const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu')
-        m.innerHTML = `<div class="who">Quality</div>` + row('auto', 'Auto' + (pick === 'auto' && info.quality ? ` (${info.quality}p now)` : '')) + row('orig', 'Original') +
+        m.innerHTML = `<div class="who">Quality</div>` + row('auto', 'Auto' + (pick === 'auto' && (info.quality || info.source) ? ` (${info.quality || info.source}p now)` : '')) + row('orig', 'Original') +
           sizes.map((h) => row(h, `${h}p \u00b7 slow connection`)).join('')
         btn.parentElement.appendChild(m)
         m.querySelectorAll('button[data-q]').forEach((b) => b.onclick = async (ev) => {
@@ -2341,7 +2348,7 @@ export function playView(seriesId, season, label) {
           const val = b.dataset.q === 'auto' || b.dataset.q === 'orig' ? b.dataset.q : Number(b.dataset.q)
           if (val === 'auto') autoQuality = 0 // a fresh start: the original first, stepping down again only if it stalls
           store.set('quality', val)
-          if (qAsk() === (info.quality || 0)) { btn.textContent = info.quality ? info.quality + 'p' : val === 'auto' ? 'AUTO' : 'HD'; return }
+          if (qAsk() === (info.quality || 0)) { btn.textContent = qLabel(val); return }
           switchQuality()
         })
       }

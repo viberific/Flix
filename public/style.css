@@ -201,7 +201,10 @@ img.fade.in { opacity: 1; }
 
 /* ---------- series page ---------- */
 .s-hero { position: relative; overflow: hidden; }
-.s-hero .bd { height: 100%; }
+.s-hero .bd { height: 100%; background-position: center 12%; }
+/* A show's banner is a 16:9 picture behind a short band, so it is cropped hard on a wide screen: anchored near its top (where
+   the faces are) and given more height as the window widens, so heads are not cut off under the header. */
+@media (min-width: 900px) { .s-in { min-height: min(38vw, 640px); } }
 .s-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 6%, color-mix(in srgb, var(--bg) 60%, transparent) 50%, color-mix(in srgb, var(--bg) 35%, transparent)); }
 .s-in { position: relative; z-index: 2; display: flex; gap: 32px; align-items: flex-end; padding-top: 120px; padding-bottom: 36px; }
 .s-in .poster { width: 210px; flex: none; }

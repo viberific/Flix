@@ -850,7 +850,8 @@ app.get('/api/series/:id/download-plan', auth, async (req) => {
  * starts: it used to answer "ok" and then have each torrent refused, one by one, in the log, with the page saying "Downloading".
  * Answers at once with what will be queued; it carries on behind.
  */
-app.post('/api/series/:id/download-all', auth, async (req) => {
+// Admins only: a whole season (or show) on the server's disk is a call about space, not something a kid's profile makes.
+app.post('/api/series/:id/download-all', { preHandler: requireAdmin }, async (req) => {
   const id = Number((req.params as any).id)
   if (!canViewSeries(req.user, id)) throw notFound()
   await Promise.race([ensurePackFiles(id), new Promise((r) => setTimeout(r, 4000))])
@@ -977,6 +978,13 @@ function markers(t: number, f: number, duration: number) {
   return { creditsAt: seg.creditsAt ?? black, creditsFrom: seg.creditsAt != null ? 'print' : black != null ? 'black' : null, intro, recap }
 }
 
+/** The size a file is called by (1080p, 720p...), not its raw height: a 1920x800 film is 1080p, not "800p". From the width as
+    well, since a letterboxed or cropped picture is short for its class. Null when the probe has no picture size. */
+export function nominalHeight(w?: number, h?: number): number | null {
+  if (!h) return null
+  const e = Math.max(h, w ? Math.round((w * 9) / 16) : 0)
+  return [2160, 1440, 1080, 720, 576, 480].find((r) => e >= r * 0.9) ?? h
+}
 app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const t0 = Date.now()
   const { t, f } = req.params as any
@@ -1050,7 +1058,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
     return {
       mode: 'hls', url: `${base}/${seg}/index.m3u8`, tvUrl: `${ht}/index.m3u8`, tvType: mt, seekable: complete || encode, converting: encode,
       duration: p.duration, audioIndex: a, hdr: p.hdr, hdrUrl: null, hdrTvUrl: null,
-      ...markers(+t, +f, p.duration ?? 0), audio: p.audio, chapters: p.chapters, subs: subsList, quality: q || null, qualities,
+      ...markers(+t, +f, p.duration ?? 0), audio: p.audio, chapters: p.chapters, subs: subsList, quality: q || null, qualities, source: nominalHeight(p.width, p.height),
     }
   }
   const path = direct ? 'raw' : 'offline/file'
@@ -1075,7 +1083,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
     // finished downloading (see planExtras); null when neither has one, and the player then estimates the credits.
     ...markers(+t, +f, p.duration ?? 0),
     audio: p.audio, chapters: p.chapters,
-    subs: subsList, quality: null, qualities,
+    subs: subsList, quality: null, qualities, source: nominalHeight(p.width, p.height),
   }
 })
 
