@@ -52,7 +52,7 @@ import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMi
 import { trimPlan, trimPack } from './packtrim.ts'
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
-import { getDetails, queueDetails } from './details.ts'
+import { detailsPending, getDetails, queueDetails, warmDetails } from './details.ts'
 import { directTrailer, dropDirect, ytDlp } from './ytdirect.ts'
 import { Readable } from 'node:stream'
 import { factsFor } from './facts.ts'
@@ -447,6 +447,26 @@ app.get('/api/still/:id/:s/:e', auth, async (req, reply) => {
 const NEW_DAYS = 7
 /** How many most-wanted shows the home screen's Queue is offered (it draws eight and keeps the rest to refill from). */
 const GRAB_SIZE = 16
+/**
+ * Three words for a show, Netflix's way ("Gritty · Suspenseful · Drama"): the feel its genres give, then the genres
+ * themselves to make up three. Shown under the show's name on the home screen's screensaver.
+ */
+const MOODS: [RegExp, string][] = [
+  [/crime|western|war\b/i, 'Gritty'], [/thriller|mystery|suspense/i, 'Suspenseful'], [/horror|supernatural/i, 'Scary'],
+  [/comedy|sitcom/i, 'Funny'], [/sci|fantasy/i, 'Imaginative'], [/action|adventure/i, 'Exciting'], [/romance/i, 'Romantic'],
+  [/family|kids|children/i, 'Feel-good'], [/documentary|history|biography/i, 'Eye-opening'], [/drama/i, 'Emotional'],
+  [/reality|game show/i, 'Bingeworthy'], [/anim|anime/i, 'Animated'],
+]
+const GENRE_WORD: [RegExp, string][] = [[/drama/i, 'Drama'], [/comedy|sitcom/i, 'Comedy'], [/crime/i, 'Crime'], [/thriller/i, 'Thriller'], [/mystery/i, 'Mystery'],
+  [/sci/i, 'Sci-Fi'], [/fantasy/i, 'Fantasy'], [/horror/i, 'Horror'], [/action/i, 'Action'], [/documentary/i, 'Documentary'], [/reality/i, 'Reality'], [/anim/i, 'Animation']]
+export function moodTags(genres: string[]): string[] {
+  const out: string[] = []
+  const add = (w: string) => { if (out.length < 3 && !out.includes(w)) out.push(w) }
+  for (const [re, w] of MOODS) if (out.length < 2 && genres.some((g) => re.test(g))) add(w)
+  for (const [re, w] of GENRE_WORD) if (genres.some((g) => re.test(g))) add(w)
+  for (const [re, w] of MOODS) if (genres.some((g) => re.test(g))) add(w)
+  return out
+}
 const genresOf = (r: any): string[] => { try { return (JSON.parse(r.genres ?? '[]') as any[]).map((x) => String(x).trim()).filter(Boolean) } catch { return [] } }
 
 /**
@@ -463,7 +483,7 @@ app.get('/api/home', auth, async (req) => {
   // the 1,500 is the backlog sweep's, so OMDb's daily budget is never spent on shows nobody is looking at before the ones they are.
   const taste = tasteOf(req.user!.id, (id) => byId.get(id)?.genres ?? [])
   const fresh = now() - NEW_DAYS * 86400
-  const clean = ({ genres, ...r }: any) => ({ ...r, isNew: r.latest > fresh })
+  const clean = ({ genres, ...r }: any) => ({ ...r, isNew: r.latest > fresh, tags: moodTags(genres ?? []) })
 
   const uid = req.user!.id
   // A show with nothing watchable is not a recommendation: every copy of it is dead or unseeded, so opening it leads to a
@@ -538,8 +558,11 @@ app.get('/api/home', auth, async (req) => {
   const { hero, sections } = curateHome(pickable.filter((r) => !started.has(r.id) && !taste.hidden.has(r.id) && !finished.has(r.id)), net, taken, taste)
   const listIds = listed.map((l) => l.series_id)
   // Stars for what is on screen first, in the order it is drawn: the billboard, the rows at the top, then the rest.
-  prioritizeRatings([hero?.id, ...resuming.map((c: any) => c.seriesId), ...returning, ...ready, ...myList, ...grab, ...(because?.series ?? []), ...(picked ?? []), ...sections.flatMap((s) => s.series)]
-    .map((x: any) => (typeof x === 'number' ? x : Number(x?.id))).filter(Boolean))
+  // Every show this screen draws has its trailer looked up ahead, in the background, in the order it is drawn (warmDetails).
+  const drawn = [hero?.id, ...resuming.map((c: any) => c.seriesId), ...returning, ...ready, ...myList, ...grab, ...(because?.series ?? []), ...(picked ?? []), ...sections.flatMap((s) => s.series)]
+    .map((x: any) => (typeof x === 'number' ? x : Number(x?.id))).filter(Boolean)
+  warmDetails(drawn)
+  prioritizeRatings(drawn)
   return { hero: hero && clean(hero), listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), continue: resuming, myList, ready, because, picked, grab, returning }
 })
 
@@ -615,9 +638,10 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
   const id = Number((req.params as any).id)
   if (!canViewSeries(req.user, id)) return reply.code(404).send({ error: 'no trailer' })
   let d = getDetails(id)
-  if (!d) { await Promise.race([queueDetails(id).catch(() => {}), new Promise((r) => setTimeout(r, 6000).unref())]); d = getDetails(id) } // BTN's own link is never served unchecked
+  if (!d) { await Promise.race([queueDetails(id).catch(() => {}), new Promise((r) => setTimeout(r, 8000).unref())]); d = getDetails(id) } // BTN's own link is never served unchecked
   const ids = d ? d.trailers : []
-  return { ids: ids.slice(0, 3) }
+  // Still being looked up: said so, so the page asks again rather than deciding this show has no trailer.
+  return { ids: ids.slice(0, 3), pending: !d && detailsPending(id) }
 })
 
 /**
@@ -650,6 +674,8 @@ app.get('/api/trailer/:id/prep', auth, async (req, reply) => {
   if (!canViewSeries(req.user, id)) return reply.code(404).send({ error: 'no trailer' })
   const first = getDetails(id)?.trailers?.[0]
   if (first) void directTrailer(first).catch(() => null)
+  // Not looked up yet: look it up, then get its video ready, both in the background.
+  else void queueDetails(id).then(() => { const v = getDetails(id)?.trailers?.[0]; if (v) return directTrailer(v) }).catch(() => null)
   return { ok: !!first }
 })
 
@@ -664,7 +690,7 @@ app.get('/api/series/:id/facts', auth, async (req) => {
 app.get('/api/art/:id/:kind', auth, async (req, reply) => {
   const { id, kind } = req.params as any
   if (!canViewSeries(req.user, Number(id))) return reply.code(404).send({ error: 'no artwork' })
-  if (kind !== 'poster' && kind !== 'banner' && kind !== 'trailer') return reply.code(404).send({ error: 'unknown artwork' })
+  if (kind !== 'poster' && kind !== 'banner' && kind !== 'trailer' && kind !== 'logo') return reply.code(404).send({ error: 'unknown artwork' })
   // ?w= asks for a poster cut down to one of the known widths (a television's tiles); anything else gets the original.
   const w = Number((req.query as any)?.w)
   const art = kind === 'poster' && (POSTER_WIDTHS as readonly number[]).includes(w) ? await getPosterThumb(Number(id), w) : await getArt(Number(id), kind)
