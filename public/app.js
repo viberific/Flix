@@ -139,7 +139,8 @@ async function apiFetch(path, body, method, timeoutMs) {
   return data
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-const gb = (n) => (n / 1073741824).toFixed(2) + ' GB'
+const GIB = 1073741824, TIB = GIB * 1024 // every size is binary, the server's messages included
+const gb = (n) => (n / GIB).toFixed(2) + ' GB'
 const mbps = (n) => (n / 1048576).toFixed(1) + ' MB/s'
 const go = (h) => { location.hash = h }
 const hue = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)
@@ -516,7 +517,7 @@ function downloadSheet({ seriesId, name, season }) {
       if (!m.isConnected) return
       let space = plan?.space ?? null                                     // what the server has to spare, or null when it cannot say
       const bytesOf = (k) => (plan?.seasons ?? []).find((x) => String(x.season ?? 'x') === String(k))?.bytes ?? 0
-      const size = (b) => (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
+      const size = (b) => (b >= 10 * GIB ? Math.round(b / GIB) : (b / GIB).toFixed(1)) + ' GB'
       const by = new Map()
       for (const e of d.episodes ?? []) { const k = e.season ?? 'x'; (by.get(k) ?? by.set(k, []).get(k)).push(e) }
       const rows = [...by.entries()].sort((a, b) => (a[0] === 'x' ? 1e9 : a[0]) - (b[0] === 'x' ? 1e9 : b[0])).map(([k, list]) => ({
@@ -615,7 +616,7 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
     $('#pok', m).onclick = () => end(true)
     m.addEventListener('click', (e) => { if (e.target === m) end(false) })
     m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(false) } })
-    const size = (b) => b >= 1e12 ? (b / 1e12).toFixed(b >= 1e13 ? 0 : 1).replace(/\.0$/, '') + ' TB' : (b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB'
+    const size = (b) => b >= TIB ? (b / TIB).toFixed(b >= 10 * TIB ? 0 : 1).replace(/\.0$/, '') + ' TB' : (b >= 10 * GIB ? Math.round(b / GIB) : (b / GIB).toFixed(1)) + ' GB'
     const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
     const meter = (sp) => {
       if (!sp) { $('#spm', m).hidden = true; return }
@@ -2362,12 +2363,12 @@ function storageChart(el, h) {
   const pts = h.points
   const W = Math.max(300, el.clientWidth || 720), H = 220, L = 46, R = 14, T = 14, B = 26 // drawn at the real width, so text is never stretched
   const max = Math.max(...pts.map((p) => p[1]), 1)
-  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].map((g) => g * 1e9).find((s) => max * 1.08 / s <= 4) ?? 1e13
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].map((g) => g * GIB).find((s) => max * 1.08 / s <= 4) ?? 10000 * GIB
   const top = Math.max(step, Math.ceil((max * 1.05) / step) * step)
   const t0 = pts[0][0], t1 = pts[pts.length - 1][0]
   const x = (t) => L + ((t - t0) / (t1 - t0 || 1)) * (W - L - R)
   const y = (b) => T + (1 - b / top) * (H - T - B)
-  const unit = (b) => (top >= 1e12 ? (b / 1e12).toFixed(1) + ' TB' : Math.round(b / 1e9) + ' GB')
+  const unit = (b) => (top >= TIB ? (b / TIB).toFixed(1) + ' TB' : Math.round(b / GIB) + ' GB')
   const line = (list) => list.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join('')
   // Before real measuring began the line is an estimate (from when downloads were added and removed): drawn dashed.
   const cut = h.since ? pts.findIndex((p) => p[0] >= h.since) : -1
@@ -2431,7 +2432,7 @@ function downloadsPanel(data, root) {
   const shortName = (x) => esc(x.group_name.includes(' - ') ? x.group_name.slice(x.group_name.lastIndexOf(' - ') + 3) : x.group_name)
   const storage = (d, h) => {
     const disk = d.disk, pct = disk ? Math.round((disk.free / disk.total) * 100) : 100
-    const state = !disk ? '' : disk.free < Math.max(d.minFreeGb * 1e9, (d.minFreePct / 100) * disk.total) ? ['bad', 'Almost full'] : pct < d.warnFreePct ? ['warn', 'Getting low'] : ['ok', 'Healthy']
+    const state = !disk ? '' : disk.free < Math.max(d.minFreeGb * GIB, (d.minFreePct / 100) * disk.total) ? ['bad', 'Almost full'] : pct < d.warnFreePct ? ['warn', 'Getting low'] : ['ok', 'Healthy']
     const issues = (h?.issues ?? []).map((i) => `<li class="iss ${i.level}"><b>${esc(i.title)}</b><span>${esc(i.detail)}</span>${i.link ? `<a href="${esc(i.link)}">Fix</a>` : ''}</li>`).join('')
     // Everything finished on disk, biggest first. Torrents still short of their seeding goal are listed but cannot be
     // removed (BTN's rule), and are never in the grouped view below either.
@@ -3182,7 +3183,7 @@ function settingsPanel(data, root) {  let btn = data.btn, qbs = data.qb, tm = da
 }
 
 /* ---------- downloads (watch without a connection) ---------- */
-const mb = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB')
+const mb = (n) => (n >= GIB ? (n / GIB).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB')
 
 /** Your own account: your colour, the name, the password. Each part saves on its own. */
 function profileView() {

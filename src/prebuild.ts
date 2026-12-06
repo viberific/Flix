@@ -124,7 +124,7 @@ export async function prebuildOne(torrentId: number, fileIndex: number, opts: { 
     if (playingNow()) { diag('prebuild', 'stopped planning ahead: a play started', { torrentId, fileIndex }); return null }
     // Room first: the copy comes to about the size of the file, and the oldest copies nobody is watching are evicted to
     // make it, so the cap holds before it is reached rather than after the disk is full.
-    const cap = Math.round(config.hls.cacheMaxGb * 1e9)
+    const cap = Math.round(config.hls.cacheMaxGb * 1073741824)
     evictHls(Math.max(0, cap - size))
     const started = Date.now()
     const dir = await ensureHls(torrentId, fileIndex, await probe(torrentId, fileIndex, local), 0, false,
@@ -226,7 +226,7 @@ export async function prebuildTick(): Promise<void> {
   try {
     // The room is made every tick, not only when something is about to be built: a cache left over the cap is the thing
     // that fills the disk quietly.
-    const cap = Math.round(config.hls.cacheMaxGb * 1e9)
+    const cap = Math.round(config.hls.cacheMaxGb * 1073741824)
     const freed = evictHls(cap)
     if (freed.removed.length) diag('prebuild', 'evicted copies to stay under the cache cap', { freedMb: Math.round(freed.freed / 1e6), leftMb: Math.round(freed.left / 1e6), capGb: config.hls.cacheMaxGb })
     step = 'memory'

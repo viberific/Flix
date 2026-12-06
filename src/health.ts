@@ -10,7 +10,9 @@ import { unsyncedCount } from './seasons.ts'
 /** banner: false keeps an issue out of the strip every page shows -- it is listed under Settings only. */
 export interface Issue { level: 'bad' | 'warn' | 'info'; title: string; detail: string; link?: string; banner?: boolean; free?: number; total?: number }
 
-const gb = (n: number) => (n / 1e9).toFixed(1) + ' GB'
+/** Binary gigabytes, as every size in the app is shown (the Torrents page's meter included), so no two screens disagree. */
+export const GIB = 1073741824
+const gb = (n: number) => (n / GIB).toFixed(1) + ' GB'
 
 /** Free and total bytes on the disk the downloads live on (walks up to a folder that exists). Null when it can't be read. */
 export function diskInfo(): { free: number; total: number } | null {
@@ -25,7 +27,7 @@ function lanHost(): string | null {
 }
 
 /** The least free space to leave: the larger of MIN_FREE_GB and MIN_FREE_PCT of the disk. */
-export function freeFloor(d: { total: number }): number { return Math.max(config.minFreeGb * 1e9, (config.minFreePct / 100) * d.total) }
+export function freeFloor(d: { total: number }): number { return Math.max(config.minFreeGb * GIB, (config.minFreePct / 100) * d.total) }
 
 /**
  * Why a file of `needBytes` may not be fetched ahead of time, or null when it may. Two rules, because a percentage alone

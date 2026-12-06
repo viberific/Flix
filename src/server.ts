@@ -40,7 +40,7 @@ import { unavailableSeries } from './candidates.ts'
 import { hiddenList, hiddenSeries, hiddenShows, hideSeries, unhideSeries } from './hidden.ts'
 import { discoverGenres, inDiscoverGenre } from './genres.ts'
 import { ensurePackFiles } from './packs.ts'
-import { diskInfo, freeFloor, health, lastBackup, startBackups } from './health.ts'
+import { diskInfo, freeFloor, GIB, health, lastBackup, startBackups } from './health.ts'
 import { ROW_SIZE, curateHome } from './home.ts'
 import { finishedShows, returningShows } from './finished.ts'
 import { fullInDays, storageHistory } from './storage.ts'
@@ -784,7 +784,7 @@ function downloadPlan(id: number, uid: number, pick: { season?: number | null; l
   return { todo, episodes, bytes: [...todo.values()].reduce((n, t) => n + t.bytes, 0), seasons: per }
 }
 const spaceNow = () => { const d = diskInfo(); return d ? { free: d.free, total: d.total, floor: freeFloor(d), room: Math.max(0, d.free - freeFloor(d)) } : null }
-const niceGb = (b: number) => (b >= 1e11 ? `${Math.round(b / 1e9)} GB` : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`)
+const niceGb = (b: number) => { const g = b / GIB; return g >= 100 ? `${Math.round(g)} GB` : `${g.toFixed(g >= 10 ? 0 : 1)} GB` }
 
 /**
  * Low on space: what could go to make room, best first. Only what is safe to take: the whole file is here, BTN's seeding goal
@@ -1877,7 +1877,7 @@ app.post('/api/admin/settings/qb/test', admin, async () => {
 // ---- boot -------------------------------------------------------------------
 // Not wiped on boot any more: a copy made ahead of time is worth keeping across a restart. It is trimmed to the cache cap
 // instead, oldest first, which is the same guard that runs while the app is up.
-evictHls(Math.round(config.hls.cacheMaxGb * 1e9))
+evictHls(Math.round(config.hls.cacheMaxGb * GIB))
 startPrebuild()
 startOfflineSweeper()
 startSpriteSweeper()
