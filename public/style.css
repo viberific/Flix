@@ -376,7 +376,7 @@ html.tv .p-skip { left: 48px; bottom: 48px; transform-origin: left center; backg
 html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: var(--tv-ring); transform: scale(1.06); outline: none; }
 /* The up-next box and the skip button never share the corner: the box is the credits, the button the intro. */
 @media (prefers-reduced-motion: reduce) { .p-skip { animation: none; transition: none; } }
-.p-next { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(340px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
+.p-next { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(356px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
   background: rgba(18,20,27,.82); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,.12); box-shadow: var(--shadow); animation: rise .5s var(--ease); transition: bottom .35s var(--ease); }
 /* Up next sits in the bottom-right corner, where the bar would be: like Skip intro it is only there while the bar is away. */
 .player.idle .p-next, .player.p-quiet .p-next { bottom: max(28px, env(safe-area-inset-bottom, 0px)); }
@@ -440,19 +440,19 @@ html.tv:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visi
 /* More faces than fit (a phone's scrolling row, or a TV's if it ever ran out of room): the last ones fade out at the
    right edge, and the fade lifts once the row is scrolled to its end. */
 .p-info-c.more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
-.p-next small { color: rgba(255,255,255,.65); } .p-next b { display: block; font-size: 20px; margin: 2px 0 14px; } .p-next .actions { display: flex; gap: 10px; }
+.p-next small { color: rgba(255,255,255,.65); } .p-next b { display: block; font-size: 20px; margin: 2px 0 14px; } .p-next .actions { display: flex; gap: 14px; }
 /* The richer card: the next episode's still across the top (16:9), and two lines of what it is
    about under its title. The still fades in as it arrives; one that never does takes the space it had with it.
    Kept compact -- about half the size of the full-width card it used to be -- so it never covers much of the credits. */
-.p-next.has-still { width: min(250px, calc(100vw - 36px)); padding: 10px 12px 12px; border-radius: 14px; }
+.p-next.has-still { width: min(272px, calc(100vw - 36px)); padding: 10px 12px 12px; border-radius: 14px; }
 .p-next-still { position: relative; aspect-ratio: 16 / 9; margin: 0 -2px 8px; border-radius: 8px; overflow: hidden; background: rgba(255,255,255,.06); }
 .p-next.has-still small { font-size: 12px; }
 .p-next.has-still b { font-size: 15px; margin: 1px 0 10px; }
 .p-next.has-still b:has(+ .p-next-o) { margin-bottom: 4px; }
 .p-next.has-still .p-next-o { margin-bottom: 10px; font-size: 12px; line-height: 1.4; }
-.p-next.has-still .actions { gap: 8px; }
+.p-next.has-still .actions { gap: 12px; }
 .p-next.has-still .btn { padding: 8px 10px; font-size: 13px; gap: 6px; }
-.p-next.has-still .cd { margin-top: 10px; }
+.p-next.has-still .cd { margin-top: 14px; }
 .p-next-still img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .5s ease; }
 .p-next-still img.in { opacity: 1; }
 .p-next b:has(+ .p-next-o) { margin-bottom: 6px; }
@@ -461,7 +461,7 @@ html.tv:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visi
 /* Up next is the next episode, so the "Next episode" pill under it would only say it twice (and on a phone sat beneath the
    box, half covered). On a narrow phone held upright the card loses its still and synopsis as on a short screen, so it
    stays below the centred play and skip buttons instead of climbing over them. */
-@media (max-height: 560px), (max-width: 640px) { .p-next-still, .p-next-o { display: none; } .p-next.has-still { width: min(340px, calc(100vw - 36px)); padding: 18px; } .p-next.has-still b { font-size: 20px; margin: 2px 0 14px; } .p-next.has-still .btn { padding: 10px 16px; font-size: inherit; } }
+@media (max-height: 560px), (max-width: 640px) { .p-next-still, .p-next-o { display: none; } .p-next.has-still { width: min(356px, calc(100vw - 36px)); padding: 18px; } .p-next.has-still b { font-size: 20px; margin: 2px 0 14px; } .p-next.has-still .btn { padding: 10px 16px; font-size: inherit; } }
 .p-next .btn { padding: 10px 16px; flex: 1; }
 
 /* ---------- Flix's own player bar ----------
@@ -634,7 +634,7 @@ html.car .player.car-max .p-top, html.car .player.car-max .p-ctl { animation: ca
   html.car .player:not(.car-max) .p-next, html.car .player:not(.car-max).idle .p-next, html.car .player:not(.car-max).p-quiet .p-next { right: calc(var(--side) + 14px); bottom: 14px; width: min(300px, calc(100vw - var(--side) - 28px)); }
 }
 @media (prefers-reduced-motion: reduce) { html.car .player .p-top, html.car .player .p-ctl { animation: none; } html.car .player #vw, html.car header#top > .search { transition: none; } }
-.p-next:not(.counting) .cd { opacity: 0; } .cd { transition: opacity .3s; height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); margin-top: 14px; overflow: hidden; } .cd i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
+.p-next .cd { margin-top: 18px; } .p-next:not(.counting) .cd { opacity: 0; } .cd { transition: opacity .3s; height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); margin-top: 14px; overflow: hidden; } .cd i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
 
 /* ---------- auth ---------- */
 .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; position: relative; overflow: hidden; }
