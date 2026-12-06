@@ -3382,9 +3382,16 @@ const hbKey = (i) => `${i.level}|${i.title}${i.variant ? '|' + i.variant : ''}`
 function hbDismissed() { try { return new Set(JSON.parse(localStorage.getItem(HB_KEY) || '[]')) } catch { return new Set() } }
 function hbSave(s) { try { localStorage.setItem(HB_KEY, JSON.stringify([...s])) } catch {} }
 /** Is there anything "Remove all Watched+Seeded" would actually take? The same test as the bulk button on the Torrents page. */
-async function hbRemovable() {
+// Kept for ten minutes: /api/admin/downloads asks the engine about every torrent, too much to repeat on each minute's refresh.
+let hbCan = null
+async function hbRemovable(fresh) {
+  if (!fresh && hbCan && Date.now() - hbCan.at < 600_000) return hbCan.v
   const d = await api('/api/admin/downloads').catch(() => null)
   if (!d) return null
+  hbCan = { at: Date.now(), v: hbHasRemovable(d) }
+  return hbCan.v
+}
+function hbHasRemovable(d) {
   return d.downloads.some((x) => x.state === 'active' && !x.missing && x.series_id != null && ((x.packWatched?.length ?? 0) > 0 || ((x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length))))
 }
 
@@ -3441,6 +3448,7 @@ async function healthBanner(after) {
       flashNote(`Removed ${r.removed} watched episode${r.removed === 1 ? '' : 's'}, ${gb(r.freed)} freed${r.failed.length ? `; ${r.failed.length} could not go` : ''}`)
       el.remove()
       // The engine deletes the files in the background, so the disk is read again once it has had a moment.
+      hbCan = null
       healthBanner(4000).catch(() => {})
     } catch (err) {
       b.disabled = false; b.innerHTML = '<span class="hbf-l">Remove all Watched+Seeded</span><span class="hbf-s">Free up space</span>'
