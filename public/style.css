@@ -236,7 +236,9 @@ img.fade.in { opacity: 1; }
 .disc-band { position: relative; isolation: isolate; margin-top: 56px; padding: 30px 0 48px; }
 .disc-band::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: 50%; width: 100vw; margin-left: -50vw; pointer-events: none;
   background: radial-gradient(70% 220px at 50% 0, color-mix(in srgb, var(--accent) 16%, transparent), transparent 100%),
-    linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0, color-mix(in srgb, var(--accent) 3%, var(--bg)) 60%, var(--bg) 100%); }
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0, color-mix(in srgb, var(--accent) 3%, var(--bg)) 60%, transparent 100%); }
+/* (It fades out to nothing, not to the page colour: an opaque end covered the page's own glow, which then began at the
+   band's bottom edge in a hard line.) */
 .disc-band::after { content: ""; position: absolute; z-index: -1; top: 0; left: 50%; width: min(1100px, 92vw); height: 1px; transform: translateX(-50%); pointer-events: none;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 75%, #fff), transparent); box-shadow: 0 0 18px 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .disc-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 4px; }
@@ -1160,7 +1162,6 @@ svg.inl { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 html.tv .ep { outline: none !important; transition: transform .2s var(--ease), background .2s, box-shadow .2s, border-color .2s; }
 html.tv .ep:focus:not(:disabled) { transform: translateX(6px); background: var(--surface-2); box-shadow: var(--tv-ring), 0 14px 32px rgba(0,0,0,.45); border-radius: var(--radius); }
 html.tv .ep:focus:not(:disabled) .play { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; transform: scale(1.1); }
-html.tv .ep:focus .eo { -webkit-line-clamp: 4; }
 /* Season pills: the focused one is filled, so it reads from across the room even when it is not the chosen season. */
 html.tv .pill { outline: none !important; transition: transform .15s var(--ease), background .15s, color .15s, box-shadow .15s; }
 html.tv .pill:focus { transform: scale(1.08); box-shadow: var(--tv-ring); color: var(--fg); }
@@ -1694,8 +1695,9 @@ html.tv .tile.pv-grow .poster, html.tv .tile.pv-grow:focus .poster { transform: 
 /* ---------- the episode list on a wide screen ----------
    One episode per row, as before, but the description is given room: no 78-character cap on a television, a size you can read from a sofa. */
 html.tv .ep .eo { max-width: none; font-size: 15px; line-height: 1.5; -webkit-line-clamp: 4; }
+/* The same four lines whether or not the episode is highlighted: one that grew a line as the highlight reached it moved
+   every card under it, so the list shifted with each press of Down and the whole of it was laid out again. */
 html.tv .ep .en { font-size: 17px; }
-html.tv .ep:focus .eo { -webkit-line-clamp: 5; }
 
 /* ---------- search on a television ---------- */
 .tvsearch { display: inline-flex; flex: 1; text-decoration: none; color: var(--dim); }
@@ -1767,6 +1769,13 @@ html.tv .who-tile:focus .who-av { box-shadow: inset 0 0 0 1.5px rgba(255,255,255
    - Entrance cascades, the shimmer and the 8 s backdrop drift kept the compositor busy right when a remote press needs it. */
 html.tv, html.tv .row-scroll { scroll-behavior: auto; }
 html.tv * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+/* The page glide (easeScroll in app.js) jumps the scroll, then slides the page in from where it was by translating #app. A
+   page pushed down like that reached past the bottom of the document, so the document grew and shrank on every frame of the
+   slide and the browser repainted the whole page each time -- fourteen full repaints for one press of Down. The body clips
+   it instead (clip, not hidden: no scroller of its own), and the document keeps its size. The html element takes the
+   viewport's scrolling, so the body's clip is not handed up to the viewport (which would stop the page scrolling). */
+html.tv { overflow-y: auto; }
+html.tv body { overflow: clip; }
 html.tv header#top { transition: background .2s; }
 /* A television has no blur behind the bar (above), so a bar that let a tenth of the page through showed the row scrolled
    under it -- a poster's edge, the season pill -- behind the logo. Solid once scrolled, with a short fade below it so the

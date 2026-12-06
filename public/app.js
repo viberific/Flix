@@ -3584,7 +3584,7 @@ const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex="0"], .tile, input
     left edge, because the middle of a row 1,200 pixels wide is not a place anyone is pointing at, and carrying that column up and
     down sent the highlight to whichever button happened to sit under it. */
 const colOf = (r) => r.left + Math.min(r.width / 2, 120)
-function focusStops() {
+function focusStops(rail = null) {
   const out = []
   // A rail wholly above the screen or more than the look-ahead below it holds no stop, so its ten posters are never measured
   // one by one: on Home that is most of the page, and every measurement on every press is time a TV's chip spends before it
@@ -3593,8 +3593,8 @@ function focusStops() {
   // A band above the screen counts as well: Up from the first rail must find the billboard's buttons even when the page has scrolled
   // them out of sight (it used to skip them and land on the search box, which on a television raises the keyboard).
   const above = -innerHeight * 0.9
-  for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= above || r.top >= innerHeight + 400) far.add(w) }
-  for (const n of (document.querySelector('.pin-modal') || document.querySelector('#top > .menu:not(.out)') || document).querySelectorAll(FOCUSABLE)) { // a PIN box traps the remote: nothing behind it
+  if (!rail) for (const w of document.querySelectorAll('.rowwrap')) { const r = w.getBoundingClientRect(); if (r.bottom <= above || r.top >= innerHeight + 400) far.add(w) }
+  for (const n of (rail || document.querySelector('.pin-modal') || document.querySelector('#top > .menu:not(.out)') || document).querySelectorAll(FOCUSABLE)) { // a PIN box traps the remote: nothing behind it
     if (far.size && far.has(n.closest('.rowwrap'))) continue
     // The logo is never a stop: it is the logo, not a button (a tap or a click on it still goes home).
     if (n.closest('[hidden]') || n.classList.contains('arrow') || n.classList.contains('brand')) continue
@@ -3668,7 +3668,15 @@ function easeScroll(box, prop, to) {
   glides.delete(sc)
   sc[prop] = to
   const start = carry + (sc[prop] - from)
-  const els = box === window ? [app] : [...sc.children]
+  // A rail's children glide one by one (it has no inner wrapper to move), but only those on screen during the slide need to:
+  // a Discover row is thirty posters, and each animated one is a layer of its own for the graphics chip to make, place and
+  // drop again, on every press of Left or Right.
+  let els = box === window ? [app] : [...sc.children]
+  if (box !== window && els.length > 8) {
+    const r = sc.getBoundingClientRect(), reach = Math.abs(start) + 40
+    const near = els.filter((el) => { const b = el.getBoundingClientRect(); return b.right > r.left - reach && b.left < r.right + reach })
+    if (near.length) els = near
+  }
   if (rmq.matches || Math.abs(start) < 2 || !els.length || !els[0].animate) return
   const anims = els.map((el) => el.animate([glideFrame(axis, start), glideFrame(axis, 0)], { duration: GLIDE_MS, easing: GLIDE_EASE }))
   const g = { els, anims, axis }
@@ -3716,7 +3724,11 @@ function revealStop(el, dir = [0, 1]) {
     const edge = isTv ? Math.max(180, innerHeight * 0.2) : Math.min(140, innerHeight * 0.16)
     if (!(a.top < edge || a.bottom > innerHeight - edge - 40)) return
   }
-  glide(Math.max(0, scrollY + a.top + Math.min(a.height, innerHeight * 0.8) / 2 - innerHeight * 0.42))
+  // ...but never so far that the row's own heading goes under the top bar: on a television's 540-line page a row of posters
+  // is half the screen tall, and centring it a little above the middle put "Crime" or "Picked for you" behind the logo.
+  const head = band.previousElementSibling?.matches?.('h2.sec') ? band.previousElementSibling.getBoundingClientRect().top - pageOff : a.top
+  const centred = scrollY + a.top + Math.min(a.height, innerHeight * 0.8) / 2 - innerHeight * 0.42
+  glide(Math.max(0, Math.min(centred, scrollY + head - barH - (isTv ? 26 : 12)))) // clear of the TV bar's fade, too
 }
 // The column the highlight was last moved along, kept across Up and Down so a trip over a short row and back lands where
 // it started instead of drifting toward the middle. Cleared by any sideways move or by focus arriving from elsewhere.
@@ -3747,7 +3759,11 @@ addEventListener('keydown', (e) => {
   if (!onThing && !isTv) return // on a computer with nothing focused, arrows keep scrolling the page
   // The top bar is its own level: it is fixed, so once the page has scrolled it sits (on screen) between the page's rows above and below,
   // and "the nearest row above" from the first rail was the search box, with the billboard's buttons skipped.
-  const allStops = focusStops(), inBar = (st) => !!st.el.closest('#top')
+  // Left and Right on a rail of posters stay on that rail (see below), so only the rail is measured: measuring every stop on
+  // the page -- each poster of every rail near the screen, thirty to a Discover row -- was most of the script a press cost
+  // on a television, on the press people make most.
+  const rail = dir[0] && onThing && !el.closest('[data-navzone]') && !document.querySelector('.pin-modal, #top > .menu:not(.out)') ? el.closest('.row-scroll') : null
+  const allStops = focusStops(rail), inBar = (st) => !!st.el.closest('#top')
   // A page laid out in columns (search: the keyboard on the left, the results on the right) marks each column as a zone. Up
   // and Down stay inside the zone the highlight is in -- grouped with the posters beside it, the keyboard's rows would
   // merge into one tall row and Down would leap over them -- while Left and Right cross from one zone to the next.
