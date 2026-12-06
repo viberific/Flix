@@ -3388,17 +3388,27 @@ async function hbRemovable() {
   return d.downloads.some((x) => x.state === 'active' && !x.missing && x.series_id != null && ((x.packWatched?.length ?? 0) > 0 || ((x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length))))
 }
 
-async function healthBanner() {
-  document.getElementById('hb')?.remove()
+let hbTimer = 0, hbRun = 0
+/** Draws (or clears) the strip from a fresh health report. A strip that has not changed is left alone, so the minute-by-minute
+    refresh never flickers; one that has is replaced. `after` re-checks once after that many ms (a removal frees space a little
+    after it is asked for, while the download engine deletes the files). */
+async function healthBanner(after) {
+  clearTimeout(hbTimer)
+  const run = ++hbRun
+  // Keep the numbers current while the strip is up (not during an episode: leaving it runs this again): it used to show the free space from whenever the page was opened.
+  hbTimer = setTimeout(() => { if ($('.player')) return; if (document.visibilityState === 'visible') healthBanner().catch(() => {}); else healthBanner.stale = true }, after ?? 60_000)
   const h = await api('/api/admin/health').catch(() => null)
   // banner === false: Settings-only issues (reported problems) never get a strip over the page.
   const issues = (h?.issues ?? []).filter((i) => i.level !== 'info' && i.banner !== false).map((i) => ({ ...i }))
   const low = issues.find((i) => i.title === HB_LOW)
   if (low) {
+    // Sized the way the Torrents page sizes them, so the two never disagree about what is left.
+    if (low.total) low.detail = `${gb(low.free)} (${Math.round((low.free / low.total) * 100)}%) left. Free up space on the Torrents page.`
     const can = await hbRemovable()
-    if (can === false) Object.assign(low, { variant: 'none', title: 'Storage is getting low', detail: 'No watched and seeded shows found.' })
+    if (can === false) Object.assign(low, { variant: 'none', title: 'Storage is getting low', detail: `${low.total ? gb(low.free) + ' left. ' : ''}No watched and seeded shows found.` })
     else low.variant = 'free' // something to remove, or the list could not be read: offer the button as before
   }
+  if (run !== hbRun) return // a newer check started meanwhile; it draws
   const seen = hbDismissed()
   if (h) {
     // Forget dismissals for anything that is no longer happening, so it can be shown again if it comes back.
@@ -3406,16 +3416,21 @@ async function healthBanner() {
     const kept = new Set([...seen].filter((k) => live.has(k)))
     if (kept.size !== seen.size) hbSave(kept)
   }
+  const old = document.getElementById('hb')
+  if (!h && old) return // could not ask: keep what is up rather than blanking it
   const bad = issues.filter((i) => !seen.has(hbKey(i)))
-  if (!bad.length || $('.player') || location.hash.startsWith('#/settings')) return
+  if (!bad.length || $('.player') || location.hash.startsWith('#/settings')) { old?.remove(); return }
   const first = bad[0]
-  const el = document.createElement('div')
-  el.id = 'hb'; el.className = 'hbanner ' + first.level + (location.hash.startsWith('#/settings') ? ' static' : '')
   const more = bad.length > 1 ? ` <span class="hbmore" title="${esc(bad.slice(1).map((i) => i.title).join('\n'))}">(+${bad.length - 1} more: ${esc(bad.slice(1).map((i) => i.title).join(', '))})</span>` : ''
   const text = `<b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${more}`
   // The low-space strip is not a link: its only actions are the button and the dismiss.
   const isLow = first.variant != null
-  el.innerHTML = `${isLow ? `<div class="hbmain">${text}</div>` : `<a class="hbmain" href="${esc(first.link || '#/settings')}">${text}</a>`}${first.variant === 'free' ? '<button type="button" class="hbfree">Remove all Watched+Seeded</button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
+  const html = `${isLow ? `<div class="hbmain">${text}</div>` : `<a class="hbmain" href="${esc(first.link || '#/settings')}">${text}</a>`}${first.variant === 'free' ? '<button type="button" class="hbfree">Remove all Watched+Seeded</button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
+  const cls = 'hbanner ' + first.level
+  if (old && old.dataset.html === html && old.className === cls && old.parentNode === app) return
+  const el = document.createElement('div')
+  el.id = 'hb'; el.className = cls; el.dataset.html = html
+  el.innerHTML = html
   // The low-space strip can clear itself: every episode everybody has finished and that has done its seeding, across every
   // show. The seeding gate is the server's (the same rule as Remove beside a show), so this button never deletes more.
   el.querySelector('.hbfree')?.addEventListener('click', async (e) => {
@@ -3425,7 +3440,8 @@ async function healthBanner() {
       const r = await api('/api/admin/downloads/remove-watched-seeded', {})
       flashNote(`Removed ${r.removed} watched episode${r.removed === 1 ? '' : 's'}, ${gb(r.freed)} freed${r.failed.length ? `; ${r.failed.length} could not go` : ''}`)
       el.remove()
-      healthBanner().catch(() => {})
+      // The engine deletes the files in the background, so the disk is read again once it has had a moment.
+      healthBanner(4000).catch(() => {})
     } catch (err) {
       b.disabled = false; b.textContent = 'Remove all Watched+Seeded'
       flashNote(err.message)
@@ -3437,8 +3453,10 @@ async function healthBanner() {
     hbSave(s)
     el.remove()
   })
-  app.prepend(el)
+  if (old) old.replaceWith(el); else app.prepend(el)
 }
+// Back on a tab that sat hidden past a refresh: check now rather than show what it said then.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && healthBanner.stale) { healthBanner.stale = false; healthBanner().catch(() => {}) } })
 
 /* ---------- TVs and keyboards: arrow keys move between things, Back goes back ---------- */
 // A text field is a stop like any other: without it here a remote can never reach the search bar, which is what made

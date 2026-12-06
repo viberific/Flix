@@ -8,7 +8,7 @@ import { qb } from './qb.ts'
 import { unsyncedCount } from './seasons.ts'
 
 /** banner: false keeps an issue out of the strip every page shows -- it is listed under Settings only. */
-export interface Issue { level: 'bad' | 'warn' | 'info'; title: string; detail: string; link?: string; banner?: boolean }
+export interface Issue { level: 'bad' | 'warn' | 'info'; title: string; detail: string; link?: string; banner?: boolean; free?: number; total?: number }
 
 const gb = (n: number) => (n / 1e9).toFixed(1) + ' GB'
 
@@ -99,7 +99,7 @@ export async function health(): Promise<Issue[]> {
   if (d) {
     const pct = Math.round((d.free / d.total) * 100)
     // Only a real emergency gets a warning (WARN_FREE_PCT, 5% by default), and it stays short.
-    if ((d.free / d.total) * 100 < config.warnFreePct) out.push({ level: 'bad', title: 'Storage almost full', detail: `${gb(d.free)} (${pct}%) left. Free up space on the Torrents page.`, link: '#/settings/torrents' })
+    if ((d.free / d.total) * 100 < config.warnFreePct) out.push({ level: 'bad', title: 'Storage almost full', detail: `${gb(d.free)} (${pct}%) left. Free up space on the Torrents page.`, link: '#/settings/torrents', free: d.free, total: d.total })
     else if (d.free < freeFloor(d)) out.push({ level: 'info', title: 'New shows paused', detail: `${pct}% of storage is free; new shows wait until it is above ${config.minFreePct}%.` })
     else if (config.auto.enabled && pct < config.auto.pausePct) out.push({ level: 'info', title: 'Pre-downloading is paused', detail: `${pct}% of storage is free; the next episode is not fetched ahead of time below ${config.auto.pausePct}%.` })
   }
