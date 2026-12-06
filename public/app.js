@@ -2130,11 +2130,15 @@ const store = {
   set(k, v) { try { localStorage.setItem('flix.' + k, JSON.stringify(v)) } catch { /* private mode */ } },
 }
 
-/** How big captions are drawn on this device: small, medium (the default) or large. One attribute on the page, which every
-    way captions are drawn (the browser's own, the TV app's layer, the car's) reads in style.css. */
+/** How big captions are drawn: small, medium (the default) or large. Each person picks it for each kind of screen -- what
+    they choose on the TV stays the TV's, wherever they sign in on one, and a phone keeps its own -- and it is kept on
+    their account (me.prefs, 'cueSize.<platform>'). One attribute on the page, which every way captions are drawn (the
+    browser's own, the TV app's layer, the car's) reads in style.css. */
 const CUE_SIZES = [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']]
-function applyCueSize() { const v = store.get('cueSize', 'm'); document.documentElement.dataset.cue = CUE_SIZES.some(([k]) => k === v) ? v : 'm' }
-applyCueSize()
+const PLATFORM = isTv ? 'tv' : isCar ? 'car' : matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches ? 'phone' : 'computer'
+const cueKey = 'cueSize.' + PLATFORM
+const cueSize = () => { const v = me?.prefs?.[cueKey]; return CUE_SIZES.some(([k]) => k === v) ? v : 'm' }
+function applyCueSize() { document.documentElement.dataset.cue = cueSize() }
 
 /** A short line that says why something did not happen, in place, and goes away by itself. One at a time. */
 let noteTimer
@@ -3201,8 +3205,8 @@ function profileView() {
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Your initial, in the colour you pick, is how you appear beside your name and on “Who’s watching?”.</p>
       <h2 class="sec">On this device</h2>
       <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you press and hold a show. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
-      <div class="prefrow cue-pref"><span><b>Caption size</b><span class="dim">Used for subtitles in every episode on this device.</span>
-        <span class="pills cue-pick" role="radiogroup" aria-label="Caption size">${CUE_SIZES.map(([k, l]) => `<button type="button" class="pill" role="radio" data-cue="${k}" aria-checked="${store.get('cueSize', 'm') === k}" aria-selected="${store.get('cueSize', 'm') === k}">${l}</button>`).join('')}</span>
+      <div class="prefrow cue-pref"><span><b>Caption size</b><span class="dim">For subtitles on ${{ tv: 'TVs', phone: 'phones and tablets', computer: 'computers', car: 'the car' }[PLATFORM]}, wherever you sign in. Each kind of screen keeps its own.</span>
+        <span class="pills cue-pick" role="radiogroup" aria-label="Caption size">${CUE_SIZES.map(([k, l]) => `<button type="button" class="pill" role="radio" data-cue="${k}" aria-checked="${cueSize() === k}" aria-selected="${cueSize() === k}">${l}</button>`).join('')}</span>
         <span class="cue-sample" aria-hidden="true"><span>This is how captions will look.</span></span></span></div>
       <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       ${(() => { const n = Object.values(store.get('autoskip', {})).filter((x) => x === 1).length; return n ? `<div class="prefrow" id="pautoskip"><span><b>Skipping intros</b><span class="dim"> automatically for ${n} show${n === 1 ? '' : 's'} on this device.</span></span><button class="btn" id="pautostop" type="button">Stop</button></div>` : '' })()}
@@ -3214,8 +3218,12 @@ function profileView() {
     $('#pprev').onchange = (e) => store.set('previews', e.target.checked)
     $('#psting').onchange = (e) => store.set('sting', e.target.checked)
     app.querySelectorAll('.cue-pick .pill').forEach((b) => b.onclick = () => {
-      store.set('cueSize', b.dataset.cue); applyCueSize()
-      app.querySelectorAll('.cue-pick .pill').forEach((x) => { const on = x === b; x.setAttribute('aria-checked', String(on)); x.setAttribute('aria-selected', String(on)) })
+      const was = cueSize(), v = b.dataset.cue
+      const mark = (k) => app.querySelectorAll('.cue-pick .pill').forEach((x) => { const on = x.dataset.cue === k; x.setAttribute('aria-checked', String(on)); x.setAttribute('aria-selected', String(on)) })
+      me = { ...me, prefs: { ...me.prefs, [cueKey]: v } }; applyCueSize(); mark(v)
+      api('/api/me', { prefs: { [cueKey]: v } }, 'PATCH').then((r) => { if (r?.user) me = r.user }).catch((e) => {
+        me = { ...me, prefs: { ...me.prefs, [cueKey]: was } }; applyCueSize(); mark(was)
+      })
     })
     // Stop always skipping: every show goes back to the button (and may be offered "always skip" again later).
     if ($('#pautostop')) $('#pautostop').onclick = () => { const a = store.get('autoskip', {}); for (const k of Object.keys(a)) if (a[k] === 1) delete a[k]; store.set('autoskip', a); store.set('skipruns', {}); $('#pautoskip')?.remove() }
@@ -3911,6 +3919,7 @@ async function route() {
   }
   me = st.user
   myState = st
+  applyCueSize()
   if (me && !logHelloSent) { logHelloSent = true; logHello() }
   if (me && !profiles().some((p) => p.name === me.name)) rememberProfile()
   else if (me) syncProfileAvatar()

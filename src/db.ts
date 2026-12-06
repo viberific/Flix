@@ -102,6 +102,8 @@ try { db.exec('ALTER TABLE users ADD COLUMN pin_hash TEXT') } catch { /* already
 db.exec('CREATE TABLE IF NOT EXISTS pin_fails (user_id INTEGER NOT NULL, at INTEGER NOT NULL)')
 // The little creature a person picks for themselves. Null means "no picture": the app shows their initial.
 try { db.exec('ALTER TABLE users ADD COLUMN avatar TEXT') } catch { /* already present */ }
+// A person's own settings that follow them between devices, per kind of screen (auth.ts Prefs), as JSON.
+try { db.exec('ALTER TABLE users ADD COLUMN prefs TEXT') } catch { /* already present */ }
 try { db.exec('ALTER TABLE my_list ADD COLUMN seen_at INTEGER') } catch { /* already present */ }
 try { db.exec('ALTER TABLE releases ADD COLUMN youtube_trailer TEXT') } catch { /* already present */ }
 // How many peers were downloading it when BTN last reported (the home screen's Queue leads with the most wanted).

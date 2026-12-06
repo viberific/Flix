@@ -8,7 +8,7 @@ import { cpus, freemem, loadavg, totalmem, uptime } from 'node:os'
 import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
-import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, isChild, hasPassword } from './auth.ts'
+import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, setPrefs, isChild, hasPassword } from './auth.ts'
 import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
@@ -176,6 +176,7 @@ app.patch('/api/me', { preHandler: requireUser }, async (req, reply) => {
   const b = req.body as any
   let out = me
   if (b.newPassword !== undefined) setOwnPassword(me.id, String(b.currentPassword ?? ''), String(b.newPassword))
+  if (b.prefs !== undefined) out = setPrefs(me.id, b.prefs && typeof b.prefs === 'object' ? b.prefs : {})
   if (b.avatar !== undefined) out = setAvatar(me.id, b.avatar === null || b.avatar === '' ? null : String(b.avatar))
   if (b.name !== undefined) out = renameUser(me.id, String(b.name))
   // A new password signs every device out, this one included -- so give this browser a fresh session and keep them here.
