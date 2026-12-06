@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css">
+<style>
+ body{margin:0;background:#000;overflow:hidden}
+ .player{position:fixed;inset:0;background:#000}
+ .scene{position:absolute;inset:-4%;background:
+   radial-gradient(ellipse 60% 40% at 70% 32%, rgba(255,210,150,.95), rgba(255,140,90,.5) 30%, transparent 62%),
+   linear-gradient(to bottom,#2a3d6b 0%,#c86a5a 46%,#f2b27a 58%,#3b2a33 60%,#141018 100%);animation:pan 14s linear infinite}
+ .sil{position:absolute;bottom:40%;left:58%;width:3.2%;height:16%;background:#0d0a10;border-radius:40% 40% 8% 8%}
+ .sil::before{content:"";position:absolute;left:12%;top:-34%;width:76%;aspect-ratio:1;border-radius:50%;background:#0d0a10}
+ .sil.b{left:63%;height:14.5%;width:3%}
+ @keyframes pan{from{transform:scale(1.06) translateX(0)}to{transform:scale(1.06) translateX(-2%)}}
+</style></head><body>
+<div class="player" id="pl"><div class="scene"></div><i class="sil"></i><i class="sil b"></i>
+<div class="p-wait intro" id="wait"></div></div>
+<script>
+const LOGO = '<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232838" stop-opacity=".5"/><stop offset="1" stop-color="#06070b" stop-opacity=".66"/></linearGradient><radialGradient id="fxl-hl" cx=".2" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient><radialGradient id="fxl-gl" cx=".88" cy="1" r=".95"><stop offset="0" stop-color="#ff3d6e" stop-opacity=".4"/><stop offset=".65" stop-color="#ff3d6e" stop-opacity="0"/></radialGradient><linearGradient id="fxl-ed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#ff8a4c" stop-opacity=".5"/></linearGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-gl)"/><rect width="512" height="512" rx="118" fill="url(#fxl-hl)"/><rect x="2" y="2" width="508" height="508" rx="116" fill="none" stroke="url(#fxl-ed)" stroke-width="4"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>'
+const warm = ['rgba(255,61,113,.9)', 'rgba(255,107,74,.9)', 'rgba(255,150,90,.85)', 'rgba(255,90,140,.85)', 'rgba(255,220,200,.9)']
+let fx = ''; const n = 140
+for (let i = 0; i < n; i++) { const t = 1 + Math.random() * 1.2, first = i < n / 2
+  fx += `<i style="--a:${(Math.random() * 360).toFixed(1)}deg;--h:${(1.5 + Math.random() * 4.5).toFixed(1)}px;--w:${(14 + Math.random() * 34).toFixed(1)}vmax;--c:${warm[i % warm.length]};--t:${t.toFixed(2)}s;--d:${(first ? .45 + Math.random() * .25 : .45 + Math.random() * t).toFixed(2)}s"></i>` }
+document.getElementById('wait').innerHTML = `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><i class="pi-win"></i><span class="pi-logo">${LOGO.replace(/fxl-/g, 'fxi-')}</span></div>`
+</script></body></html>

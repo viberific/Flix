@@ -67,6 +67,7 @@ before(async () => {
       if (p === '/api/continue') return json({ items: [] })
       if (p === '/api/leaving') return json({ items: [] })
       if (p === '/api/watch') return json(watch)
+      if (p === '/api/series') return json({ series: url.searchParams.get('q') === 'nowhere' ? [] : [{ id: 7, name: 'The Other One' }, { id: 5, name: 'Undertow' }] })
       if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: ['S01E01', 'S01E02', 'S01E03'].map((label, i) => ({ label, season: 1, episode: i + 1, available: true,
         still: `/api/still/5/1/${i + 1}`, overview: label === 'S01E03' ? 'The one where everything that was set up comes to a head, at last.' : null })) })
       if (p.startsWith('/api/still/')) { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')) }
@@ -355,5 +356,40 @@ test('once the show starts, the way out plays to its end (not cut short by "play
     await page.waitForTimeout(600)
     assert.deepEqual(await state(), { gone: true, settled: false }, 'still flying a moment after the show started')
     await page.waitForFunction(() => document.getElementById('wait')?.classList.contains('settled'), null, { timeout: 4000 })
+  } finally { await page.close() }
+})
+
+test('the TV app\'s media session (Google Assistant) drives the player, and is told what is playing', { skip }, async () => {
+  // window.FlixMedia stands in for the Android app's bridge (FlixMedia.java): it records what the page tells it.
+  const page = await playing(`window.__told = []; window.FlixMedia = { state: (j) => window.__told.push(JSON.parse(j)), end: () => window.__told.push('end'), ready: () => {} }`)
+  try {
+    await page.waitForFunction(() => (window as any).__told.some((o: any) => o.state === 'playing'), null, { timeout: 10_000 })
+    const last = await page.evaluate(() => (window as any).__told.at(-1))
+    assert.equal(typeof last.title, 'string', 'a title is told')
+    assert.ok(last.dur > 0, 'and the length, in ms')
+    assert.equal(await page.evaluate(() => (window as any).__flixMedia('pause')), true)
+    await page.waitForFunction(() => (document.querySelector('#pl video') as HTMLVideoElement).paused)
+    await page.waitForFunction(() => (window as any).__told.at(-1).state === 'paused', null, { timeout: 5000 })
+    // "Skip forward 30 seconds" comes as an absolute position worked out from what the session was told
+    await page.evaluate(() => (window as any).__flixMedia('seek', 300))
+    await page.waitForFunction(() => Math.abs((document.querySelector('#pl video') as HTMLVideoElement).currentTime - 300) < 1)
+    await page.evaluate(() => (window as any).__flixMedia('play'))
+    await page.waitForFunction(() => !(document.querySelector('#pl video') as HTMLVideoElement).paused)
+    // "Next episode"
+    await page.evaluate(() => (window as any).__flixMedia('next'))
+    await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
+  } finally { await page.close() }
+})
+
+test('"Play <show> on Flix" plays the closest match from where the viewer is; an unknown name opens search', { skip }, async () => {
+  const page = await playing()
+  try {
+    await page.evaluate(() => { location.hash = '#/' })
+    await page.waitForFunction(() => !document.querySelector('#pl'))
+    await page.evaluate(() => (window as any).__flixVoice('play', 'undertow'))
+    await page.waitForFunction(() => location.hash.startsWith('#/play/5/1/'), null, { timeout: 8000 })
+    await page.evaluate(() => (window as any).__flixVoice('play', 'nowhere'))
+    await page.waitForFunction(() => location.hash === '#/search', null, { timeout: 8000 })
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('flix.tvq')), 'nowhere')
   } finally { await page.close() }
 })

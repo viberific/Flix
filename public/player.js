@@ -456,9 +456,9 @@ export function playView(seriesId, season, label) {
       const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect()
       if (!a.width || !b.width) { done(); return }
       const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
-      lg.style.scale = getComputedStyle(lg).scale; lg.style.animation = 'none'; lg.style.opacity = '1'
+      const sc0 = parseFloat(getComputedStyle(lg).scale) || 1; lg.style.scale = String(sc0); lg.style.animation = 'none'; lg.style.opacity = '1'
       x.classList.add('morph')
-      requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(${b.width / a.width})` }))
+      requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(${dx / sc0}px, ${dy / sc0}px) scale(${b.width / a.width})` }))
       // Landed: the wait screen's own logo takes over in the same spot (its glow fading up), and the rest of the screen
       // comes in -- its entrances run from here, as nothing under the opening was drawn before.
       setTimeout(() => {
@@ -1136,6 +1136,44 @@ export function playView(seriesId, season, label) {
       fillPause()
     }
     addEventListener('keydown', key)
+    // The Android app's media session (MainActivity): Google Assistant ("pause", "skip forward 30 seconds", "next
+    // episode"), the Google TV remote's media keys when the page is not in front, and the system's own media controls all
+    // arrive here, and do what the same press on the remote would. The state goes back the other way (mediaTell), so the
+    // Assistant and the system know what is playing, where it is, and whether it is paused.
+    const onMedia = (cmd, arg) => {
+      if (!alive) return false
+      wake()
+      if (cmd === 'stop') { leavePlayer(); return true }
+      if (cmd === 'next') { if (play?.next) location.replace(`#/play/${seriesId}/${play.next.season ?? 'x'}/${encodeURIComponent(play.next.label)}`); return true }
+      if (!v) return cmd === 'play' || cmd === 'pause' || cmd === 'toggle'
+      if (cmd === 'play') userPlay().catch(() => {})
+      else if (cmd === 'pause') userPause()
+      else if (cmd === 'toggle') v.paused ? userPlay().catch(() => {}) : userPause()
+      else if (cmd === 'seek') { markSeek(); setT(Number(arg) || 0) }
+      else if (cmd === 'by') { markSeek(); setT(nowT() + (Number(arg) || 0)) }
+      else if (cmd === 'ff') nudge(10)
+      else if (cmd === 'rw') nudge(-10)
+      else if (cmd === 'prev') { markSeek(); setT(0) }
+      else return false
+      mediaTell(true)
+      return true
+    }
+    window.__flixMedia = onMedia
+    let toldMedia = ''
+    const mediaTell = (now = false) => {
+      const fm = window.FlixMedia
+      if (!fm?.state || !alive) return
+      const st = !v ? 'loading' : v.paused ? 'paused' : v.readyState < 3 || v.seeking ? 'buffering' : 'playing'
+      const o = { state: st, pos: Math.round(nowT() * 1000), dur: Math.round(totalT() * 1000), title: play?.seriesName || '',
+        subtitle: play ? epName(label) + (play.episodeTitle ? ' · ' + play.episodeTitle : '') : '', next: !!play?.next }
+      // Sent when something changed other than the clock moving on as it should (the session works the position out
+      // from the time it was told, while playing).
+      const key = JSON.stringify({ ...o, pos: st === 'playing' ? Math.round((o.pos - Date.now()) / 2000) : Math.round(o.pos / 1000) })
+      if (!now && key === toldMedia) return
+      toldMedia = key
+      try { fm.state(JSON.stringify(o)) } catch { /* the app went away */ }
+    }
+    const mediaT = setInterval(mediaTell, 1000)
     // The app was in the background and has been brought back to the front. Android keeps the page exactly as it was, and
     // a source that stopped while it was away -- a TV link whose token ran out, a socket that dropped, the decoder released
     // with the surface -- stays stopped: nothing in here ever asked for it again, so the only way back was force-closing
@@ -1170,7 +1208,7 @@ export function playView(seriesId, season, label) {
       // Where the viewer stopped, written now rather than at the next ten-second tick that will never come. Left in the
       // credits, the episode is finished, and the show moves on to the next one.
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
-      alive = false; ambEnd(0.4); removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
+      alive = false; ambEnd(0.4); clearInterval(mediaT); if (window.__flixMedia === onMedia) { window.__flixMedia = null; try { window.FlixMedia?.end?.() } catch { /* gone */ } } removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
     })

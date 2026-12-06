@@ -3981,6 +3981,38 @@ async function route() {
   }
 }
 addEventListener('hashchange', route)
+
+/**
+ * Asked for by voice, through the Android app (MainActivity): "Play Severance on Flix" plays it, from the episode this
+ * person is on (the show page's own Play: the one in progress, else the next one not watched); "Search for ... on Flix"
+ * opens search with the words typed in. A show that cannot be played right now opens its page instead, and words that
+ * match no show open search for them, so a voice request always lands somewhere that answers it.
+ */
+window.__flixVoice = async (kind, words) => {
+  const q = String(words || '').trim()
+  const search = () => { try { sessionStorage.setItem('flix.tvq', q.toLowerCase().slice(0, 40)) } catch { /* no storage */ } if (location.hash === '#/search') route(); else go('#/search') }
+  for (let i = 0; !me && i < 60; i++) await new Promise((r) => setTimeout(r, 250)) // just opened: wait for the sign-in to be read
+  if (!me) return
+  if (kind === 'search') return isTv ? search() : go('#/')
+  // "Play Flix" / "resume" with nothing named: the episode at the head of Continue watching, if there is one.
+  if (!q) {
+    if (window.__flixMedia?.('play')) return
+    const c = await api('/api/continue').catch(() => null), it = c?.items?.[0]
+    return it ? go(`#/series/${it.seriesId}`) : go('#/')
+  }
+  const norm = (x) => String(x).toLowerCase().replace(/^the\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim()
+  const find = async (local) => (await api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : '')).catch(() => null))?.series || []
+  let list = await find(true)
+  if (!list.length) list = await find(false)
+  const want = norm(q)
+  const pick = list.find((x) => norm(x.name) === want) || list.find((x) => norm(x.name).startsWith(want)) || list[0]
+  if (!pick) return isTv ? search() : go('#/')
+  const s = await api('/api/series/' + pick.id).catch(() => null)
+  const ep = s && nextEpisode(s.episodes, freshCurrent(pick.id, s.current)).hero
+  go(ep ? playHref(pick.id, ep) : `#/series/${pick.id}`)
+}
+// The app started (or was brought back) by a voice request before this page was ready: it is handed over now.
+try { window.FlixMedia?.ready?.() } catch { /* not the Android app */ }
 if ('serviceWorker' in navigator) {
   // A new version takes over (sw.js skips waiting) while this page is still running the old code against the new server, which
   // is what needed the app force-closed. Start over on the new one -- at the next page change when a film is playing.

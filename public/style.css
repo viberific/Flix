@@ -2159,19 +2159,19 @@ html.tv .p-wait .p-bar i::before { display: none; }
   100% { -webkit-mask-size: auto, calc(var(--hole) * 16) calc(var(--hole) * 16); mask-size: auto, calc(var(--hole) * 16) calc(var(--hole) * 16); }
 }
 .p-wait.gone .p-intro .pi-logo { z-index: 2; }
-.p-intro .pi-win { position: absolute; left: 50%; top: 50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; border-radius: 23%; transform: translate(-50%, -50%);
+.p-intro .pi-win { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; border-radius: 23%; transform: none;
   box-shadow: 0 0 0 130vmax #000; opacity: 0; pointer-events: none; }
 .p-wait.gone .p-intro .pi-win { opacity: 1; animation: piWindow 1.6s linear forwards; will-change: transform; }
 .player:has(#pintro) .p-mark { opacity: 0; }
 .p-intro .pi-glow { position: absolute; left: 50%; top: 50%; width: 110vmax; height: 110vmax; margin: -55vmax; border-radius: 50%; opacity: 0;
   background: radial-gradient(circle, rgba(255,61,113,.35), rgba(255,107,74,.12) 25%, transparent 55%); animation: piFade 1.2s ease-out .45s forwards; }
-.p-intro .pi-fx { position: absolute; left: 50%; top: 50%; width: 200vmax; height: 200vmax; transform: translate(-50%, -50%); pointer-events: none; }
+.p-intro .pi-fx { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 200vmax; height: 200vmax; transform: none; pointer-events: none; }
 .p-intro .pi-fx i { position: absolute; left: 50%; top: 50%; height: var(--h); margin-top: calc(var(--h) / -2); width: var(--w); transform-origin: 0 50%; border-radius: 9px;
   mix-blend-mode: screen; background: linear-gradient(90deg, transparent, var(--c) 70%, rgba(255,255,255,.9)); opacity: 0;
   animation: piWarp var(--t) cubic-bezier(.55,0,.9,.5) var(--d) infinite; will-change: transform, opacity; }
 .p-intro .pi-flash { position: absolute; left: 50%; top: 50%; width: 70vmin; height: 70vmin; margin: -35vmin; border-radius: 50%; mix-blend-mode: screen; opacity: 0;
   background: radial-gradient(circle, rgba(255,240,230,.95), rgba(255,107,74,.55) 18%, rgba(255,61,113,.2) 40%, transparent 68%); animation: piFlash 1.6s ease-out 1.1s forwards; }
-.p-intro .pi-logo { position: absolute; left: 50%; top: 50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; transform: translate(-50%, -50%) scale(.55); opacity: 0;
+.p-intro .pi-logo { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; transform: scale(.55); opacity: 0;
   will-change: transform, opacity;
   animation: piArrive 1.5s linear .1s both, piDrift 9s cubic-bezier(.25, .45, .6, 1) 1.3s both; }
 /* After the arrival it never comes to rest: a slow drift on toward the viewer (the scale property, apart from the
@@ -2186,42 +2186,44 @@ html.tv .p-wait .p-bar i::before { display: none; }
 /* Arriving from the distance: far off, small, a little tilted and soft, it eases out of the depth, picks up speed through
    the middle, and eases in as it nears -- never quite stopping: piDrift carries it on toward the viewer, slowly, until
    the way out speeds it up again. Every leg has its own ease, so nothing starts or stops dead. */
+/* (Centred by the translate property, not by a translate() in these transforms: the drift's scale property is applied
+   outside the transform, so it would have scaled that offset too and pulled the logo up and to the left as it grew.) */
 /* The way out, shared by the window and the logo on it so they move as one: from the drift it picks up speed at once,
    away toward the camera with a turn to the side. The sizes double step by step (1.9, 3.6, 7, 16), so the approach reads as
    steady and quickening rather than sitting still and then jumping; the logo has cleared to the window by 50%. */
 @keyframes piWindow {
-  0% { transform: translate(-50%, -50%) scale(1) rotate(0deg); animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
-  25% { transform: translate(-50%, -50%) scale(1.3) rotate(-3deg); animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
-  50% { transform: translate(-50%, -50%) scale(2.2) rotate(-6deg); animation-timing-function: linear; }
-  70% { transform: translate(-50%, -50%) scale(4) rotate(-9deg); animation-timing-function: linear; }
-  85% { transform: translate(-50%, -50%) scale(7.5) rotate(-11deg); animation-timing-function: linear; }
-  100% { transform: translate(-50%, -50%) scale(16) rotate(-13deg); }
+  0% { transform: scale(1) rotate(0deg); animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
+  25% { transform: scale(1.3) rotate(-3deg); animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  50% { transform: scale(2.2) rotate(-6deg); animation-timing-function: linear; }
+  70% { transform: scale(4) rotate(-9deg); animation-timing-function: linear; }
+  85% { transform: scale(7.5) rotate(-11deg); animation-timing-function: linear; }
+  100% { transform: scale(16) rotate(-13deg); }
 }
 @keyframes piClear {
-  0% { transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
-  25% { transform: translate(-50%, -50%) scale(1.3) rotate(-3deg); opacity: 0.35; animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
-  50% { transform: translate(-50%, -50%) scale(2.2) rotate(-6deg); opacity: 0; animation-timing-function: linear; }
-  70% { transform: translate(-50%, -50%) scale(4) rotate(-9deg); opacity: 0; animation-timing-function: linear; }
-  85% { transform: translate(-50%, -50%) scale(7.5) rotate(-11deg); opacity: 0; animation-timing-function: linear; }
-  100% { transform: translate(-50%, -50%) scale(16) rotate(-13deg); opacity: 0; }
+  0% { transform: scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
+  25% { transform: scale(1.3) rotate(-3deg); opacity: 0.35; animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  50% { transform: scale(2.2) rotate(-6deg); opacity: 0; animation-timing-function: linear; }
+  70% { transform: scale(4) rotate(-9deg); opacity: 0; animation-timing-function: linear; }
+  85% { transform: scale(7.5) rotate(-11deg); opacity: 0; animation-timing-function: linear; }
+  100% { transform: scale(16) rotate(-13deg); opacity: 0; }
 }
 @keyframes piArrive {
-  0% { opacity: 0; transform: translate(-50%, -50%) translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); filter: blur(10px); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
+  0% { opacity: 0; transform: translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); filter: blur(10px); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
   30% { opacity: 1; filter: blur(3px); }
-  78% { opacity: 1; transform: translate(-50%, -50%) translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); filter: blur(0); animation-timing-function: cubic-bezier(.3, .5, .65, .85); }
-  100% { opacity: 1; transform: translate(-50%, -50%) translateZ(0) rotateX(0) rotateY(0) rotateZ(0); filter: none; }
+  78% { opacity: 1; transform: translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); filter: blur(0); animation-timing-function: cubic-bezier(.3, .5, .65, .85); }
+  100% { opacity: 1; transform: translateZ(0) rotateX(0) rotateY(0) rotateZ(0); filter: none; }
 }
 html.tv .p-intro .pi-fx i, html.tv .p-intro .pi-flash { mix-blend-mode: normal; }
 html.tv .p-intro .pi-logo svg { filter: none; }
 html.tv .p-intro .pi-logo { animation-name: piArriveTv, piDrift; }
 @keyframes piArriveTv {
-  0% { opacity: 0; transform: translate(-50%, -50%) translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
+  0% { opacity: 0; transform: translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
   30% { opacity: 1; }
-  78% { opacity: 1; transform: translate(-50%, -50%) translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); animation-timing-function: cubic-bezier(.3, .5, .65, .85); }
-  100% { opacity: 1; transform: translate(-50%, -50%) translateZ(0) rotateX(0) rotateY(0) rotateZ(0); }
+  78% { opacity: 1; transform: translateZ(-140px) rotateX(2deg) rotateY(-1.5deg) rotateZ(-.3deg); animation-timing-function: cubic-bezier(.3, .5, .65, .85); }
+  100% { opacity: 1; transform: translateZ(0) rotateX(0) rotateY(0) rotateZ(0); }
 }
 .p-intro.still .pi-glow { animation: none; opacity: 1; }
-.p-intro.still .pi-logo { animation: piFade .5s ease forwards; scale: none; transform: translate(-50%, -50%); }
+.p-intro.still .pi-logo { animation: piFade .5s ease forwards; scale: none; transform: none; }
 @media (prefers-reduced-motion: reduce) { .p-wait.gone .mark::after { display: none; } }
 /* The space box read from across the room: bigger words, a roomier list, and buttons in proportion to them. (Last in the
    file, so it outranks the TV's general .pin-box width and button size.) */
