@@ -352,6 +352,8 @@ html.tv .disc-sub { font-size: 14px; }
 /* It asks for an answer, so the control bar coming up lifts it clear rather than hiding it (it sat on the scrubber). */
 .player:not(.p-quiet):not(.idle) .p-resume { bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); }
 html.tv .player:not(.p-quiet) .p-resume { bottom: 150px; }
+/* A phone's subtitle buttons have a line of their own just above the bar (see .p-sub): clear that too. */
+@media (max-width: 640px) { html:not(.tv):not(.car) .player:not(.p-quiet):not(.idle) .p-resume { bottom: max(176px, calc(env(safe-area-inset-bottom, 0px) + 152px)); } }
 .p-resume[hidden] { display: none; }
 .p-resume > span { font-size: 15px; font-weight: 600; white-space: nowrap; color: rgba(255,255,255,.88); }
 .p-resume .actions { display: flex; gap: 8px; }
