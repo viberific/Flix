@@ -1796,6 +1796,9 @@ html.tv header#top::after { content: ""; position: absolute; left: 0; right: 0; 
 html.tv header#top.solid::after { opacity: 1; }
 html.tv .btn { background: var(--surface); }
 html.tv .btn.primary { background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: none; }
+/* The plain-background rule above outranks a button's own colour; the destructive red and the idle Save keep theirs. */
+html.tv .btn.danger { background: #c62828; }
+html.tv .btn.primary.idle { background: var(--surface); }
 html.tv .icon-btn { background: rgba(0,0,0,.7); }
 html.tv .p-btn.big { background: rgba(255,255,255,.2); }
 html.tv .p-next { background: rgba(18,20,27,.96); }
