@@ -13,6 +13,7 @@ import {
   api,
   app,
   artSlideshow,
+  likelyFirst,
   askConfirm,
   bigScreen,
   cleanup,
@@ -548,7 +549,7 @@ export function playView(seriesId, season, label) {
       if (idleArt) { if (run === artRun) idleArt.start(); return }
       const home = await warmArt()
       if (!home || !alive || run !== artRun) return
-      idleArt = artSlideshow([...(home.sections || []).flatMap((sec) => sec.series), ...(home.picked ?? []), ...(home.myList ?? [])], { manual: true, parent: pl })
+      idleArt = artSlideshow(likelyFirst(home), { manual: true, parent: pl })
       if (run === artRun) idleArt?.start()
     }
     // The idle timer is for the show being stopped, not merely untouched: the artwork only belongs up while nothing is

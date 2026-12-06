@@ -932,7 +932,7 @@ async function homeView(q, local = false) {
     // A television left alone on the home screen shows the top shows' artwork after a while, one at a time, instead of
     // rows of stills for ever. Any input ends it; it never runs at all with reduced motion turned on.
     artShow?.stop?.()
-    const art = (artShow = artSlideshow([...(featured ? [featured] : []), ...(home.sections || []).flatMap((sec) => sec.series), ...(home.picked ?? []), ...(home.myList ?? [])]))
+    const art = (artShow = artSlideshow(likelyFirst(home, featured)))
     const beforeCleanup = cleanup
     cleanup = () => { beforeCleanup?.(); art?.stop?.(); if (artShow === art) artShow = null }
     const hs = !q && featured
@@ -1756,6 +1756,16 @@ function tilePreviews() {
 tilePreviews()
 
 /* ---------- the idle sit-back slideshow ---------- */
+/**
+ * The screensaver's shows, the ones this person is most likely to want first: Picked for you (their thumbs and what they
+ * finished), Because you watched, what is new in a show they finished, then My List and what is ready on the box. Only after
+ * those come the billboard and the rows everybody gets (Trending, the services' rows), so a short or empty history still
+ * fills the screen. Duplicates are dropped by artSlideshow, keeping the first.
+ */
+function likelyFirst(home, featured) {
+  return [...(home.picked ?? []), ...(home.because?.series ?? []), ...(home.returning ?? []), ...(home.myList ?? []), ...(home.ready ?? []),
+    ...(featured ? [featured] : []), ...(home.sections || []).flatMap((sec) => sec.series)]
+}
 /** Every slideshow alive right now (the home page's, and the player's own), so a trailer starting can put them all away. */
 const artShows = new Set()
 /** Trailers playing on this page right now: the billboard's and a row's. Two moving pictures on one screen -- a trailer
@@ -4117,6 +4127,7 @@ export {
   api,
   app,
   artSlideshow,
+  likelyFirst,
   askConfirm,
   bigScreen,
   cleanup,
