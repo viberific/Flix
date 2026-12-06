@@ -96,11 +96,31 @@ export async function wantedBytes(torrentId: number): Promise<Wanted | null> {
   return { wanted, held, progress: wanted ? Math.min(1, held / wanted) : 0, left: Math.max(0, wanted - held), files: list.map((f) => f.index) }
 }
 
+/**
+ * Files known to have finished downloading, kept so that "is this episode already on the box?" does not depend on what
+ * the engine says at that moment. qBittorrent can be slow to answer, or report a finished file below 100% while it
+ * re-checks it after a restart, and the player then put the first-download screen over an episode that was there all
+ * along. A row goes when its torrent is removed (trigger below) or the file is trimmed out of its pack (packtrim.ts).
+ */
+db.exec(`CREATE TABLE IF NOT EXISTS file_done (torrent_id INTEGER NOT NULL, file_index INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (torrent_id, file_index));
+CREATE TRIGGER IF NOT EXISTS file_done_gone AFTER UPDATE OF state ON downloads WHEN NEW.state = 'removed'
+  BEGIN DELETE FROM file_done WHERE torrent_id = NEW.torrent_id; END;`)
+const doneIns = db.prepare('INSERT OR IGNORE INTO file_done (torrent_id, file_index, at) VALUES (?, ?, ?)')
+const doneGet = db.prepare(`SELECT 1 FROM file_done fd JOIN downloads d ON d.torrent_id = fd.torrent_id AND d.state = 'active'
+  WHERE fd.torrent_id = ? AND fd.file_index = ?`)
+/** Note that a file is all on the box (called wherever its progress is seen at 100%). */
+export function markFileDone(torrentId: number, fileIndex: number) { try { doneIns.run(torrentId, fileIndex, Math.floor(Date.now() / 1000)) } catch { /* only a hint */ } }
+/** Whether this file was seen complete on the box, and its torrent is still there. */
+export function fileWasDone(torrentId: number, fileIndex: number): boolean { try { return !!doneGet.get(torrentId, fileIndex) } catch { return false } }
+/** A file deleted from its pack: no longer on the box. */
+export function forgetFileDone(torrentId: number, fileIndex: number) { try { db.prepare('DELETE FROM file_done WHERE torrent_id = ? AND file_index = ?').run(torrentId, fileIndex) } catch { /* fine */ } }
+
 /** A single file's own progress, or null when the engine does not have the torrent. */
 export async function fileProgress(torrentId: number, fileIndex: number): Promise<number | null> {
   const rel = db.prepare('SELECT info_hash FROM releases WHERE torrent_id = ?').get(torrentId) as { info_hash: string } | undefined
   if (!rel) return null
   const f = (await engineFiles(rel.info_hash)).find((x) => x.index === fileIndex)
+  if (f && f.progress >= 0.999) markFileDone(torrentId, fileIndex)
   return f ? Math.min(1, Math.max(0, f.progress)) : null
 }
 

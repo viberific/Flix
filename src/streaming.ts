@@ -2,6 +2,7 @@ import { Readable } from 'node:stream'
 import { open } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { markFileDone } from './wanted.ts'
 import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { convertCost, pickRelease } from './pick.ts'
@@ -312,6 +313,7 @@ export async function bufferStatus(torrentId: number, fileIndex: number) {
   const a = Math.floor(base / layout.pieceSize), b = Math.max(a, Math.floor((base + headBytes - 1) / layout.pieceSize)) // an empty file still spans one piece
   let have = 0
   for (let i = a; i <= b; i++) if (states[i] === 2) have++
+  if (file.progress >= 0.999) markFileDone(torrentId, fileIndex)
   return {
     bufferedPct: file.progress >= 1 ? 100 : Math.round((have / (b - a + 1)) * 100),
     fileProgress: file.progress, size: file.size, dlspeed: t?.dlspeed ?? 0, seeds: t?.num_seeds ?? 0, peers: t?.num_leechs ?? 0, state: t?.state ?? 'unknown',

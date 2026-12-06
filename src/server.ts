@@ -20,7 +20,7 @@ import { bufferStatus, fileInfo, readRange, startPlayback } from './streaming.ts
 import { enableNextFile, forceNextFile, nextFileNoRoom } from './ahead.ts'
 import { recoverPace, setWatching, tick as paceTick } from './pace.ts'
 import { manualOffset, needsMeasure, offsetAsk, setManualOffset, shiftFor, shiftVtt, startSync, syncRow } from './subsync.ts'
-import { fileProgress, wantedBytes, withFileProgress } from './wanted.ts'
+import { fileProgress, fileWasDone, wantedBytes, withFileProgress } from './wanted.ts'
 import { bestOnlineSubVtt, findOnlineSubs, forgetOnlineSubs } from './onlinesubs.ts'
 import { SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt } from './transcode.ts'
 import { offlineCopy, offlineReadyPath, startOfflineSweeper } from './offline.ts'
@@ -744,7 +744,9 @@ app.post('/api/watch', auth, async (req) => {
   // still downloading is ready to play, and used to get the first-download screen (trailer, facts, "Nobody has watched this
   // one yet") anyway. The flag is only the fallback for when the engine cannot be asked.
   const fp = await Promise.race([fileProgress(play.torrentId, play.fileIndex).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 2000))])
-  const onDisk = fp != null ? fp >= 0.999 : !!ep.onServer
+  // A file seen complete before counts too: the engine can be slow to answer, or say less than 100% while it re-checks a
+  // finished file, and the first-download screen then came up over an episode that was already here.
+  const onDisk = (fp != null && fp >= 0.999) || fileWasDone(play.torrentId, play.fileIndex) || (fp == null && !!ep.onServer)
   diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: onDisk, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
   return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep),
     // For the wait screen: whether this is the first time the episode is fetched (it is not on the box yet), and what it is about.
