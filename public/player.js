@@ -587,7 +587,7 @@ export function playView(seriesId, season, label) {
       const a = document.activeElement
       if (isTv || (to === nn && (!a || a === document.body || a === pl))) to.focus({ preventScroll: true })
     }
-    const showBar = () => pl.classList.remove('p-quiet')
+    const showBar = () => { const was = pl.classList.contains('p-quiet'); pl.classList.remove('p-quiet'); if (was) syncBar() }
     /** The picture is really running. Not `started`, which stays true while it is paused, and not `v.paused` alone, which is
         true of a show that has not opened yet. */
     const runningNow = () => !!v && !v.paused && started
@@ -902,6 +902,12 @@ export function playView(seriesId, season, label) {
       // would drag the bar back to the playback position under the finger four times a second. The same while skip
       // presses are being gathered.
       if ($('#pseek')?.classList.contains('on') || pendingT != null) return
+      // Nobody can see the bar while it is away (p-quiet), so its clock and progress are left as they are until it comes
+      // back (showBar brings them up to date): rewriting them twice a second repainted the screen under a playing episode
+      // for the whole of it, which on a television is time taken from the picture. In the car the bar stays up, and an
+      // open menu or the remote's highlight in it keeps it up too.
+      const ctl = $('#pctl')
+      if (pl.classList.contains('p-quiet') && !isCar && ctl && !ctl.matches(':focus-within') && !ctl.querySelector('.menu:not(.out)')) return
       const d = totalT(), t = nowT(), pct = d ? Math.min(100, (t / d) * 100) : 0
       if (!$('#pprog')) return
       $('#pprog').style.width = pct + '%'; $('#pdot').style.left = pct + '%'

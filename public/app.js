@@ -4027,6 +4027,7 @@ async function route() {
   top.classList.toggle('solid', scrollY > 30)
   const [path, query] = location.hash.slice(1).split('?')
   const parts = path.split('/').filter(Boolean)
+  document.documentElement.classList.toggle('on-search', parts[0] === 'search')
   if (parts[0] === 'join' && parts[1]) return swap(joinView(parts[1]))
   if (parts[0] === 'profiles' && profiles().length) return swap(profilesView())
   if (!me || parts[0] === 'signin') { if (token === navToken) return swap(authView(!me && st.needsSetup)); return }

@@ -1233,7 +1233,9 @@ html.tv .p-seek:focus-visible .p-rail, html.tv .p-seek:focus .p-rail { box-shado
 
 
 /* ---------- search results on a television ---------- */
-html.tv .grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 34px 24px; }
+/* The same size of poster as the rows on Home (168 px, 18 px apart): at 176 px a genre page fitted four across and read as
+   zoomed in next to everything else. */
+html.tv .grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 34px 18px; }
 html.tv .grid .tile { padding-top: 6px; }
 html.tv .empty .btn { margin-top: 4px; }
 
@@ -1702,6 +1704,8 @@ html.tv .ep .en { font-size: 17px; }
 /* ---------- search on a television ---------- */
 .tvsearch { display: inline-flex; flex: 1; text-decoration: none; color: var(--dim); }
 .tvsearch span { font-size: 15px; }
+/* On the search page itself the page has its own field (and keyboard): the bar's would be a second one. */
+html.on-search .tvsearch { visibility: hidden; }
 html.tv .tvsearch:focus { border-color: var(--accent); box-shadow: var(--tv-ring); color: var(--fg); }
 /* The keyboard down the left quarter of the screen, the results across the rest (searchTvView). */
 .tvs { display: grid; grid-template-columns: minmax(280px, 25%) minmax(0, 1fr); gap: 0 44px; align-items: start; }
@@ -1710,8 +1714,9 @@ html.tv .tvsearch:focus { border-color: var(--accent); box-shadow: var(--tv-ring
   background-color: var(--glass-fill); background-image: var(--glass); box-shadow: var(--glass-edge); }
 .tvs-icon { display: inline-flex; color: var(--dim); margin-right: 8px; } .tvs-icon svg { width: 22px; height: 22px; }
 .tvs-q .dim { font-weight: 500; font-size: 22px; }
-.tvs-caret { display: inline-block; flex: none; width: 3px; height: 28px; margin-left: 2px; border-radius: 2px; background: var(--accent); animation: caretBlink 1s steps(2, start) infinite; }
-@keyframes caretBlink { to { visibility: hidden; } }
+.tvs-caret { display: inline-block; flex: none; width: 3px; height: 28px; margin-left: 2px; border-radius: 2px; background: var(--accent); animation: caretBlink 1s steps(2, start) infinite; will-change: opacity; }
+/* Opacity, not visibility: the compositor blinks it by itself, where visibility repainted the page twice a second. */
+@keyframes caretBlink { to { opacity: 0; } }
 .tvs-q #tvsph:not([hidden]) { margin-left: -4px; }
 .tvs-kb { display: grid; gap: 8px; }
 .tvs-keys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
