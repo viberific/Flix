@@ -372,7 +372,9 @@ html.tv .p-resume .btn:focus { box-shadow: var(--tv-ring); }
 .p-skip.back svg { order: -1; transform: rotate(180deg); }
 .p-skip.back { padding: 12px 22px 12px 18px; }
 @keyframes skipIn { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
-html.tv .p-skip { left: 48px; bottom: 48px; transform-origin: left center; background: rgba(18,20,27,.9); font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
+/* On a television the pill and Up next are drawn at 80% (scale, so everything in them keeps its proportions) and sit
+   32 px in from the corner: at full size and 48 px in, both read as too big and too far from the edge from the sofa. */
+html.tv .p-skip { left: 32px; bottom: 32px; scale: .8; transform-origin: left bottom; background: rgba(18,20,27,.9); font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
 html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: var(--tv-ring); transform: scale(1.06); outline: none; }
 /* The up-next box and the skip button never share the corner: the box is the credits, the button the intro. */
 @media (prefers-reduced-motion: reduce) { .p-skip { animation: none; transition: none; } }
@@ -380,9 +382,9 @@ html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-s
   background: rgba(18,20,27,.82); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,.12); box-shadow: var(--shadow); animation: rise .5s var(--ease); transition: bottom .35s var(--ease); }
 /* Up next sits in the bottom-right corner, where the bar would be: like Skip intro it is only there while the bar is away. */
 .player.idle .p-next, .player.p-quiet .p-next { bottom: max(28px, env(safe-area-inset-bottom, 0px)); }
-html.tv .p-next { right: 48px; }
+html.tv .p-next { right: 32px; scale: .8; transform-origin: right bottom; }
 html.car .p-skip { left: auto; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); }
-html.tv .player.p-quiet .p-next { bottom: 48px; }
+html.tv .player.p-quiet .p-next { bottom: 32px; }
 html.tv .p-next .btn:focus { box-shadow: var(--tv-ring); }
 /* Skip intro and Up next while the control bar is up, on a television or a touch screen: out of sight, so the bar is all
    there is. A car's bar is always up, so there they stay where they were. With a mouse, moving it is what brings the bar
