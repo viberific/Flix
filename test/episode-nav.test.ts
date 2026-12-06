@@ -1,4 +1,4 @@
-// Two things a family hit on the TV: the previous/next episode pills could not be reached with the remote, and "Up next"
+// Two things a family hit on the TV: the next-episode pill (since removed: Up next's thumbnail is the one way on) and "Up next"
 // moved on to the next episode while the credits had barely begun (or a reality show was still playing under them).
 // The player runs for real, as in player-bar.test.ts, with a television's user agent.
 import { test, before, after } from 'node:test'
@@ -112,23 +112,15 @@ async function playing(init = ''): Promise<Page> {
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
 async function press(page: Page, k: string) { await page.keyboard.press(k); await page.waitForTimeout(120) }
 
-test('a remote reaches the next-episode pill, and there is no previous-episode pill', { skip }, async () => {
+test('there is no next-episode pill: moving on is Up next\'s thumbnail, and the bar walks as before', { skip }, async () => {
   const page = await playing()
   try {
-    await page.waitForFunction(() => !document.getElementById('peps')?.hidden, null, { timeout: 10_000 })
-    assert.equal(await page.$('#pl #peps .p-ep.prev'), null, 'going back an episode is the show page\'s job')
+    await page.waitForTimeout(1500)
+    assert.equal(await page.$('#pl #peps, #pl #pnext, #pl .p-ep'), null, 'no pill above the bar')
     await press(page, 'ArrowUp')
     assert.equal(await focused(page), 'ppp', 'up from the picture lands on play/pause')
-    await press(page, 'ArrowUp')
-    assert.equal(await focused(page), 'pnext', 'up again reaches the next-episode pill')
-    await press(page, 'ArrowLeft')
-    assert.equal(await focused(page), 'pnext', 'with nothing beside it, left stays put')
-    await press(page, 'ArrowDown')
-    assert.equal(await focused(page), 'ppp', 'down comes back to play/pause')
     await press(page, 'ArrowLeft'); await press(page, 'ArrowLeft'); await press(page, 'ArrowLeft')
     assert.equal(await focused(page), 'pbw', 'left along the bar stops at back-10')
-    await press(page, 'ArrowUp'); await press(page, 'Enter')
-    await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
   } finally { await page.close() }
 })
 
@@ -337,4 +329,18 @@ test('after ten episodes that started themselves, the next one asks "Still watch
     await press(page, 'Enter')
     await page.waitForFunction(() => location.hash === '#/play/5/1/S01E03', null, { timeout: 5000 })
   } finally { await page.close(); info = INFO }
+})
+
+test('seeking while paused puts the pause card away, and it comes back once the seeking stops', { skip }, async () => {
+  const page = await playing()
+  try {
+    await page.waitForTimeout(4500) // past the logo's hold
+    await page.evaluate(() => (document.getElementById('ppp') as HTMLButtonElement).click())
+    await page.waitForFunction(() => !document.getElementById('pinfo')?.hidden, null, { timeout: 5000 })
+    await page.evaluate(() => (document.getElementById('pfw') as HTMLButtonElement).click())
+    assert.equal(await page.$eval('#pinfo', (el) => (el as HTMLElement).hidden), true, 'skipping ahead hides the card at once')
+    await page.waitForTimeout(800)
+    assert.equal(await page.$eval('#pinfo', (el) => (el as HTMLElement).hidden), true, 'and it stays down just after')
+    await page.waitForFunction(() => !document.getElementById('pinfo')?.hidden, null, { timeout: 5000 })
+  } finally { await page.close() }
 })

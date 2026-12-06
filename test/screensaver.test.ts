@@ -12,7 +12,7 @@ test('paused playback sits back after 60 seconds, counted from the pause', () =>
   const wake = line(/idleT = setTimeout\(\(\) => \{ if \(v && v\.paused\)/)
   assert.ok(wake, 'the paused-playback timer is still there')
   assert.match(wake, /\}, 60000\)/, '60 seconds')
-  assert.match(app, /addEventListener\('pause', \(\) => \{ if \(alive\) wake\(\) \}\)/, 'pausing restarts the count')
+  assert.match(app, /addEventListener\('pause', \(\) => \{ if \(alive && started && !holding\) wake\(\) \}\)/, 'pausing restarts the count (not the intro\'s own hold behind the logo)')
 })
 
 test('the home slideshow is put away when a trailer starts, and comes back after', () => {
