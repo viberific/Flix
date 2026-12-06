@@ -1242,7 +1242,8 @@ const pvFloatMq = matchMedia('(max-width: 640px)')
 /** Trailer ids per show, asked for once a page load: the lead-up asks ahead, so the player can be made the moment it ends. */
 const trailerIds = new Map()
 const trailerIdsOf = (id) => {
-  if (!trailerIds.has(id)) trailerIds.set(id, api(`/api/trailer/${id}`).then((r) => r?.ids ?? []).catch((e) => { trailerIds.delete(id); throw e }))
+  // null: the box is still looking this show's trailer up (it has not been asked before) -- not kept, so the next ask is a fresh one.
+  if (!trailerIds.has(id)) trailerIds.set(id, api(`/api/trailer/${id}`).then((r) => { if (r?.pending) { trailerIds.delete(id); return null } return r?.ids ?? [] }).catch((e) => { trailerIds.delete(id); throw e }))
   return trailerIds.get(id)
 }
 function tilePreviews() {
@@ -1288,6 +1289,7 @@ function tilePreviews() {
     seq++
     settling?.(); settling = null
     dimGlow()
+    hideLoading()
     opened = null; arm = null
     // The old player and its stage are let go of here (and lose the id the next one is made with), and are torn down once
     // they are invisible.
@@ -1345,9 +1347,14 @@ function tilePreviews() {
     glow.style.setProperty('--pv-rest', ms + 'ms')
     glow.innerHTML = '<i></i><b></b>'
     poster.append(glow)
+    // On a television the ring is also the poster's own box-shadow -- the same thing its highlight is drawn with, which
+    // every TV WebView shows -- because the layered ring above was not seen on the TV at all.
+    glow._t = t; t.classList.remove('pv-charged'); t.classList.add('pv-charge')
+    clearTimeout(t._pvCharged); t._pvCharged = setTimeout(() => { if (t.classList.contains('pv-charge')) t.classList.add('pv-charged') }, ms)
   }
-  const dimGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('out'); setTimeout(() => g.remove(), 500) }
-  const popGlow = () => { const g = glow; glow = null; if (!g) return; g.classList.add('pop'); setTimeout(() => g.remove(), 900) }
+  const unCharge = (g) => { const t = g._t; if (t) { clearTimeout(t._pvCharged); t.classList.remove('pv-charge', 'pv-charged') } }
+  const dimGlow = () => { const g = glow; glow = null; if (!g) return; unCharge(g); g.classList.add('out'); setTimeout(() => g.remove(), 500) }
+  const popGlow = () => { const g = glow; glow = null; if (!g) return; unCharge(g); g.classList.add('pop'); setTimeout(() => g.remove(), 900) }
   // Reduced motion is not a reason: the Profile switch is what turns trailers off, and with reduced motion the card simply
   // opens without the spring (and, except on a television, without the light: style.css). A television's own "remove
   // animations" setting reports reduced motion, and was enough to stop every trailer on it without a word.
@@ -1382,7 +1389,7 @@ function tilePreviews() {
       const id = idOf(t)
       if (document.activeElement !== t || !id || prepped.has(id) || directRefused || noTrailer.has(id) || !onHome() || blocked()) return
       prepped.add(id); api(`/api/trailer/${id}/prep`).catch(() => {})
-    }, 900)
+    }, 600)
   })
   document.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') { const t = e.target.closest?.('#app .tile'); if (t) warm(t) } }, { passive: true })
   /** A hold begins: the poster sinks in and the light gathers while the trailer loads under it; when the hold completes,
@@ -1408,8 +1415,31 @@ function tilePreviews() {
       try { navigator.vibrate?.(15) } catch { /* not offered */ }
       commit?.()
       arm?.() // not ready yet: prepare arms itself when it is, since `opened` is set
+      if (mine === seq && !playing) showLoading(t)
     }, PREVIEW_HOLD_MS)
     return true
+  }
+  /* -- "Loading trailer…": from the moment a hold completes until the picture is moving, a pill at the foot of the poster (or
+     the card it lifted out into) says the hold worked and the trailer is on its way. When there is none to be had, it says
+     so for a moment instead of the light simply going out. */
+  let loadPill = null
+  const pill = (host, text, cls = '') => {
+    const p = document.createElement('span')
+    p.className = 'pv-hint pv-load ' + cls; p.setAttribute('aria-hidden', 'true'); p.setAttribute('role', 'status')
+    p.innerHTML = `${cls ? '' : '<i class="pv-spin"></i>'}<span>${esc(text)}</span>`
+    host.append(p)
+    requestAnimationFrame(() => requestAnimationFrame(() => p.classList.add('on')))
+    return p
+  }
+  const loadHost = (t) => stage?._wrap ? stage : $('.poster', t)
+  const showLoading = (t) => { if (loadPill || playing) return; const h = loadHost(t); if (h) loadPill = pill(h, 'Loading trailer…') }
+  const hideLoading = () => { const p = loadPill; loadPill = null; if (p) { p.classList.remove('on'); setTimeout(() => p.remove(), 300) } }
+  const sorry = (t, text) => {
+    const h = $('.poster', t)
+    if (!h || !t.isConnected) return
+    h.querySelector('.pv-load.no')?.remove()
+    const p = pill(h, text, 'no')
+    setTimeout(() => { p.classList.remove('on'); setTimeout(() => p.remove(), 300) }, 2200)
   }
   /* -- the hint: a show the highlight has rested on for a few seconds says how to play its trailer, in a pill at the foot
      of its poster, until the highlight moves on (or the hold begins). Only for a highlight the remote or the keyboard
@@ -1441,16 +1471,25 @@ function tilePreviews() {
   /** Pressed again while its trailer is open (or opening): the show's own page. */
   const toShow = (t) => { const id = idOf(t); close(); if (id) go(`#/series/${id}`) }
   async function prepare(t, id, mine) {
-    const quit = () => { if (mine === seq) close() }
+    /** Still being held, or opened: the person is waiting on this trailer, so a failure is said rather than shown as nothing. */
+    const waiting = () => opened === t || press?.t === t
+    const quit = (why) => { if (mine !== seq) return; if (why && waiting()) sorry(t, why); close() }
     if (!t.isConnected || !allowed(id)) return quit()
     let ids
-    try { ids = await trailerIdsOf(id) } catch { previewNote('ids', id); return quit() }
-    if (mine !== seq) return
-    if (!ids?.length) { noTrailer.add(id); previewNote('none', id); return quit() }
+    // The box may still be looking this show up (a show nobody has opened yet): asked again every couple of seconds while
+    // the person is still holding or watching the card, rather than deciding at once that it has no trailer.
+    for (let tries = 0; ; tries++) {
+      try { ids = await trailerIdsOf(id) } catch { previewNote('ids', id); return quit('Couldn’t load the trailer') }
+      if (mine !== seq) return
+      if (ids !== null || tries >= 8) break
+      await new Promise((r) => setTimeout(r, 2000))
+      if (mine !== seq) return
+    }
+    if (!ids?.length) { if (ids) noTrailer.add(id); previewNote('none', id); return quit('No trailer for this show') }
     // The television plays Flix's own copy of the trailer (videoTrailer); YouTube's player is only its fallback, so its
     // script is not waited for here.
     const direct = isTv && !directRefused
-    if (!direct) { try { await ytApi() } catch { previewNote('script', id); return quit() } }
+    if (!direct) { try { await ytApi() } catch { previewNote('script', id); return quit('Couldn’t load the trailer') } }
     if (mine !== seq || !t.isConnected) return
     const poster = $('.poster', t)
     if (!poster) return quit()
@@ -1502,7 +1541,7 @@ function tilePreviews() {
     }
     /** The player's own answer to "what were you doing", else the last state it reported. */
     const pstate = () => { try { const s = player?.getPlayerState?.(); return typeof s === 'number' ? s : last } catch { return last } }
-    const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else close() }
+    const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else quit('The trailer wouldn’t start') }
     /** One line per attempt, on the error YouTube reported or when the wait runs out with no picture (see trailerDiag). */
     const say = (code) => { if (said) return; said = true; trailerDiag('preview', cur, code, pstate()) }
     /** It plays until it is pressed or left: near its end it goes back to the start rather than stopping. */
@@ -1515,7 +1554,7 @@ function tilePreviews() {
       showT = setTimeout(() => {
         showT = null
         if (mine !== seq) return
-        playing = true; t.classList.add('pv-live'); myStage.classList.add('pv-live'); myStage._wrap?.classList.add('pv-live'); popGlow(); trailerStarted()
+        playing = true; hideLoading(); t.classList.add('pv-live'); myStage.classList.add('pv-live'); myStage._wrap?.classList.add('pv-live'); popGlow(); trailerStarted()
         // The sound swells in under the picture as it fades up, and the billboard's trailer steps aside meanwhile.
         sound?.up()
         stepAside(true)
@@ -1537,8 +1576,8 @@ function tilePreviews() {
     const commitNow = () => {
       if (mine !== seq || committed) return
       committed = true; arm = null
-      giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); close() } }, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
-      if (float) leap()
+      giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); quit('The trailer wouldn’t start') } }, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
+      if (float) { leap(); if (loadPill && loadPill.parentNode !== myStage) { loadPill.remove(); loadPill = null; showLoading(t) } }
       growNow(); reveal()
     }
     arm = commitNow
@@ -1747,16 +1786,22 @@ function artSlideshow(items, opts = {}) {
   const box = document.createElement('div')
   box.className = 'arts'
   box.setAttribute('aria-hidden', 'true')
-  box.innerHTML = [0, 1].map(() => '<div class="arts-l"><i class="arts-bg"></i><img class="arts-p" alt=""><b class="arts-t"></b></div>').join('')
+  // Laid out the way a television's own streaming app idles: the art fills the screen, the show's title (its own logo when
+  // TMDB has one, else its name) sits at the bottom left with three words about it underneath, and Flix's mark is at the
+  // bottom right.
+  box.innerHTML = [0, 1].map(() => '<div class="arts-l"><i class="arts-bg"></i><img class="arts-p" alt=""><i class="arts-shade"></i><div class="arts-info"><img class="arts-logo" alt=""><b class="arts-t"></b><div class="arts-tags"></div></div></div>').join('')
+    + `<div class="arts-brand">${I.logo}<span>Flix</span></div>`
   const lay = [...box.querySelectorAll('.arts-l')]
   const warm = new Map()
-  let n = 0, front = 1, idle = null, hold = null, on = false, stopped = false, armedAt = 0, misses = 0
+  let n = 0, front = 1, idle = null, hold = null, on = false, stopped = false, armedAt = 0, misses = 0, drawSeq = 0
 
   /** The next picture, fetched now: the change is then only a fade, and the server sees one request per slide. */
   const preload = (s) => {
     if (warm.has(s.id)) return
     const im = new Image()
-    im.src = `/api/art/${s.id}/poster`
+    im.src = `/api/art/${s.id}/banner` // the wide picture is what is shown
+    // The title logo too, so the next slide's name is ready when it fades in (a show without one answers 404 and gets its name in text).
+    const lg = new Image(); lg.src = `/api/art/${s.id}/logo`; im._logo = lg
     warm.set(s.id, im)
     if (warm.size > 4) { const [oldest] = warm.keys(); if (oldest !== s.id) warm.delete(oldest) }
   }
@@ -1764,37 +1809,46 @@ function artSlideshow(items, opts = {}) {
     const s = show[n], back = 1 - front, el = lay[back], img = $('img', el)
     const wide = `/api/art/${s.id}/banner`
     $('.arts-bg', el).style.backgroundImage = `url("/api/art/${s.id}/poster")`
-    $('b', el).textContent = s.name || ''
-    // Wide art first, filling the screen and drifting from right to left the way a television idles. A show with no wide
-    // picture of its own falls back to its poster, held in the middle as before -- a portrait poster stretched across the
-    // whole screen is a smear, so the two look deliberately different rather than one being a bad copy of the other.
-    img.dataset.fb = '0'
+    const info = $('.arts-info', el), logo = $('.arts-logo', el)
+    $('.arts-t', el).textContent = s.name || ''
+    $('.arts-tags', el).innerHTML = (s.tags || []).slice(0, 3).map((w) => `<span>${esc(w)}</span>`).join('<i aria-hidden="true"></i>')
+    // Neither the logo nor the name shows until it is known which: a name that is swapped for a logo a moment later is a flicker.
+    info.classList.remove('has-logo', 'no-logo')
+    logo.onload = () => { if (logo.naturalWidth > 1) info.classList.add('has-logo'); else info.classList.add('no-logo') }
+    logo.onerror = () => info.classList.add('no-logo')
+    logo.alt = s.name || ''
+    logo.src = `/api/art/${s.id}/logo`
+    // Wide art only, filling the screen and drifting from right to left the way a television idles. A show with no wide
+    // picture of its own is skipped: its poster held in the middle over a blur of itself was two copies of one poster.
+    // The slide is only faded in once its picture has arrived, so a missing one is never seen at all.
     img.className = 'arts-p'
     // One picture that 404s (a show with no artwork) or 401s (a session that has expired on a television left idle) must
     // not walk the whole list at network speed for ever: a run of failures with no picture in between takes the
-    // slideshow away. A poster that does arrive clears the count, so one missing poster among the others is not a run.
+    // slideshow away. A picture that does arrive clears the count, so one missing among the others is not a run.
     // The count is NOT reset here, in draw(): that reset was what made the run impossible to complete.
-    img.onload = () => { misses = 0 }
+    const mine = ++drawSeq
+    img.onload = () => {
+      if (!on || mine !== drawSeq) return
+      misses = 0
+      // The two layers are reused, so the drift has to be started again for each slide: without this the picture arrives
+      // already part-way through the pan it did last time, or not moving at all. The read of offsetWidth is what makes the
+      // browser settle the plain class before the drifting one goes on, so the animation really does begin here.
+      void img.offsetWidth
+      img.className = 'arts-p cover'
+      el.classList.add('on')
+      lay[front].classList.remove('on')
+      front = back
+      preload(show[(n + 1) % show.length])
+      hold = setTimeout(() => { n = (n + 1) % show.length; draw() }, ART_HOLD_MS)
+    }
     img.onerror = () => {
-      if (!on) return
-      // The wide picture is missing: the poster is still worth showing, in the middle of the screen.
-      if (img.dataset.fb === '0') { img.dataset.fb = '1'; img.className = 'arts-p contain'; img.src = `/api/art/${s.id}/poster`; return }
+      if (!on || mine !== drawSeq) return
       clearTimeout(hold)
       n = (n + 1) % show.length
       if (++misses > show.length) { misses = 0; hide(); return } // nothing to show at all: leave the page alone
       draw()
     }
     img.src = wide
-    // The two layers are reused, so the drift has to be started again for each slide: without this the picture arrives
-    // already part-way through the pan it did last time, or not moving at all. The read of offsetWidth is what makes the
-    // browser settle the plain class before the drifting one goes on, so the animation really does begin here.
-    void img.offsetWidth
-    img.className = 'arts-p cover'
-    el.classList.add('on')
-    lay[front].classList.remove('on')
-    front = back
-    preload(show[(n + 1) % show.length])
-    hold = setTimeout(() => { n = (n + 1) % show.length; draw() }, ART_HOLD_MS)
   }
   const start = () => {
     if (stopped || on || document.hidden) return
@@ -3448,7 +3502,9 @@ async function healthBanner(after) {
   const old = document.getElementById('hb')
   if (!h && old) return // could not ask: keep what is up rather than blanking it
   const bad = issues.filter((i) => !seen.has(hbKey(i)))
-  if (!bad.length || $('.player') || location.hash.startsWith('#/settings')) { old?.remove(); return }
+  // Home only, and only at the very top of it: the strip scrolls away with the page instead of following it down.
+  const onHome = location.hash === '#/' || location.hash === '' || location.hash === '#'
+  if (!bad.length || $('.player') || !onHome) { old?.remove(); return }
   const first = bad[0]
   const more = bad.length > 1 ? ` <span class="hbmore" title="${esc(bad.slice(1).map((i) => i.title).join('\n'))}">(+${bad.length - 1} more: ${esc(bad.slice(1).map((i) => i.title).join(', '))})</span>` : ''
   const text = `<b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${more}`

@@ -74,13 +74,15 @@ async function limited<T>(fn: () => Promise<T>): Promise<T> {
 const inflight = new Map<string, Promise<{ path: string; type: string } | null>>()
 const failed = new Map<string, number>()
 
-export type ArtKind = 'poster' | 'banner' | 'trailer' | 'still'
+export type ArtKind = 'poster' | 'banner' | 'trailer' | 'still' | 'logo'
 
 // ---- backup artwork -------------------------------------------------------------------------------------
 // BTN's own poster/banner come first. When they are missing, or BTN's image host refuses us, the lookup below finds
 // the same show's artwork on TMDB (with a key) and TVmaze (without), and remembers the answer for a day.
 
 db.exec(`CREATE TABLE IF NOT EXISTS art_fallback (series_id INTEGER PRIMARY KEY, poster TEXT, banner TEXT, fetched_at INTEGER NOT NULL)`)
+// The show's title as artwork (TMDB's "logo", a transparent PNG in the show's own lettering): '' once looked up and there is none.
+try { db.exec('ALTER TABLE art_fallback ADD COLUMN logo TEXT') } catch { /* already there */ }
 
 async function getJson(url: string): Promise<any> {
   const res = await fetch(url, { headers: { 'user-agent': 'Flix/0.1', accept: 'application/json' }, signal: AbortSignal.timeout(15_000) })
@@ -88,10 +90,11 @@ async function getJson(url: string): Promise<any> {
   return res.json()
 }
 
-async function lookupFallback(seriesId: number): Promise<{ poster: string | null; banner: string | null }> {
+type Fallback = { poster: string | null; banner: string | null; logo: string | null }
+async function lookupFallback(seriesId: number): Promise<Fallback> {
   const t = db.prepare('SELECT series, tvdb_id, imdb_id FROM releases WHERE series_id = ? ORDER BY tvdb_id IS NULL LIMIT 1').get(seriesId) as any
-  let poster: string | null = null, banner: string | null = null
-  if (!t) return { poster, banner }
+  let poster: string | null = null, banner: string | null = null, logo: string | null = null
+  if (!t) return { poster, banner, logo }
   const { apiKey, apiUrl } = config.tmdb
   if (apiKey && t.tvdb_id) {
     try {
@@ -99,6 +102,13 @@ async function lookupFallback(seriesId: number): Promise<{ poster: string | null
       const hit = f.tv_results?.[0]
       if (hit?.poster_path) poster = `${config.art.tmdbImages}/w780${hit.poster_path}`
       if (hit?.backdrop_path) banner = `${config.art.tmdbImages}/w1280${hit.backdrop_path}` // sharp enough for a hero at 1440px
+      if (hit?.id) {
+        // The English logo (or one with no language) with the most votes; PNG only, since SVG is never served.
+        const im = await getJson(`${apiUrl}/tv/${hit.id}/images?include_image_language=en,null&api_key=${encodeURIComponent(apiKey)}`).catch(() => null)
+        const best = ((im?.logos ?? []) as any[]).filter((l) => /\.png$/i.test(String(l?.file_path ?? '')))
+          .sort((a, b) => (a.iso_639_1 === 'en' ? 0 : 1) - (b.iso_639_1 === 'en' ? 0 : 1) || (b.vote_average ?? 0) - (a.vote_average ?? 0))[0]
+        logo = best ? `${config.art.tmdbImages}/w500${best.file_path}` : ''
+      }
     } catch (e: any) { console.warn(`[art] TMDB lookup for series ${seriesId}: ${e.message}`) }
   }
   if ((!poster || !banner) && config.art.tvmazeUrl) {
@@ -110,17 +120,18 @@ async function lookupFallback(seriesId: number): Promise<{ poster: string | null
       if (!poster && typeof img === 'string') poster = img.replace(/^http:\/\/static\.tvmaze\.com/, 'https://static.tvmaze.com')
     } catch (e: any) { console.warn(`[art] TVmaze lookup for series ${seriesId}: ${e.message}`) }
   }
-  return { poster, banner }
+  return { poster, banner, logo }
 }
 
-const lookups = new Map<number, Promise<{ poster: string | null; banner: string | null }>>()
+const lookups = new Map<number, Promise<Fallback>>()
 
 async function fallbackFor(seriesId: number) {
-  const have = db.prepare('SELECT poster, banner, fetched_at FROM art_fallback WHERE series_id = ?').get(seriesId) as any
-  if (have && have.fetched_at > now() - 86400) return have as { poster: string | null; banner: string | null }
+  const have = db.prepare('SELECT poster, banner, logo, fetched_at FROM art_fallback WHERE series_id = ?').get(seriesId) as any
+  // A row from before logos were looked up is read again (with a TMDB key; without one there is no logo to find).
+  if (have && have.fetched_at > now() - 86400 && (have.logo !== null || !config.tmdb.apiKey)) return have as Fallback
   let p = lookups.get(seriesId)
   if (!p) {
-    p = lookupFallback(seriesId).then((r) => { db.prepare('INSERT OR REPLACE INTO art_fallback VALUES (?,?,?,?)').run(seriesId, r.poster, r.banner, now()); return r }).finally(() => lookups.delete(seriesId))
+    p = lookupFallback(seriesId).then((r) => { db.prepare('INSERT OR REPLACE INTO art_fallback (series_id, poster, banner, fetched_at, logo) VALUES (?,?,?,?,?)').run(seriesId, r.poster, r.banner, now(), r.logo); return r }).finally(() => lookups.delete(seriesId))
     lookups.set(seriesId, p)
   }
   return p
@@ -146,6 +157,7 @@ async function* sources(seriesId: number, kind: Exclude<ArtKind, 'still'>): Asyn
     if (id) { yield `${config.art.youtubeImages}/${id}/maxresdefault.jpg`; yield `${config.art.youtubeImages}/${id}/hqdefault.jpg` }
     return
   }
+  if (kind === 'logo') { const fb = await fallbackFor(seriesId).catch(() => null); if (fb?.logo) yield fb.logo; return }
   const own = btnUrl(seriesId, kind)
   if (own) yield own
   const fb = await fallbackFor(seriesId).catch(() => null)

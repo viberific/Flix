@@ -209,3 +209,24 @@ export function queueDetails(seriesId: number): Promise<void> {
     finally { pending.delete(seriesId) }
   })()
 }
+
+/** Whether a show's trailer lookup is running right now (so "no trailers" may still change in a moment). */
+export const detailsPending = (seriesId: number) => pending.has(seriesId)
+
+/**
+ * The shows on a home screen, looked up ahead in the background, one at a time, top of the screen first: holding a poster
+ * then finds its trailer already known, instead of waiting on TMDB, YouTube's search and its checks while the light goes
+ * round (and, past six seconds, giving up with nothing). A show already looked up costs one row read.
+ */
+const warmQueue: number[] = []
+const warmSeen = new Set<number>()
+let warming = false
+export function warmDetails(ids: number[]) {
+  for (const id of ids) if (Number.isInteger(id) && id > 0 && !warmSeen.has(id)) { warmSeen.add(id); warmQueue.push(id) }
+  if (warmSeen.size > 5000) warmSeen.clear()
+  if (warming) return
+  warming = true
+  void (async () => {
+    try { while (warmQueue.length) await queueDetails(warmQueue.shift()!).catch(() => {}) } finally { warming = false }
+  })()
+}
