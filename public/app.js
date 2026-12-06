@@ -3374,21 +3374,48 @@ function offlineView(why, isGate) {
 }
 
 /** Admins see a red/amber strip on any page when something needs attention (BTN refused us, disk full, engine down). */
+// A dismissed strip stays dismissed (across reloads) until its situation changes: once the issue is gone from the health report
+// its key is forgotten, so the same problem coming back weeks later is a new strip. Kept per device, which is what a dismiss is.
 const HB_KEY = 'flix.hb.dismissed'
-const hbKey = (i) => `${i.level}|${i.title}`
-function hbDismissed() { try { return new Set(JSON.parse(sessionStorage.getItem(HB_KEY) || '[]')) } catch { return new Set() } }
+const HB_LOW = 'Storage almost full'
+const hbKey = (i) => `${i.level}|${i.title}${i.variant ? '|' + i.variant : ''}`
+function hbDismissed() { try { return new Set(JSON.parse(localStorage.getItem(HB_KEY) || '[]')) } catch { return new Set() } }
+function hbSave(s) { try { localStorage.setItem(HB_KEY, JSON.stringify([...s])) } catch {} }
+/** Is there anything "Remove all Watched+Seeded" would actually take? The same test as the bulk button on the Torrents page. */
+async function hbRemovable() {
+  const d = await api('/api/admin/downloads').catch(() => null)
+  if (!d) return null
+  return d.downloads.some((x) => x.state === 'active' && !x.missing && x.series_id != null && ((x.packWatched?.length ?? 0) > 0 || ((x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length))))
+}
 
 async function healthBanner() {
   document.getElementById('hb')?.remove()
   const h = await api('/api/admin/health').catch(() => null)
-  const seen = hbDismissed()
   // banner === false: Settings-only issues (reported problems) never get a strip over the page.
-  const bad = (h?.issues ?? []).filter((i) => i.level !== 'info' && i.banner !== false && !seen.has(hbKey(i)))
+  const issues = (h?.issues ?? []).filter((i) => i.level !== 'info' && i.banner !== false).map((i) => ({ ...i }))
+  const low = issues.find((i) => i.title === HB_LOW)
+  if (low) {
+    const can = await hbRemovable()
+    if (can === false) Object.assign(low, { variant: 'none', title: 'Storage is getting low', detail: 'No watched and seeded shows found.' })
+    else low.variant = 'free' // something to remove, or the list could not be read: offer the button as before
+  }
+  const seen = hbDismissed()
+  if (h) {
+    // Forget dismissals for anything that is no longer happening, so it can be shown again if it comes back.
+    const live = new Set(issues.map(hbKey))
+    const kept = new Set([...seen].filter((k) => live.has(k)))
+    if (kept.size !== seen.size) hbSave(kept)
+  }
+  const bad = issues.filter((i) => !seen.has(hbKey(i)))
   if (!bad.length || $('.player') || location.hash.startsWith('#/settings')) return
   const first = bad[0]
   const el = document.createElement('div')
   el.id = 'hb'; el.className = 'hbanner ' + first.level + (location.hash.startsWith('#/settings') ? ' static' : '')
-  el.innerHTML = `<a class="hbmain" href="${esc(first.link || '#/settings')}"><b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${bad.length > 1 ? ` <span class="hbmore" title="${esc(bad.slice(1).map((i) => i.title).join('\n'))}">(+${bad.length - 1} more: ${esc(bad.slice(1).map((i) => i.title).join(', '))})</span>` : ''}</a>${first.title === 'Storage almost full' ? '<button type="button" class="hbfree">Remove all Watched+Seeded</button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
+  const more = bad.length > 1 ? ` <span class="hbmore" title="${esc(bad.slice(1).map((i) => i.title).join('\n'))}">(+${bad.length - 1} more: ${esc(bad.slice(1).map((i) => i.title).join(', '))})</span>` : ''
+  const text = `<b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${more}`
+  // The low-space strip is not a link: its only actions are the button and the dismiss.
+  const isLow = first.variant != null
+  el.innerHTML = `${isLow ? `<div class="hbmain">${text}</div>` : `<a class="hbmain" href="${esc(first.link || '#/settings')}">${text}</a>`}${first.variant === 'free' ? '<button type="button" class="hbfree">Remove all Watched+Seeded</button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
   // The low-space strip can clear itself: every episode everybody has finished and that has done its seeding, across every
   // show. The seeding gate is the server's (the same rule as Remove beside a show), so this button never deletes more.
   el.querySelector('.hbfree')?.addEventListener('click', async (e) => {
@@ -3407,7 +3434,7 @@ async function healthBanner() {
   el.querySelector('.hbx').addEventListener('click', () => {
     const s = hbDismissed()
     for (const i of bad) s.add(hbKey(i))
-    try { sessionStorage.setItem(HB_KEY, JSON.stringify([...s])) } catch {}
+    hbSave(s)
     el.remove()
   })
   app.prepend(el)

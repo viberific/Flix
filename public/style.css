@@ -186,7 +186,7 @@ img.fade.in { opacity: 1; }
 .qcard.sugg:hover .tt, .qcard.sugg:focus-within .tt { color: var(--fg); }
 
 /* ---------- home hero ---------- */
-.hero { position: relative; min-height: min(66vh, 620px); display: flex; align-items: flex-end; overflow: hidden; }
+.hero { position: relative; min-height: min(80vh, 56.25vw, 860px); display: flex; align-items: flex-end; overflow: hidden; }
 .bd { position: absolute; inset: 0; background-size: cover; background-position: center 25%; opacity: 0; transform: scale(1.06); transition: opacity 1s var(--ease), transform 8s linear; filter: saturate(1.1); }
 .bd.in { opacity: 1; transform: scale(1); }
 .bd.blur { filter: blur(34px) saturate(1.3) brightness(.7); transform: scale(1.3); }
@@ -749,7 +749,7 @@ a.pill { display: inline-block; }
 .tile { position: relative; }
 .new-badge { position: absolute; top: 8px; left: 8px; z-index: 2; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px; color: var(--accent-fg); background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 #ml[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
-.hbanner { display: flex; gap: 12px; align-items: center; position: sticky; top: 66px; margin-top: 66px; z-index: 40; padding: 8px calc(var(--gutter-r, 20px) + 8px) 8px var(--gutter, 20px); font-size: 13px; line-height: 1.4; color: #fff; text-decoration: none; box-shadow: 0 6px 18px rgba(0,0,0,.25); max-width: 100%; overflow-wrap: anywhere; }
+.hbanner { -webkit-user-select: none; user-select: none; display: flex; gap: 12px; align-items: center; position: sticky; top: 66px; margin-top: 66px; z-index: 40; padding: 8px calc(var(--gutter-r, 20px) + 8px) 8px var(--gutter, 20px); font-size: 13px; line-height: 1.4; color: #fff; text-decoration: none; box-shadow: 0 6px 18px rgba(0,0,0,.25); max-width: 100%; overflow-wrap: anywhere; }
 .hbanner .hbmain { flex: 1 1 auto; min-width: 0; color: inherit; text-decoration: none; }
 .hbanner .hbx { flex: 0 0 auto; background: none; border: 0; color: inherit; font: inherit; font-size: 20px; line-height: 1; padding: 0 6px; cursor: pointer; opacity: .85; }
 .hbanner .hbx:hover, .hbanner .hbx:focus-visible { opacity: 1; }
@@ -1182,7 +1182,7 @@ html.tv .empty .btn:focus { box-shadow: var(--tv-ring); }
 
 /* ---------- the home billboard on a television ---------- */
 /* Shorter, so the first row of shows shows beneath it instead of being a scroll away; the text is set for a sofa. */
-html.tv .hero { min-height: min(52vh, 440px); }
+html.tv .hero { min-height: min(62vh, 540px); }
 html.tv .hero-in { padding-top: 96px; padding-bottom: 40px; }
 html.tv .hero h1 { font-size: clamp(40px, 5.4vw, 64px); text-shadow: 0 2px 28px rgba(0,0,0,.6); }
 html.tv .hero .sub { font-size: 19px; }
@@ -1250,7 +1250,7 @@ html.tv .skel { animation-duration: 1.8s; }
 .hero:not(:has(.bd.in)) .hero-tr:not(.on) { opacity: 0; }
 .hero .bd.in { transition: opacity 1.4s var(--ease), transform 8s linear; }
 .hero.tr-on .bd.in, html.tv .hero.tr-on .bd.in { opacity: 0; } /* also over the TV's dimmed poster backdrop */
-.hero-tr iframe { position: absolute; left: 50%; top: 50%; width: max(100%, 177.78vh); height: max(56.25vw, 100%); min-width: 100%; min-height: 100%; transform: translate(-50%, -50%) scale(1.3); border: 0; }
+.hero-tr iframe { position: absolute; left: 50%; top: 50%; width: max(100%, 177.78vh); height: max(56.25vw, 100%); min-width: 100%; min-height: 100%; transform: translate(-50%, -50%) scale(1.12); border: 0; }
 .prefrow { display: flex; gap: 14px; align-items: flex-start; max-width: 70ch; cursor: pointer; line-height: 1.45; }
 .prefrow input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); flex: none; }
 .prefrow b { color: var(--fg); }
@@ -2222,7 +2222,7 @@ html.tv .snav .pills .pill[aria-selected="true"]:focus { background-color: var(-
 /* The TV app's trailers are a plain <video> of Flix's own copy (videoTrailer in app.js), not YouTube's player: nothing of
    YouTube's to crop away, so the picture simply fills the card, or the billboard, edge to edge. */
 .pv-stage > video.pv-vid { left: 0; top: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; background: transparent; }
-.hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 0; }
+.hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; border: 0; }
 /* The light round a held poster, on a television: a plain bright ring and halo that brightens over the hold and breathes
    while the trailer loads. The full version (a masked conic ring and comets) leans on mask compositing and color-mix,
    and on the TV's WebView nothing of it was seen at all -- the hold looked like it did nothing. Box shadows and opacity
