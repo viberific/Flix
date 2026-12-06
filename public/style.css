@@ -370,13 +370,14 @@ html.tv .p-resume .btn:focus { box-shadow: var(--tv-ring); }
    shown by the same white ring as every other control there, so OK alone skips. */
 .p-skip { position: absolute; z-index: 6; left: var(--gutter); bottom: max(40px, calc(env(safe-area-inset-bottom, 0px) + 28px));
   display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px 12px 22px; border-radius: 999px; border: 0; cursor: pointer;
-  font: inherit; font-size: 16px; font-weight: 600; letter-spacing: .01em; color: #fff;
-  background: rgba(18,20,27,.62); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 10px 30px rgba(0,0,0,.45);
-  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  animation: skipIn .45s cubic-bezier(.16,1,.3,1) both; transition: transform .2s var(--ease), background .2s, opacity .3s ease, translate .3s ease; }
+  font: inherit; font-size: 16px; font-weight: 600; letter-spacing: .01em; color: var(--accent-fg);
+  /* The same red as Up next's Play button: both are the one thing to press at that moment. */
+  background: linear-gradient(100deg, var(--accent), var(--accent-2)); box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 35%, transparent), 0 10px 30px rgba(0,0,0,.35);
+  animation: skipIn .45s cubic-bezier(.16,1,.3,1) both; transition: transform .2s var(--ease), box-shadow .2s, filter .2s, opacity .3s ease, translate .3s ease; }
 .p-skip[hidden] { display: none; }
 .p-skip svg { width: 18px; height: 18px; }
-.p-skip:hover, .p-skip:focus-visible { background: rgba(255,255,255,.92); color: #0b0d14; outline: none; }
+.p-skip:hover, .p-skip:focus-visible { filter: brightness(1.08); box-shadow: 0 14px 34px color-mix(in srgb, var(--accent) 50%, transparent), 0 10px 30px rgba(0,0,0,.35); outline: none; }
+.p-skip:focus-visible { box-shadow: 0 0 0 2px #fff, 0 14px 34px color-mix(in srgb, var(--accent) 50%, transparent); }
 .p-skip:active { transform: scale(.96); }
 .p-skip.out { opacity: 0; translate: 0 6px; pointer-events: none; }
 /* "Watch intro" after an automatic skip: the same pill, its arrow pointing back the way it came. */
@@ -385,8 +386,8 @@ html.tv .p-resume .btn:focus { box-shadow: var(--tv-ring); }
 @keyframes skipIn { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
 /* On a television the pill and Up next are drawn at 80% (scale, so everything in them keeps its proportions) and sit
    32 px in from the corner: at full size and 48 px in, both read as too big and too far from the edge from the sofa. */
-html.tv .p-skip { left: 32px; bottom: 32px; scale: .8; transform-origin: left bottom; background: rgba(18,20,27,.9); font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
-html.tv .p-skip:focus { background: rgba(255,255,255,.94); color: #0b0d14; box-shadow: var(--tv-ring); transform: scale(1.06); outline: none; }
+html.tv .p-skip { left: 32px; bottom: 32px; scale: .8; transform-origin: left bottom; box-shadow: none; font-size: 18px; padding: 14px 22px 14px 26px; } /* clear of a set's overscan, and it grows inwards when focused */
+html.tv .p-skip:focus { box-shadow: var(--tv-ring); transform: scale(1.06); outline: none; }
 /* The up-next box and the skip button never share the corner: the box is the credits, the button the intro. */
 @media (prefers-reduced-motion: reduce) { .p-skip { animation: none; transition: none; } }
 .p-next { position: absolute; z-index: 6; right: var(--gutter-r); bottom: max(124px, calc(env(safe-area-inset-bottom, 0px) + 100px)); width: min(356px, calc(100vw - 36px)); padding: 18px; border-radius: 16px; color: #fff;
