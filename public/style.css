@@ -1965,6 +1965,8 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
 .keys-box .keys { text-align: left; } .keys dt { text-align: right; }
 .empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; } .empty-acts .btn + .btn { margin-left: 0; }
 .prefrow + .prefrow { margin-top: 12px; }
+/* Caption size is a group of its own (a heading, the sizes and a preview): a little more room either side of it. */
+.prefrow + .cue-pref, .cue-pref + .prefrow { margin-top: 22px; }
 #disc { scroll-margin-top: 84px; }
 .hero .actions .btn svg { flex: none; }
 

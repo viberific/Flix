@@ -160,8 +160,10 @@ const AV_TONES = {
   axolotl: ['Coral', '#ffab9c', '#9c2f3c'], raccoon: ['Graphite', '#8c93a1', '#16191f'], hedgehog: ['Sand', '#ecd2a8', '#6e4f2f'],
 }
 /** A profile's mark: its chosen colour (or one from its name) with its initial on it. It fills whatever holds it. */
+/** The colour a profile is shown in: the one it chose, else the one its name gives it. */
+const avKey = (id, name) => (AV_TONES[id] ? id : AVATARS[hue(name || '?') % AVATARS.length])
 function avMark(id, name) {
-  const key = AV_TONES[id] ? id : AVATARS[hue(name || '?') % AVATARS.length]
+  const key = avKey(id, name)
   const [, a, b] = AV_TONES[key]
   const ch = [...String(name || '?').trim()][0]?.toUpperCase() || '?'
   return `<span class="avm" style="--a:${a};--b:${b}" aria-hidden="true"><span>${esc(ch)}</span></span>`
@@ -884,7 +886,7 @@ async function homeView(q, local = false) {
     if (!q && home.returning?.length) html += `<h2 class="sec">New episodes</h2>${rowOf(home.returning, tile)}`
     const leavingRow = leaving.items.filter((l) => !lpIds.has(l.torrentId) && !inQueue.has(l.seriesId))
     if (!q && leavingRow.length) html += `<h2 class="sec">Leaving soon</h2>${rowOf(leavingRow, leavingTile)}`
-    if (!q && !queue && home.picked) html += `<h2 class="sec">Picked for you</h2>${rowOf(home.picked, tile)}`
+    if (!q && !queue && home.picked?.length) html += `<h2 class="sec">Picked for you</h2>${rowOf(home.picked, tile)}`
     if (!q && home.because && queue?.used !== 'because') html += `<h2 class="sec">Because you ${home.because.liked ? 'liked' : 'watched'} ${esc(home.because.name)}</h2>${rowOf(home.because.series, tile)}`
     if (q) {
       // Live search draws this page again with every answer. Tiles that rise in each time would flash on every letter, so
@@ -3280,14 +3282,14 @@ function profileView() {
     app.innerHTML = `<div class="pad page-top prof"><h1 class="stitle">Profile</h1>
       <p class="dim" style="margin:4px 0 20px">Everything here is yours alone on this Flix.</p>
       <h2 class="sec" style="margin-top:0">Your colour</h2>
-      <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${me.avatar === id}" aria-label="${AV_TONES[id][0]}" title="${AV_TONES[id][0]}">${avMark(id, me.name)}</button>`).join('')}</div>
+      <div class="avgrid">${AVATARS.map((id) => `<button class="avpick" data-av="${id}" aria-pressed="${avKey(me.avatar, me.name) === id}" aria-label="${AV_TONES[id][0]}" title="${AV_TONES[id][0]}">${avMark(id, me.name)}</button>`).join('')}</div>
       <p class="dim" id="avmsg" style="margin:8px 0 0;font-size:14px">Your initial, in the colour you pick, is how you appear beside your name and on “Who’s watching?”.</p>
       <h2 class="sec">On this device</h2>
       <label class="prefrow"><input type="checkbox" id="pprev"${previewsOn() ? ' checked' : ''}><span><b>Play trailer previews</b><span class="dim"> on the Home billboard, and when you press and hold a show. They are streamed from YouTube, so turn this off to keep Flix from contacting it.</span></span></label>
+      <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       <div class="prefrow cue-pref"><span><b>Caption size</b><span class="dim">For subtitles on ${{ tv: 'TVs', phone: 'phones and tablets', computer: 'computers', car: 'the car' }[PLATFORM]}, wherever you sign in. Each kind of screen keeps its own.</span>
         <span class="pills cue-pick" role="radiogroup" aria-label="Caption size">${CUE_SIZES.map(([k, l]) => `<button type="button" class="pill" role="radio" data-cue="${k}" aria-checked="${cueSize() === k}" aria-selected="${cueSize() === k}">${l}</button>`).join('')}</span>
         <span class="cue-sample" aria-hidden="true"><span>This is how captions will look.</span></span></span></div>
-      <label class="prefrow"><input type="checkbox" id="psting"${store.get('sting', true) !== false ? ' checked' : ''}><span><b>Play the Flix sound</b><span class="dim"> when an episode opens.</span></span></label>
       ${(() => { const n = Object.values(store.get('autoskip', {})).filter((x) => x === 1).length; return n ? `<div class="prefrow" id="pautoskip"><span><b>Skipping intros</b><span class="dim"> automatically for ${n} show${n === 1 ? '' : 's'} on this device.</span></span><button class="btn" id="pautostop" type="button">Stop</button></div>` : '' })()}
       <h2 class="sec">Name</h2>
       <form id="nform" class="pform"><input class="field" name="name" value="${esc(me.name)}" autocomplete="username" maxlength="32" required><button class="btn">Save name</button><div class="err" id="nerr" role="alert"></div></form>
