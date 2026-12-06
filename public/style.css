@@ -1286,6 +1286,9 @@ html.tv .chart-wrap { min-height: 220px; }
 html.tv .sk-hero { min-height: min(62vh, 540px); }
 .sk-tile { flex: none; width: 168px; }
 @media (max-width: 640px) { .sk-tile { width: 134px; } }
+/* The loading show page's poster: the real one's size (.s-in .poster). */
+.sk-poster { width: 210px; flex: none; aspect-ratio: 2/3; }
+@media (max-width: 640px) { .sk-poster { width: 130px; } }
 .skel { animation-delay: calc(var(--k, 0) * -0.12s); }
 html.tv .skel { animation-duration: 1.8s; }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }

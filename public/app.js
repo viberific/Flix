@@ -258,7 +258,7 @@ async function swap(fn) {
 function skeleton(kind) {
   const bar = (w, h = 14, k = 0, extra = '') => `<div class="skel" style="width:${w};height:${h}px;--k:${k};${extra}"></div>`
   if (kind === 'series') {
-    return `<div class="skeleton"><section class="s-hero"><div class="s-in pad"><div class="skel" style="width:200px;aspect-ratio:2/3;flex:none"></div>
+    return `<div class="skeleton"><section class="s-hero${isTv || isCar ? '' : ' has-back'}"><div class="s-in pad"><div class="skel sk-poster"></div>
       <div class="s-meta" style="flex:1;display:grid;gap:14px;align-content:end">${bar('55%', 44)}${bar('38%', 16, 1)}${bar('260px', 46, 2, 'border-radius:999px')}</div></div></section>
       <div class="pad">${bar('70ch', 14, 1, 'max-width:100%;margin-top:26px')}${bar('60ch', 14, 2, 'max-width:100%;margin-top:10px')}
       <div style="margin-top:34px;display:grid;gap:12px">${[0, 1, 2, 3, 4].map((i) => `<div class="skel" style="height:92px;--k:${i}"></div>`).join('')}</div></div></div>`
