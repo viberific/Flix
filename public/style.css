@@ -407,12 +407,13 @@ html.tv:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visi
 @keyframes pinfoIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pinfoRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .p-info > *, .p-cast { animation: none; } }
-.p-info-h { display: block; }
+/* The badge follows the title; when a long title leaves it no room it starts the next line flush, not indented. */
+.p-info-h { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 6px; }
 .p-info-h b { font-size: clamp(20px, 2.6vw, 34px); font-weight: 700; letter-spacing: .01em; text-shadow: 0 2px 24px rgba(0,0,0,.7); }
 /* The certificate belongs to the words, not to the box. As a flex item beside a full-width title it was pushed to the
    card's right edge and sat alone there across three lines of title; inline after the last word it stays with it, and a
    long title that wraps takes it to the end of the last line rather than leaving it stranded. */
-.p-info-rate { display: inline-block; vertical-align: middle; margin-left: 10px; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; border: 1px solid rgba(255,255,255,.45); }
+.p-info-rate { display: inline-block; vertical-align: middle; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; border: 1px solid rgba(255,255,255,.45); }
 .p-info-m { margin: 8px 0 0; font-size: 14px; font-weight: 600; color: rgba(255,255,255,.7); text-shadow: 0 1px 14px rgba(0,0,0,.8); }
 .p-cast em { font-style: normal; font-size: 10px; color: rgba(255,255,255,.5); line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .p-info-o { margin: 10px 0 0; font-size: 15px; line-height: 1.5; color: rgba(255,255,255,.85); max-width: 54ch; text-shadow: 0 1px 14px rgba(0,0,0,.8); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -429,7 +430,7 @@ html.tv:not(.car) .player:not(.p-quiet) :is(.p-skip, .p-next) { opacity: 0; visi
 @media (max-width: 640px), (max-height: 560px), (pointer: coarse) {
   html:not(.tv) .p-info { top: 64px; bottom: 112px; transform: none; max-width: min(620px, calc(100vw - 2 * var(--gutter))); display: flex; flex-direction: column; justify-content: center; justify-content: safe center; overflow: hidden; }
   html:not(.tv) .p-info-h b { font-size: 18px; }
-  html:not(.tv) .p-info-rate { font-size: 10px; padding: 2px 6px; margin-left: 8px; }
+  html:not(.tv) .p-info-rate { font-size: 10px; padding: 2px 6px; }
   html:not(.tv) .p-info-m { font-size: 12px; margin-top: 4px; }
   html:not(.tv) .p-info-o { font-size: 12px; line-height: 1.4; margin-top: 6px; -webkit-line-clamp: 2; }
   html:not(.tv) .p-info-c { flex: none; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; gap: 10px; margin-top: 10px; pointer-events: auto; touch-action: pan-x; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -1976,6 +1977,10 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
 .p-info-show[hidden] { display: none; }
 .player .p-top .p-title { transition: opacity .3s var(--ease); }
 .player.pinfo-up .p-top .p-title { opacity: 0; }
+/* ...and so does its rating badge: the card has its own beside the title, and two read as a mistake. */
+.player.pinfo-up .p-top .p-rate { opacity: 0; }
+/* The quality ("AUTO · 1080p") on one line: on a phone on its side it broke over two. */
+.player #pq { white-space: nowrap; }
 /* A page for a show that is gone: a heading, a line, and the way on. */
 .gone-h { display: block; color: var(--fg); font-size: 20px; margin-bottom: 6px; }
 /* Family: an allowed rating is a filled pill with a tick, a blocked one is plain, so who can watch what reads at a glance. */

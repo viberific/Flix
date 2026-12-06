@@ -952,7 +952,7 @@ export function playView(seriesId, season, label) {
       if (!show) return
       const s = meta?.series
       const showName = play?.seriesName || s?.name || ''
-      const head = play?.episodeTitle ? `${play.title} · ${play.episodeTitle}` : (play?.title || showName)
+      const head = play?.episodeTitle ? `${epName(play.title)} · ${play.episodeTitle}` : (play?.title ? epName(play.title) : showName)
       if ($('#pit').textContent !== head) $('#pit').textContent = head
       const sn = head === showName ? '' : showName
       $('#pis').textContent = sn; $('#pis').hidden = !sn
@@ -961,10 +961,10 @@ export function playView(seriesId, season, label) {
       const ep = meta?.episodes?.find((e) => e.label === play?.title && e.season === (season === 'x' ? null : +season))
       const desc = ep?.overview || s?.overview || ''
       $('#pio').textContent = desc; $('#pio').hidden = !desc
-      // Score, year and genres, then how long is left and when it would finish if resumed now.
+      // Score, year and genres, then how long is left. When it would end is on the bar right under this, so not said twice.
       const left = totalT() - nowT()
       const bits = [Number(s?.score) ? `★ ${Number(s.score).toFixed(1)}` : '', s?.year || '', (s?.genres ?? []).slice(0, 3).join(' · '),
-        left > 30 ? `${Math.round(left / 60)} min left · ends ${new Date(Date.now() + left * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''].filter(Boolean)
+        left > 30 ? `${Math.round(left / 60)} min left` : ''].filter(Boolean)
       $('#pim').textContent = bits.join('  ·  '); $('#pim').hidden = !bits.length
       // The top five, which fit on one line at every size: the card is never a second row of faces taller, and so it never
       // has to find its centre again as pictures arrive or fail.
