@@ -1938,11 +1938,11 @@ async function seriesView(id) {
     
     app.innerHTML = `<section class="s-hero${isTv || isCar ? '' : ' has-back'}"><div class="bd" id="sbd"></div>${isTv || isCar ? '' : `<button class="icon-btn s-back" id="sback" aria-label="Back" title="Back">${I.back}</button>`}<div class="s-in pad">${art(series.poster, series.name)}
       <div class="s-meta"><h1 class="rise">${esc(series.name)}</h1>
-      <div class="line rise" style="--i:1"><span class="chip" id="rchip" title="${series.source === 'imdb' ? 'From IMDb' : series.source === 'tmdb' ? 'From TMDB' : 'No rating known'}">${esc(series.rating || 'Unrated')}</span><span class="facts">${[
+      <div class="line rise" style="--i:1"><span class="chip" id="rchip" title="${series.source === 'imdb' ? 'From IMDb' : series.source === 'tmdb' ? 'From TMDB' : 'No rating known'}">${esc(series.rating || 'Unrated')}</span><span class="facts"><span class="fl">${[
         series.score ? `<span title="${esc(SCORE_NAME[series.scoreSource] ?? 'IMDb')} rating"><span class="star">★ ${esc(series.score.toFixed(1))}</span> ${esc(SCORE_NAME[series.scoreSource] ?? 'IMDb')}</span>` : '',
         series.year ? String(series.year) : '', `${episodes.length} episode${episodes.length === 1 ? '' : 's'}`, keys.length > 1 ? `${keys.length} seasons` : '',
         ...series.genres.slice(0, 3).map(esc),
-      ].filter(Boolean).join(' · ')}</span>${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
+      ].filter(Boolean).map((f) => `<span>${f}</span>`).join('')}</span></span>${leavesAt ? `<span class="chip" title="Others have finished it; it is removed from the server unless you press play">Leaving in ${Math.max(1, Math.ceil((leavesAt - Date.now() / 1000) / 86400))} day${Math.ceil((leavesAt - Date.now() / 1000) / 86400) <= 1 ? '' : 's'}</span>` : ''}
         </div>
       <div class="rise" style="--i:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
         ${hero ? `<button class="btn primary" id="hp">${I.play} ${started ? 'Resume' : 'Play'} ${esc(epShort(hero))}${minsLeft(hero) ? `<span class="btn-sub">${minsLeft(hero)} min left</span>` : ''}</button>` : `<span class="dim">Nothing is available to play right now.</span>`}
@@ -3425,7 +3425,7 @@ async function healthBanner(after) {
   const text = `<b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${more}`
   // The low-space strip is not a link: its only actions are the button and the dismiss.
   const isLow = first.variant != null
-  const html = `${isLow ? `<div class="hbmain">${text}</div>` : `<a class="hbmain" href="${esc(first.link || '#/settings')}">${text}</a>`}${first.variant === 'free' ? '<button type="button" class="hbfree">Remove all Watched+Seeded</button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
+  const html = `${isLow ? `<div class="hbmain">${text}</div>` : `<a class="hbmain" href="${esc(first.link || '#/settings')}">${text}</a>`}${first.variant === 'free' ? '<button type="button" class="hbfree"><span class="hbf-l">Remove all Watched+Seeded</span><span class="hbf-s">Free up space</span></button>' : ''}<button type="button" class="hbx" aria-label="Dismiss" title="Dismiss">&times;</button>`
   const cls = 'hbanner ' + first.level
   if (old && old.dataset.html === html && old.className === cls && old.parentNode === app) return
   const el = document.createElement('div')
@@ -3443,7 +3443,7 @@ async function healthBanner(after) {
       // The engine deletes the files in the background, so the disk is read again once it has had a moment.
       healthBanner(4000).catch(() => {})
     } catch (err) {
-      b.disabled = false; b.textContent = 'Remove all Watched+Seeded'
+      b.disabled = false; b.innerHTML = '<span class="hbf-l">Remove all Watched+Seeded</span><span class="hbf-s">Free up space</span>'
       flashNote(err.message)
     }
   })

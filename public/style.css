@@ -215,7 +215,12 @@ img.fade.in { opacity: 1; }
 .s-meta h1 { font-size: clamp(30px, 5vw, 54px); font-weight: 800; line-height: 1.04; margin-bottom: 8px; }
 .s-meta .line { color: var(--dim); margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 /* Score, year, episodes, seasons and genres are one run of text with a dot between each, so it wraps like a sentence. */
-.s-meta .line .facts { min-width: 0; }
+.s-meta .line .facts { min-width: 0; overflow: hidden; }
+/* Each fact stays whole, and the dot before one that starts a new line falls into the clipped margin, so a wrapped line never
+   ends or starts on a stray "·". */
+.s-meta .line .fl { display: flex; flex-wrap: wrap; margin-left: -1.1em; }
+.s-meta .line .fl > span { white-space: nowrap; }
+.s-meta .line .fl > span::before { content: "·"; display: inline-block; width: 1.1em; text-align: center; }
 .trailer-link svg { width: 16px; height: 16px; }
 .trailer-link { display: inline-flex; align-items: center; gap: 8px; color: var(--dim); font-weight: 600; padding: 12px 6px; transition: color .2s; } .trailer-link:hover { color: var(--fg); }
 .pills { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0 14px; scrollbar-width: none; }
@@ -756,6 +761,8 @@ a.pill { display: inline-block; }
 .hbanner .hbfree { flex: 0 0 auto; background: var(--fg); color: var(--bg); border: 0; border-radius: 999px; font: inherit; font-weight: 600; font-size: 12px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
 .hbanner .hbfree:hover, .hbanner .hbfree:focus-visible { filter: brightness(1.1); }
 .hbanner .hbfree:disabled { opacity: .6; cursor: default; }
+.hbanner .hbf-s { display: none; }
+@media (max-width: 600px) { .hbanner .hbf-l { display: none; } .hbanner .hbf-s { display: inline; } .hbanner b { white-space: nowrap; } }
 /* Dark mode: a tinted strip with a coloured edge rather than a slab of saturated red across the top of every page. */
 .hbanner.bad { background: color-mix(in srgb, var(--bad) 20%, var(--bg-2)); box-shadow: inset 3px 0 0 var(--bad), 0 6px 18px rgba(0,0,0,.35); }
 .hbanner.warn { background: color-mix(in srgb, var(--warn) 18%, var(--bg-2)); box-shadow: inset 3px 0 0 var(--warn), 0 6px 18px rgba(0,0,0,.35); }
