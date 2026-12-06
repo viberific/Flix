@@ -827,9 +827,20 @@ html.tv * { cursor: none; }
 
 
 /* ---------- episode cards ---------- */
-.ep { grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) auto; align-items: start; position: relative; }
+/* Everything in a card is centred against the card: the text used to sit at the top, so a short episode (no synopsis) had
+   a wide gap under its text and a long one none, and the spacing changed from card to card down a season. */
+.ep { grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) auto; align-items: center; position: relative; }
 /* the download button sits in its own column on the right, centred against the whole card */
 .ep .eside { align-self: center; justify-self: end; }
+/* The padlock takes the download button's box, so it lines up with the buttons in the cards around it. */
+.ep .eside .lock { width: 44px; justify-content: center; }
+/* An episode that cannot be played is dimmed (.ep:disabled), but the entrance animation ends at full opacity and held it
+   there, so a locked episode looked as playable as any other. It rises to the dimmed opacity instead. */
+.ep.rise:disabled { animation-name: riseDim; }
+@keyframes riseDim { from { opacity: 0; transform: translateY(18px); } to { opacity: .45; transform: none; } }
+/* On a television an episode already on the box has no download button, and its "Watched" slid over into that space,
+   out of line with the "Watched" of the cards around it. It keeps to its own column. */
+html.tv .ep .eside:not(:has(.dlb)) .tick { margin-right: 54px; }
 .ep .thumb { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: linear-gradient(135deg, var(--surface-2), var(--bg-2)); }
 .ep .thumb .play { position: absolute; inset: 0; margin: auto; background: rgba(0,0,0,.5); color: #fff; backdrop-filter: blur(4px); }
 .ep .thumb .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.25); }
@@ -1791,6 +1802,7 @@ html.tv .auth-wrap::before, html.tv .auth-wrap::after { filter: none; animation:
 html.tv .auth-wrap::after { --c: var(--accent-2); }
 
 html.tv .rise, html.tv .reveal .tile.rise, html.tv .reveal.in .tile.rise, html.tv h2.sec.rv { animation: none; opacity: 1; transform: none; transition: none; }
+html.tv .ep.rise:disabled { opacity: .45; } /* still dimmed when it cannot be played */
 html.tv .skel { animation: none; }
 html.tv .skeleton { animation: none; }
 html.tv .prog b, html.tv .ep .bar b { animation: none; }
