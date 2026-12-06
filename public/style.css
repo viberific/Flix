@@ -1225,6 +1225,10 @@ html.tv .hero h1 { font-size: clamp(40px, 5.4vw, 64px); text-shadow: 0 2px 28px 
 html.tv .hero .sub { font-size: 19px; }
 html.tv .hero .actions .btn { padding: 14px 26px; font-size: 18px; }
 html.tv .hero .actions .btn:focus { transform: scale(1.08); }
+/* The show page's Play / Download / thumbs: a focused button grows 6% each way, so on a television the row is spaced wider
+   than 10px, or a long "Resume S1:E6 · 30 min left" grows into its neighbour. */
+.s-acts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+html.tv .s-acts { gap: 22px; }
 
 /* ---------- the player's other controls on a television ---------- */
 html.tv .p-top .icon-btn:focus, html.tv .p-top .icon-btn:focus-visible { outline: none; background: #fff; color: #111; transform: scale(1.12); box-shadow: var(--tv-ring); }
@@ -1276,6 +1280,12 @@ html.tv .chart-wrap { min-height: 220px; }
 
 /* ---------- loading skeletons ---------- */
 .skeleton { animation: fadein .35s var(--ease) .05s both; }
+/* The loading Home's billboard is the real one's height (.hero, and its phone and TV sizes), so the rows do not jump when it arrives. */
+.sk-hero { position: relative; border-radius: 0; min-height: min(80vh, 56.25vw, 860px); }
+@media (max-width: 640px) { .sk-hero { min-height: 52vh; } }
+html.tv .sk-hero { min-height: min(62vh, 540px); }
+.sk-tile { flex: none; width: 168px; }
+@media (max-width: 640px) { .sk-tile { width: 134px; } }
 .skel { animation-delay: calc(var(--k, 0) * -0.12s); }
 html.tv .skel { animation-duration: 1.8s; }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
