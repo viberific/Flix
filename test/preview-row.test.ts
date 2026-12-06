@@ -559,16 +559,27 @@ test('a trailer that reaches its end starts again rather than closing: it plays 
   } finally { await p.close() }
 })
 
-test('OK let go before the hold completes is an ordinary press: the show opens, no trailer', { skip }, async () => {
+test('OK let go before the hold has really begun is an ordinary press: the show opens, no trailer', { skip }, async () => {
   const p = await page(1)
   try {
     await firstTile(p)
-    await p.waitForTimeout(500)
+    await p.waitForTimeout(100)
     await p.evaluate(() => (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true })))
     await p.waitForTimeout(400)
     assert.match(await p.evaluate(() => location.hash), /series\/501/)
     // A player may have started loading under the poster during the hold; letting go puts it away unseen.
     assert.equal(await p.evaluate(() => !!document.querySelector('.pv-stage, .pv-grow, .pv-live')), false, 'no trailer left')
+  } finally { await p.close() }
+})
+
+test('OK held but let go a moment before the hold completes still plays the trailer, and the show does not open', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await firstTile(p)
+    await p.waitForTimeout(600)
+    await p.evaluate(() => (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true })))
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/, 'the show did not open')
   } finally { await p.close() }
 })
 
@@ -615,12 +626,12 @@ test('the app on a TV says when OK goes down: holding it plays the trailer, and 
   } finally { await p.close() }
 })
 
-test('the app on a TV: OK let go early is an ordinary press, opening the show once', { skip }, async () => {
+test('the app on a TV: OK tapped is an ordinary press, opening the show once', { skip }, async () => {
   const p = await page(1)
   try {
     await focusFirst(p)
     await p.evaluate(() => { (window as any).__clicks = 0; document.addEventListener('click', () => (window as any).__clicks++, true); (window as any).__flixOk(true) })
-    await p.waitForTimeout(400)
+    await p.waitForTimeout(100)
     await lateOk(p)
     await p.evaluate(() => (window as any).__flixOk(false))
     await p.waitForTimeout(400)

@@ -1193,19 +1193,23 @@ function heroTrailer(hero, seriesId) {
 /* ---------- press and hold a show ---------- */
 /**
  * On the home page, press and hold a show -- a finger on a phone, the remote's OK button on the TV, the mouse button on a
- * computer -- and its trailer plays about two seconds after the press began. While it is held the poster sinks in a little
+ * computer -- and its trailer plays well under two seconds after the press began. While it is held the poster sinks in a little
  * and a light gathers round its edge, and the trailer is already loading, unseen, under the poster; when the hold completes
  * it pops: on the TV and a computer the card springs open to 16:9 where it stands in its row (the tiles
  * beside it move aside), and on a phone the trailer leaps out of the poster into a card centred on the screen. Let go sooner
- * and it is an ordinary press: the show opens.
+ * and it is an ordinary press: the show opens -- but only a quick press. Once a press has clearly become a hold
+ * (PREVIEW_INTENT_MS), letting go early no longer opens the show: the hold carries on by itself and the trailer plays.
  * Once open, the trailer just plays -- no controls, nothing of YouTube's, looping rather than ending -- until it is pressed
  * again (which opens the show's page) or you go somewhere else (another show, a scroll, Back), when it snaps shut to its poster.
  * One player at a time, made only once a hold has completed. Trailers come from YouTube (the privacy-friendly nocookie host),
  * so it is the Profile page's "Play trailer previews" switch that turns them off; never in a hidden tab.
  */
-/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen two
+/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen 1.7
     seconds after the press began. */
-const PREVIEW_HOLD_MS = 1300
+const PREVIEW_HOLD_MS = 1000
+/** A press held this long is a hold, not a tap: let go after it (and before PREVIEW_HOLD_MS) and the trailer still plays,
+    rather than the show opening because the button came up a moment too soon. A tap is far quicker than this. */
+const PREVIEW_INTENT_MS = 350
 /** How far into a press it is clearly a hold and not a tap: the trailer starts loading under the poster then, so that it is
     already moving when the hold completes and the card opens in one movement instead of popping, waiting, then growing. */
 const PREVIEW_PREP_MS = 200
@@ -1231,7 +1235,7 @@ function revealGrown(t) {
   if (!row) return
   setTimeout(() => {
     if (!t.isConnected || !t.classList.contains('pv-grow')) return
-    const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 12
+    const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 48 // clear of the row's right-hand arrow
     const dx = b.right > r.right - pad ? b.right - r.right + pad : b.left < r.left + pad ? b.left - r.left - pad : 0
     if (dx) row.scrollBy({ left: dx, behavior: isTv || rmq.matches ? 'instant' : 'smooth' })
   }, PREVIEW_GROW_MS + 40)
@@ -1634,15 +1638,27 @@ function tilePreviews() {
   /** The tile whose hold has completed under a finger or the mouse: the click that letting go makes is not a press of it. */
   let held = null
   const endPress = () => { press = null }
-  /** Let go (or moved) before the hold completes: no trailer. The click that follows, if any, opens the show as usual. */
+  /** Moved, or went somewhere else, before the hold completes: no trailer. The click that follows, if any, opens the show. */
   const abandon = () => { if (press && !opened) close(); endPress() }
+  /**
+   * The button or finger comes up. A quick press is a tap: no trailer, and the show opens (true). Held past
+   * PREVIEW_INTENT_MS it was a hold let go a moment early: the hold carries on by itself to the trailer, the click that
+   * letting go makes is swallowed, and the show does not open (false).
+   */
+  const letGo = () => {
+    if (!press) return true
+    if (opened || press.released || Date.now() - press.at < PREVIEW_INTENT_MS) { abandon(); return true }
+    press.released = true
+    if (press.via !== 'key') { const t = press.t; held = t; setTimeout(() => { if (held === t) held = null }, 600) }
+    return false
+  }
   const startPress = (t, x, y, via) => {
     held = null
     if (onOpened(t)) { press = null; return } // pressing the open trailer: the click will open its page
     press = { t, x, y, via, at: Date.now() }
-    if (!charge(t, () => { if (via !== 'key') held = t; endPress() })) press = null
+    if (!charge(t, () => { if (via !== 'key' && !press?.released) held = t; endPress() })) press = null
   }
-  const moved = (x, y) => { if (press && press.via !== 'key' && Math.hypot(x - press.x, y - press.y) > 10) abandon() }
+  const moved = (x, y) => { if (press && press.via !== 'key' && !press.released && Math.hypot(x - press.x, y - press.y) > 10) abandon() }
 
   // A finger.
   document.addEventListener('touchstart', (e) => {
@@ -1651,7 +1667,7 @@ function tilePreviews() {
     else { abandon(); held = null; if (opened && !onOpened(e.target)) close() }
   }, { passive: true })
   document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (p) moved(p.clientX, p.clientY) }, { passive: true })
-  document.addEventListener('touchend', () => { if (press?.via === 'touch') abandon() }, { passive: true })
+  document.addEventListener('touchend', () => { if (press?.via === 'touch' && !press.released) letGo() }, { passive: true })
   // A real phone takes a held finger over for its own long-press (Android's is 400 ms) and cancels the touch: a finger that
   // has not moved and has been down that long is a hold, so it carries on to the trailer. A cancel that early in a touch is
   // something else (a second finger, the system) and is not a hold.
@@ -1664,7 +1680,7 @@ function tilePreviews() {
     else { abandon(); if (opened && !onOpened(e.target)) close() }
   })
   document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') moved(e.clientX, e.clientY) }, { passive: true })
-  document.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse' && press?.via === 'mouse') abandon() })
+  document.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse' && press?.via === 'mouse' && !press.released) letGo() })
   // Captured on the document, so neither the link nor a tile's own onclick sees the click that ends a hold -- and a press of
   // the open trailer opens the show's page (a Continue Watching card would otherwise start the episode).
   document.addEventListener('click', (e) => {
@@ -1711,7 +1727,7 @@ function tilePreviews() {
     // The WebView's own keyup may still be on its way: swallow it for a moment more, then OK is the WebView's again.
     mine.up = true
     setTimeout(() => { if (nativeOk === mine) nativeOk = null }, 800)
-    if (press?.via === 'key') { const t = press.t; abandon(); if (t.isConnected) t.click() } // let go before the hold completed
+    if (press?.via === 'key' && !press.released) { const t = press.t; if (letGo() && t.isConnected) t.click() } // let go before the hold completed
     return true
   }
   document.addEventListener('keydown', (e) => {
@@ -1730,11 +1746,10 @@ function tilePreviews() {
   }, true)
   document.addEventListener('keyup', (e) => {
     if (nativeOk && isOk(e)) { e.preventDefault(); e.stopImmediatePropagation(); return }
-    if (!isOk(e) || press?.via !== 'key') return
+    if (!isOk(e) || press?.via !== 'key' || press.released) return
     const t = press.t
     e.preventDefault()
-    abandon()
-    if (t.isConnected) t.click()
+    if (letGo() && t.isConnected) t.click()
   }, true)
   // The highlight moving to anything else is going somewhere else, too -- but not the player itself taking focus as it
   // loads (a WebView can hand an iframe or a video the focus): that is put back on the show, and the trailer carries on.

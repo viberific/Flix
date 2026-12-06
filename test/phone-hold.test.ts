@@ -216,16 +216,26 @@ test('a touch cancelled at once is not a hold', { skip }, async () => {
   } finally { await p.context().close() }
 })
 
-test('a finger let go before the hold completes is a tap: the show opens, no trailer', { skip }, async () => {
+test('a quick tap is a tap: the show opens, no trailer', { skip }, async () => {
   const p = await page()
   try {
-    await finger(p, await spot(p), 900)
+    await finger(p, await spot(p), 120)
     await p.waitForTimeout(500)
     const s = await state(p)
     assert.match(s.hash, /series\/501/, 'opened: ' + s.hash)
-    // A player may have started loading, unseen, during the hold; letting go puts it away before anything shows.
     assert.ok(!s.lifted && !s.live && !s.grown, 'no trailer')
     assert.equal(await p.evaluate(() => !!document.querySelector('.pv-float, .pv-stage')), false, 'nothing left behind')
+  } finally { await p.context().close() }
+})
+
+test('a finger held but let go a moment before the hold completes still plays the trailer, and the show does not open', { skip }, async () => {
+  const p = await page()
+  try {
+    await finger(p, await spot(p), 700)
+    await p.waitForFunction(() => !!document.querySelector('#app .tile.pv-live'), null, { timeout: 5000 })
+    const s = await state(p)
+    assert.doesNotMatch(s.hash, /series\/501/, 'the show did not open: ' + s.hash)
+    assert.ok(s.lifted, 'the trailer lifted out')
   } finally { await p.context().close() }
 })
 
