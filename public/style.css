@@ -317,7 +317,7 @@ html.tv .disc-sub { font-size: 14px; }
 .p-wait.gone { background: transparent; pointer-events: none; }
 .p-wait.gone #msg, .p-wait.gone #pnow, .p-wait.gone #cnc { visibility: hidden; }
 /* A TV WebView may not finish the visibility transition; once playback advances, JS settles the layer immediately. */
-.p-wait.gone { visibility: hidden; transition: opacity .9s ease, visibility 0s linear 1.25s; }
+.p-wait.gone { visibility: hidden; transition: opacity .9s ease, visibility 0s linear 1.95s; }
 /* Settled is out of the page altogether, not just invisible: a hidden layer keeps its looping aura and sheen running,
    and a TV or phone WebView can keep compositing those layers over the picture after the parent is hidden. */
 .p-wait.settled { visibility: hidden; transition: none; display: none; }
@@ -1018,11 +1018,14 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: var(--tv-ring); ou
    flies on through the screen. --drop and --grow are measured by revealWait. A television never plays it: its layer fades
    as one surface (see revealWait). */
 .p-wait.gone .mark { animation: markDrop .5s cubic-bezier(.45,0,.55,1) forwards; }
-/* Through the screen, as the opening's logo does (piThrough): the glow goes, and the tile tips and flies past the viewer. */
-.p-wait.gone .mark .mark-lift { animation: markThrough 1.05s linear forwards; }
-.p-wait.gone .mark .aura { animation: markAuraOff .6s linear forwards; }
+/* As the opening's logo does (piWindow): the glow goes, the tile clears to a window onto the show and flies at the camera. */
+.p-wait.gone .mark .mark-lift { animation: markClear 1.6s linear forwards; }
+.mark .mark-win { position: absolute; inset: 0; border-radius: 26px; box-shadow: 0 0 0 130vmax #000; opacity: 0; pointer-events: none; }
+.p-wait.gone .mark .mark-win { opacity: 1; animation: markWindow 1.6s linear forwards; will-change: transform; }
+.p-wait:has(> .mark).gone { background: transparent; }
+.p-wait.gone .mark .aura { animation: markAuraOff .35s linear forwards; }
 .p-wait.gone .mark .ripple, .p-wait.gone .mark .sweep { display: none; }
-.p-wait:has(> .mark).gone { transition: background .3s ease .9s, opacity .9s ease, visibility 0s linear 1.25s; }
+.p-wait:has(> .mark).gone { transition: opacity .9s ease, visibility 0s linear 1.95s; }
 /* One float for the whole mark: the tile and its sheen share this one wrapper, so they cannot drift apart the way two
    copies of the same keyframes can on a television's WebView. The aura and the ripples stay behind it -- they are light in
    the room rather than part of the mark. No light runs round the tile while an episode loads: the bar under it says that. */
@@ -1040,16 +1043,25 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: var(--tv-ring); ou
    is loading, on the same chip that is starting the video. 382% of its own 55% width is the 210% of the tile it crosses. */
 @keyframes sweep { 0% { transform: translateX(0) skewX(-20deg); } 42% { transform: translateX(240%) skewX(-20deg); } 100% { transform: translateX(240%) skewX(-20deg); } }
 /* To the middle of the screen at the opening's size, eased both ways, while the fly-through begins inside it. */
-@keyframes markDrop { 0% { transform: none; } 100% { transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); } }
-@keyframes markThrough {
-  0% { opacity: 1; transform: translateZ(0) rotateX(0) rotateY(0); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
-  22% { opacity: 1; transform: translateZ(85px) rotateX(5deg) rotateY(-6deg); animation-timing-function: cubic-bezier(.4, 0, .9, .6); }
-  45% { opacity: 1; transform: translateZ(255px) rotateX(8deg) rotateY(-10deg); animation-timing-function: linear; }
-  64% { opacity: .9; transform: translateZ(435px) rotateX(11deg) rotateY(-14deg); animation-timing-function: linear; }
-  80% { opacity: .55; transform: translateZ(565px) rotateX(14deg) rotateY(-17deg); animation-timing-function: linear; }
-  92% { opacity: .18; transform: translateZ(645px) rotateX(16deg) rotateY(-19deg); animation-timing-function: linear; }
-  100% { opacity: 0; transform: translateZ(680px) rotateX(17deg) rotateY(-20deg); }
+@keyframes markWindow {
+  0% { transform: scale(1) rotate(0deg); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  20% { transform: scale(1) rotate(0deg); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  38% { transform: scale(1.12) rotate(-2.5deg); animation-timing-function: cubic-bezier(.4, 0, .9, .6); }
+  58% { transform: scale(1.9) rotate(-6deg); animation-timing-function: linear; }
+  74% { transform: scale(3.6) rotate(-9deg); animation-timing-function: linear; }
+  87% { transform: scale(7) rotate(-11deg); animation-timing-function: linear; }
+  100% { transform: scale(16) rotate(-13deg); }
 }
+@keyframes markClear {
+  0% { transform: scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  20% { transform: scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  38% { transform: scale(1.12) rotate(-2.5deg); opacity: 0.55; animation-timing-function: cubic-bezier(.4, 0, .9, .6); }
+  58% { transform: scale(1.9) rotate(-6deg); opacity: 0; animation-timing-function: linear; }
+  74% { transform: scale(3.6) rotate(-9deg); opacity: 0; animation-timing-function: linear; }
+  87% { transform: scale(7) rotate(-11deg); opacity: 0; animation-timing-function: linear; }
+  100% { transform: scale(16) rotate(-13deg); opacity: 0; }
+}
+@keyframes markDrop { 0% { transform: none; } 100% { transform: translateY(var(--drop, 0px)) scale(var(--grow, 1)); } }
 @keyframes markAuraOff { 0%, 55% { opacity: 1; } 70%, 100% { opacity: 0; } }
 @keyframes markOut {
   0% { opacity: 1; transform: none; filter: none; }
@@ -2125,10 +2137,15 @@ html.tv .p-wait .p-bar i::before { display: none; }
 .p-intro.morph .pi-logo { transition: transform .8s cubic-bezier(.65,0,.25,1); }
 .p-intro.landed .pi-logo { opacity: 0 !important; transition: opacity .4s ease .05s; }
 .mark.from-intro { animation: piFade .45s ease both; }
-/* The picture is ready: the black thins away under the logo while the logo flies on through the screen (piThrough), so
-   the show is seen through it rather than after it. The streaks and glow go first. */
-.p-wait.gone .p-intro { pointer-events: none; background: transparent; transition: background .6s cubic-bezier(.4,0,.2,1) .12s; }
+/* The picture is ready. The rays and the glow fade first, and the black stays. Then the logo clears -- its glass and its
+   mark fade -- leaving a window of its exact shape cut in the black with the show playing in it, and that window flies at
+   the camera, tilting to the side, until the black has gone past the edges. The black is now the window's own surround
+   (.pi-win's spread shadow), so the opening's own background goes at once with nothing to see change. */
+.p-wait.gone .p-intro { pointer-events: none; background: transparent; transition: none; }
 .p-wait.gone .p-intro .pi-fx, .p-wait.gone .p-intro .pi-glow, .p-wait.gone .p-intro .pi-flash { opacity: 0 !important; transition: opacity .35s ease; animation-play-state: paused; }
+.p-intro .pi-win { position: absolute; left: 50%; top: 50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; border-radius: 23%; transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 130vmax #000; opacity: 0; pointer-events: none; }
+.p-wait.gone .p-intro .pi-win { opacity: 1; animation: piWindow 1.6s linear forwards; will-change: transform; }
 .player:has(#pintro) .p-mark { opacity: 0; }
 .p-intro .pi-glow { position: absolute; left: 50%; top: 50%; width: 110vmax; height: 110vmax; margin: -55vmax; border-radius: 50%; opacity: 0;
   background: radial-gradient(circle, rgba(255,61,113,.35), rgba(255,107,74,.12) 25%, transparent 55%); animation: piFade 1.2s ease-out .45s forwards; }
@@ -2143,31 +2160,39 @@ html.tv .p-wait .p-bar i::before { display: none; }
   animation: piArrive 1.5s linear .1s both; }
 .p-intro .pi-logo::before { content: ""; position: absolute; inset: 1.5%; border-radius: 23%; background: #0d0f15; }
 .p-intro .pi-logo svg { position: relative; width: 100%; height: 100%; display: block; filter: drop-shadow(0 18px 50px rgba(0,0,0,.6)); }
-.p-wait.gone .p-intro .pi-logo { animation: piThrough 1.05s linear forwards; }
+.p-wait.gone .p-intro .pi-logo { animation: piClear 1.6s linear forwards; }
 @keyframes piFade { to { opacity: 1; } }
 @keyframes piWarp { 0% { opacity: 0; transform: rotate(var(--a)) translateX(4vmin) scaleX(.05); } 15% { opacity: 1; } 100% { opacity: 0; transform: rotate(var(--a)) translateX(75vmax) scaleX(1); } }
 @keyframes piFlash { 0% { opacity: 0; transform: scale(.2); } 12% { opacity: 1; transform: scale(.7); } 100% { opacity: .35; transform: scale(1.25); } }
 /* Arriving from the distance: far off, small, a little tilted and soft, it eases out of the depth, picks up speed through
    the middle, eases in as it nears, comes a touch past its place toward the viewer, and settles back -- the overshoot lands
    with the sting's second note (flixSting) and the flash. Every leg has its own ease, so nothing starts or stops dead. */
+/* The way out, shared by the window and the logo on it so they move as one: a held beat while the rays fade, then away
+   toward the camera with a turn to the side. The sizes double step by step (1.9, 3.6, 7, 16), so the approach reads as
+   steady and quickening rather than sitting still and then jumping; the logo has cleared to the window by 58%. */
+@keyframes piWindow {
+  0% { transform: translate(-50%, -50%) scale(1) rotate(0deg); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  20% { transform: translate(-50%, -50%) scale(1) rotate(0deg); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  38% { transform: translate(-50%, -50%) scale(1.12) rotate(-2.5deg); animation-timing-function: cubic-bezier(.4, 0, .9, .6); }
+  58% { transform: translate(-50%, -50%) scale(1.9) rotate(-6deg); animation-timing-function: linear; }
+  74% { transform: translate(-50%, -50%) scale(3.6) rotate(-9deg); animation-timing-function: linear; }
+  87% { transform: translate(-50%, -50%) scale(7) rotate(-11deg); animation-timing-function: linear; }
+  100% { transform: translate(-50%, -50%) scale(16) rotate(-13deg); }
+}
+@keyframes piClear {
+  0% { transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  20% { transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  38% { transform: translate(-50%, -50%) scale(1.12) rotate(-2.5deg); opacity: 0.55; animation-timing-function: cubic-bezier(.4, 0, .9, .6); }
+  58% { transform: translate(-50%, -50%) scale(1.9) rotate(-6deg); opacity: 0; animation-timing-function: linear; }
+  74% { transform: translate(-50%, -50%) scale(3.6) rotate(-9deg); opacity: 0; animation-timing-function: linear; }
+  87% { transform: translate(-50%, -50%) scale(7) rotate(-11deg); opacity: 0; animation-timing-function: linear; }
+  100% { transform: translate(-50%, -50%) scale(16) rotate(-13deg); opacity: 0; }
+}
 @keyframes piArrive {
   0% { opacity: 0; transform: translate(-50%, -50%) translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); filter: blur(10px); animation-timing-function: cubic-bezier(.6, 0, .4, 1); }
   30% { opacity: 1; filter: blur(3px); }
   78% { opacity: 1; transform: translate(-50%, -50%) translateZ(70px) rotateX(-3deg) rotateY(3deg) rotateZ(.5deg); filter: blur(0); animation-timing-function: cubic-bezier(.45, 0, .25, 1); }
   100% { opacity: 1; transform: translate(-50%, -50%) translateZ(0) rotateX(0) rotateY(0) rotateZ(0); filter: none; }
-}
-/* Through the screen: a breath toward the viewer as it tips back, then it swells past the camera, tilting, and thins to
-   nothing -- the show is what is behind it. Slow to start, quick at the end, as a fly-through is. */
-@keyframes piThrough {
-  0% { opacity: 1; transform: translate(-50%, -50%) translateZ(0) rotateX(0) rotateY(0); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
-  22% { opacity: 1; transform: translate(-50%, -50%) translateZ(110px) rotateX(5deg) rotateY(-6deg); animation-timing-function: cubic-bezier(.4, 0, .9, .6); }
-  /* Steps chosen by how big it looks (the depth that doubles it, then doubles it again...), so it swells evenly instead of
-     sitting small and then vanishing in the last frames. */
-  45% { opacity: 1; transform: translate(-50%, -50%) translateZ(330px) rotateX(8deg) rotateY(-10deg); animation-timing-function: linear; }
-  64% { opacity: .9; transform: translate(-50%, -50%) translateZ(560px) rotateX(11deg) rotateY(-14deg); animation-timing-function: linear; }
-  80% { opacity: .55; transform: translate(-50%, -50%) translateZ(730px) rotateX(14deg) rotateY(-17deg); animation-timing-function: linear; }
-  92% { opacity: .18; transform: translate(-50%, -50%) translateZ(830px) rotateX(16deg) rotateY(-19deg); animation-timing-function: linear; }
-  100% { opacity: 0; transform: translate(-50%, -50%) translateZ(875px) rotateX(17deg) rotateY(-20deg); }
 }
 html.tv .p-intro .pi-fx i, html.tv .p-intro .pi-flash { mix-blend-mode: normal; }
 html.tv .p-intro .pi-logo svg { filter: none; }
@@ -2253,3 +2278,5 @@ html.tv .pv-glow > i { inset: -5px; border-radius: calc(var(--radius) + 5px); bo
 html.tv .pv-glow > i { animation: pvChargeTv var(--pv-rest, 1.3s) ease-out forwards, pvBreathe 1.6s ease-in-out var(--pv-rest, 1.3s) infinite; }
 html.tv .pv-glow.pop > i { animation: pvPop .85s cubic-bezier(.2,.7,.3,1) forwards; }
 @keyframes pvChargeTv { 0% { opacity: .45; } 100% { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) { .p-wait.gone .p-intro { background: #000; opacity: 0; transition: opacity .5s ease; } .p-wait.gone .p-intro .pi-logo, .p-wait.gone .p-intro .pi-win, .p-wait.gone .mark .mark-win, .p-wait.gone .mark .mark-lift { animation: none; } .p-wait.gone .p-intro .pi-win, .p-wait.gone .mark .mark-win { opacity: 0; } }

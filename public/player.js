@@ -332,7 +332,7 @@ function warpIntro() {
     const t = 1 + Math.random() * 1.2, first = i < n / 2
     fx += `<i style="--a:${(Math.random() * 360).toFixed(1)}deg;--h:${(1.5 + Math.random() * 4.5).toFixed(1)}px;--w:${(14 + Math.random() * 34).toFixed(1)}vmax;--c:${warm[i % warm.length]};--t:${t.toFixed(2)}s;--d:${(first ? .45 + Math.random() * .25 : .45 + Math.random() * t).toFixed(2)}s"></i>`
   }
-  return `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
+  return `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><i class="pi-win"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
 }
 
 /**
@@ -382,7 +382,7 @@ export function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     // A wait past the sting and the logo gets the soft ambience (see waitAmbience); a quick start never hears it.
     let ambStop = null
@@ -471,11 +471,19 @@ export function playView(seriesId, season, label) {
     // takes: the download screen is only for an episode that is really being fetched (see begin and showWaiting). An error
     // still drops the opening for its message (fail).
     let frameTr = null // stops the first download's trailer (startWhileYouWait)
+    // How long the way out takes: the rays go, the logo clears to a window onto the show and that window flies at the
+    // camera until the black is gone (piWindow / markWindow in style.css). The layer is only put away after it.
+    const EXIT_MS = 2000
+    let goneAt = 0
     function revealWait(settled = false) {
       const layer = $('#wait')
+      // Already on its way out: a 'playing' or the watchdog asking again must not cut the window's flight short (they used
+      // to settle the layer at once, the moment the show started after the hold). It is settled by the clock when done.
+      if (!isTv && layer.classList.contains('gone') && !layer.classList.contains('settled') && Date.now() - goneAt < EXIT_MS) return
       frameTr?.(settled || isTv)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
-      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, 1300)
+      goneAt = Date.now()
+      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, isTv ? 1300 : EXIT_MS)
       // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
       // Measured from where the logo rests in the layout (offsetTop), not from its drawn box: a large screen draws it a
       // little bigger while it waits, and that box put the landing below the middle.
@@ -497,7 +505,7 @@ export function playView(seriesId, season, label) {
       pl.classList.add('live') // the logo leaves the top bar with the wait screen
       // The fade-out hands the layer over to `visibility: hidden` by a delayed transition, and a TV's WebView sometimes never
       // finishes one -- the mark and the black were left up over the picture. So the layer is settled by the clock as well.
-      setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, 1300)
+      setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, isTv ? 1300 : EXIT_MS)
     }
     function restoreWait() {
       $('#wait').classList.remove('gone', 'settled', 'tvfade')
@@ -509,6 +517,8 @@ export function playView(seriesId, season, label) {
       if (!alive || !pl.isConnected) { clearInterval(liveWatch); return }
       const layer = $('#wait')
       if (!layer || !v || layer.classList.contains('settled')) return
+      // Already on its way out: let the window finish its flight (revealWait settles the layer when it has).
+      if (layer.classList.contains('gone') && Date.now() - goneAt < EXIT_MS + 500) return
       // The picture is running when the element says it is playing and holds data at its playhead. A clock that went
       // FORWARD is not the test: a seek in a copied picture moves the clock backwards, and the old rule (t > seenT + 0.2)
       // then never fired again -- the logo sat over a playing episode for good (Single Ladies, 19:12).

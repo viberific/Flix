@@ -96,8 +96,10 @@ before(async () => {
 after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
 
 /** Open the player and wait until the episode is really playing (the intro holds the picture for four seconds first). */
-async function playing(init = ''): Promise<Page> {
-  const page = await browser!.newPage({ viewport: { width: 1920, height: 1080 }, userAgent: 'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36' })
+const TV_UA = 'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
+const DESKTOP_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
+async function playing(init = '', userAgent = TV_UA): Promise<Page> {
+  const page = await browser!.newPage({ viewport: { width: 1920, height: 1080 }, userAgent })
   await page.addInitScript({ content: MEDIA + ';' + init })
   // Home first, then the episode: opening the app straight onto a deep page is a separate path (the app puts Home behind it
   // in the history), and this test is about the player, not the router.
@@ -342,5 +344,16 @@ test('seeking while paused puts the pause card away, and it comes back once the 
     await page.waitForTimeout(800)
     assert.equal(await page.$eval('#pinfo', (el) => (el as HTMLElement).hidden), true, 'and it stays down just after')
     await page.waitForFunction(() => !document.getElementById('pinfo')?.hidden, null, { timeout: 5000 })
+  } finally { await page.close() }
+})
+
+test('once the show starts, the way out plays to its end (not cut short by "playing") and the layer is then put away', { skip }, async () => {
+  const page = await playing('', DESKTOP_UA) // a television fades the layer away at once instead, by design
+  try {
+    const state = () => page.$eval('#wait', (w) => ({ gone: w.classList.contains('gone'), settled: w.classList.contains('settled') }))
+    await page.waitForFunction(() => document.getElementById('wait')?.classList.contains('gone'), null, { timeout: 8000 })
+    await page.waitForTimeout(600)
+    assert.deepEqual(await state(), { gone: true, settled: false }, 'still flying a moment after the show started')
+    await page.waitForFunction(() => document.getElementById('wait')?.classList.contains('settled'), null, { timeout: 4000 })
   } finally { await page.close() }
 })
