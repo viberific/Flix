@@ -20,7 +20,7 @@ import { bufferStatus, fileInfo, readRange, startPlayback } from './streaming.ts
 import { enableNextFile, forceNextFile, nextFileNoRoom } from './ahead.ts'
 import { recoverPace, setWatching, tick as paceTick } from './pace.ts'
 import { manualOffset, needsMeasure, offsetAsk, setManualOffset, shiftFor, shiftVtt, startSync, syncRow } from './subsync.ts'
-import { wantedBytes, withFileProgress } from './wanted.ts'
+import { fileProgress, wantedBytes, withFileProgress } from './wanted.ts'
 import { bestOnlineSubVtt, findOnlineSubs, forgetOnlineSubs } from './onlinesubs.ts'
 import { SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt } from './transcode.ts'
 import { offlineCopy, offlineReadyPath, startOfflineSweeper } from './offline.ts'
@@ -713,10 +713,15 @@ app.post('/api/watch', auth, async (req) => {
     const r = db.prepare('SELECT position, duration, watched_at, updated_at FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ?').get(req.user!.id, play.torrentId, play.fileIndex) as any
     if (r?.watched_at && r.updated_at - r.watched_at > 60 && r.position > 30 && !watchedAt(play.torrentId, play.fileIndex, r.position, r.duration)) position = r.position
   }
-  diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: !!ep.onServer, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
+  // On the box already? This episode's own file decides, not the release's flag: an episode that finished inside a season pack
+  // still downloading is ready to play, and used to get the first-download screen (trailer, facts, "Nobody has watched this
+  // one yet") anyway. The flag is only the fallback for when the engine cannot be asked.
+  const fp = await Promise.race([fileProgress(play.torrentId, play.fileIndex).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 2000))])
+  const onDisk = fp != null ? fp >= 0.999 : !!ep.onServer
+  diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: onDisk, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
   return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep),
     // For the wait screen: whether this is the first time the episode is fetched (it is not on the box yet), and what it is about.
-    firstTime: !ep.onServer, overview: (ep as any).overview ?? null, next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
+    firstTime: !onDisk, overview: (ep as any).overview ?? null, next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
 })
 
 /**

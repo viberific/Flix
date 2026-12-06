@@ -1297,8 +1297,13 @@ export function playView(seriesId, season, label) {
         w.classList.add('swap'); setTimeout(() => { put(); w.classList.remove('swap') }, 320)
       }, 11000)
     }
+    let fetching = false // the file has been seen short of complete on this opening
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
+      // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
+      // screen with a full bar and "Ready — opening it now" over it.
+      if (frac >= 0.999 && !fetching) return
+      fetching = true
       const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
       // What the viewer reads: what is happening, then how long. A bar frozen at nothing reads as broken, so until bytes
       // arrive it drifts instead of sitting still.
