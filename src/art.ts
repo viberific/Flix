@@ -160,13 +160,22 @@ async function lookupFallback(seriesId: number): Promise<Fallback> {
   }
   // Wikidata's own logo for the show, needing no key: asked only when nothing above had one.
   if (!logos.length) logos.push(...await wikidataLogos(t).catch(() => []))
-  if ((!poster || !banner) && config.art.tvmazeUrl) {
+  // TVmaze, needing no key: a poster when nothing above had one, and its "background" pictures, which carry no writing --
+  // the screensaver's picture for a show that TMDB and fanart.tv had none for (or that Flix has no key for).
+  if ((!poster || !banner || clean.length < 2) && config.art.tvmazeUrl) {
     try {
       const q = t.tvdb_id ? `lookup/shows?thetvdb=${t.tvdb_id}` : /^tt\d+$/.test(t.imdb_id ?? '') ? `lookup/shows?imdb=${t.imdb_id}` : `singlesearch/shows?q=${encodeURIComponent(t.series)}`
       let show = await tvmazeGet(`/${q}`).catch(() => null)
-      if (!show?.image && t.tvdb_id) show = await tvmazeGet(`/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null)
+      if (!show?.image && t.tvdb_id) show = (await tvmazeGet(`/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null)) ?? show
       const img = show?.image?.original ?? show?.image?.medium
-      if (!poster && typeof img === 'string') poster = img.replace(/^http:\/\/static\.tvmaze\.com/, 'https://static.tvmaze.com')
+      const https = (u: string) => u.replace(/^http:\/\/static\.tvmaze\.com/, 'https://static.tvmaze.com')
+      if (!poster && typeof img === 'string') poster = https(img)
+      if (clean.length < 2 && Number.isInteger(show?.id)) {
+        const all = await tvmazeGet(`/shows/${show.id}/images`).catch(() => []) as any[]
+        const bg = (Array.isArray(all) ? all : []).filter((i) => i?.type === 'background' && typeof i?.resolutions?.original?.url === 'string' && (i.resolutions.original.width ?? 1920) >= 1280)
+          .sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0))
+        for (const i of bg.slice(0, 3 - clean.length)) clean.push(https(i.resolutions.original.url))
+      }
     } catch (e: any) { console.warn(`[art] TVmaze lookup for series ${seriesId}: ${e.message}`) }
   }
   return { poster, banner, logo: logos[0] ?? '', logos: logos.slice(0, 6), clean }
@@ -209,14 +218,11 @@ async function* sources(seriesId: number, kind: Exclude<ArtKind, 'still'>): Asyn
   }
   // Each logo found, best first: one that will not download (or is not a picture) gives way to the next.
   if (kind === 'logo') { const fb = await fallbackFor(seriesId).catch(() => null); for (const u of fb?.logos?.length ? fb.logos : fb?.logo ? [fb.logo] : []) yield u; return }
-  // The screensaver's picture: one with no writing on it first (the show's name is set under it, in its own logo); the
-  // show's usual wide picture only when there is none.
+  // The screensaver's picture: only one with no writing on it (the show's name is set over it, in its own logo). A show
+  // with none has no answer here and the screensaver passes it by: its usual wide picture often has the title printed on it.
   if (kind === 'clean') {
     const fb = await fallbackFor(seriesId).catch(() => null)
     for (const u of fb?.clean ?? []) yield u
-    const own = btnUrl(seriesId, 'banner')
-    if (own) yield own
-    if (fb?.banner && fb.banner !== own) yield fb.banner
     return
   }
   const own = btnUrl(seriesId, kind)

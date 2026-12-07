@@ -16,6 +16,7 @@ const img = (name: string, size: string) => { const f = join(dir, name); execFil
 
 let server: Server
 const asked: string[] = []
+let base = ''
 before(async () => {
   if (!hasFfmpeg) return
   const logo = img('logo.png', '400x100'), wide = img('wide.jpg', '1280x720')
@@ -36,12 +37,18 @@ before(async () => {
     if (p === '/commons/wiki/Special:FilePath/Show_two_logo.svg') { res.writeHead(302, { location: '/files/show-two.png' }); return res.end() }
     if (p === '/img/w500/only.png' || p === '/files/show-two.png') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(logo) }
     if (p === '/img/w1280/clean.jpg' || p === '/img/w1280/titled.jpg') { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(wide) }
+    // Show 3: TMDB does not know it; TVmaze does, with one background picture (no writing) and a banner (titled).
+    if (p === '/tvmaze/lookup/shows' && u.searchParams.get('thetvdb') === '333') return json({ id: 77, image: { original: `${base}/files/p3.jpg` } })
+    if (p === '/tvmaze/shows/77/images') return json([
+      { type: 'banner', main: true, resolutions: { original: { url: `${base}/files/b3.jpg`, width: 1920 } } },
+      { type: 'background', main: true, resolutions: { original: { url: `${base}/files/bg3.jpg`, width: 1920 } } }])
+    if (p === '/files/bg3.jpg' || p === '/files/b3.jpg') { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(wide) }
     res.writeHead(404); res.end()
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-  const base = `http://127.0.0.1:${(server.address() as any).port}`
+  base = `http://127.0.0.1:${(server.address() as any).port}`
   Object.assign(process.env, { DB_PATH: ':memory:', DATA_DIR: dir, TMDB_API_KEY: 'k', TMDB_API_URL: `${base}/tmdb`, TMDB_IMAGE_URL: `${base}/img`,
-    WIKIDATA_URL: `${base}/wd`, COMMONS_URL: `${base}/commons`, TVMAZE_URL: '', ART_ALLOW_PRIVATE_HOSTS: 'true' })
+    WIKIDATA_URL: `${base}/wd`, COMMONS_URL: `${base}/commons`, TVMAZE_URL: `${base}/tvmaze`, ART_ALLOW_PRIVATE_HOSTS: 'true' })
 })
 after(() => server?.close())
 
@@ -62,4 +69,15 @@ test('a logo is found by the IMDb id when TMDB does not know the TVDB one, and a
   const two = await getArt(2, 'logo')
   assert.ok(two, 'a logo from Wikidata')
   assert.ok(asked.includes('/files/show-two.png'), 'followed Commons to the PNG')
+})
+
+test('the screensaver picture comes from TVmaze\'s backgrounds when TMDB has none, and is never a picture with writing', { skip: !hasFfmpeg && 'needs ffmpeg' }, async () => {
+  const { getArt } = await import('../src/art.ts')
+  const { db, now } = await import('../src/db.ts')
+  db.prepare(`INSERT INTO releases (torrent_id, series_id, series, group_name, info_hash, fetched_at, tvdb_id, imdb_id) VALUES (3, 3, 'Show three', 'g', 'h', ?, 333, NULL)`).run(now())
+  const clean = await getArt(3, 'clean')
+  assert.ok(clean, 'a background from TVmaze')
+  assert.ok(asked.includes('/files/bg3.jpg') && !asked.includes('/files/b3.jpg'), 'the background, not the banner: ' + asked.join(' '))
+  // Show 2 has no picture without writing anywhere: no answer, rather than its usual wide picture.
+  assert.equal(await getArt(2, 'clean'), null)
 })

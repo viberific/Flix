@@ -2115,12 +2115,15 @@ function artSlideshow(items, opts = {}) {
   const lay = [...box.querySelectorAll('.arts-l')]
   const warm = new Map()
   let n = 0, front = 1, idle = null, hold = null, on = false, stopped = false, armedAt = 0, misses = 0, drawSeq = 0
+  // 'clean': pictures with no writing on them, and a show with none is passed by. Only when not one show in the library
+  // has one (no artwork source reachable) does the slideshow fall back to the shows' usual wide pictures.
+  let wideKind = 'clean'
 
   /** The next picture, fetched now: the change is then only a fade, and the server sees one request per slide. */
   const preload = (s) => {
     if (warm.has(s.id)) return
     const im = new Image()
-    im.src = `/api/art/${s.id}/clean` // the wide picture is what is shown: one with no writing on it, where there is one
+    im.src = `/api/art/${s.id}/${wideKind}` // the wide picture is what is shown: one with no writing on it
     // The title logo too, so the next slide's name is ready when it fades in (a show without one answers 404 and gets its name in text).
     const lg = new Image(); lg.src = `/api/art/${s.id}/logo`; im._logo = lg
     warm.set(s.id, im)
@@ -2130,7 +2133,7 @@ function artSlideshow(items, opts = {}) {
     const s = show[n], back = 1 - front, el = lay[back], img = $('img', el)
     // A picture with no writing on it: the show's name is set at the bottom left in its own lettering (the logo), and a
     // backdrop with the title printed across it said it twice, in two places.
-    const wide = `/api/art/${s.id}/clean`
+    const wide = `/api/art/${s.id}/${wideKind}`
     $('.arts-bg', el).style.backgroundImage = `url("/api/art/${s.id}/poster")`
     const info = $('.arts-info', el), logo = $('.arts-logo', el)
     $('.arts-t', el).textContent = s.name || ''
@@ -2177,7 +2180,11 @@ function artSlideshow(items, opts = {}) {
       if (!on || mine !== drawSeq) return
       clearTimeout(hold)
       n = (n + 1) % show.length
-      if (++misses > show.length) { misses = 0; hide(); return } // nothing to show at all: leave the page alone
+      if (++misses > show.length) {
+        misses = 0
+        if (wideKind === 'clean') { wideKind = 'banner'; warm.clear(); draw(); return } // no show has a picture without writing
+        hide(); return // nothing to show at all: leave the page alone
+      }
       draw()
     }
     img.src = wide
