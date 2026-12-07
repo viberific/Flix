@@ -53,7 +53,7 @@ import { trimPlan, trimPack } from './packtrim.ts'
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
 import { detailsPending, getDetails, queueDetails, warmDetails } from './details.ts'
-import { directTrailer, dropDirect, ytDlp } from './ytdirect.ts'
+import { directTrailer, keepTrailer, keptTrailer, trailerBytes, trailerHead, ytDlp } from './ytdirect.ts'
 import { Readable } from 'node:stream'
 import { factsFor } from './facts.ts'
 
@@ -645,27 +645,37 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
 })
 
 /**
- * A trailer as a plain video file, for the TV app (see ytdirect.ts): Flix passes YouTube's MP4 through, byte ranges and all,
- * so the television plays it in an ordinary <video> like an episode. Only a trailer this show really has. 502 when it cannot
- * be had, and the page then uses YouTube's own player instead.
+ * A trailer as a plain video file, for the TV app (see ytdirect.ts), byte ranges and all, so the television plays it in an
+ * ordinary <video> like an episode. Only a trailer this show really has. Read from the box once it has been kept there;
+ * until then fetched from YouTube a piece at a time (one long download was cut off partway, and the trailer with it) and
+ * kept for next time. 502 when it cannot be had, and the page then uses YouTube's own player instead.
  */
 app.get('/api/trailer/:id/video', auth, async (req, reply) => {
   const id = Number((req.params as any).id), v = String((req.query as any).v ?? '')
   if (!canViewSeries(req.user, id) || !(getDetails(id)?.trailers ?? []).includes(v)) return reply.code(404).send({ error: 'no trailer' })
-  const d = await directTrailer(v)
-  if (!d) return reply.code(502).send({ error: 'no direct trailer' })
-  const headers: Record<string, string> = { ...d.headers }
-  delete headers['Accept-Encoding']; delete headers['accept-encoding']
-  if (req.headers.range) headers.range = String(req.headers.range)
+  const span = (total: number) => {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''))
+    if (!m || (m[1] === '' && m[2] === '')) return { a: 0, b: total - 1, partial: false }
+    const a = m[1] === '' ? Math.max(0, total - Number(m[2])) : Number(m[1])
+    const b = m[1] === '' || m[2] === '' ? total - 1 : Math.min(total - 1, Number(m[2]))
+    return { a, b, partial: true }
+  }
+  const send = (total: number, type: string, body: (a: number, b: number) => NodeJS.ReadableStream) => {
+    const { a, b, partial } = span(total)
+    if (a >= total || a > b) return reply.code(416).header('content-range', `bytes */${total}`).send()
+    reply.code(partial ? 206 : 200).header('content-type', type).header('accept-ranges', 'bytes').header('cache-control', 'private, max-age=600')
+      .header('content-length', String(b - a + 1))
+    if (partial) reply.header('content-range', `bytes ${a}-${b}/${total}`)
+    return reply.send(body(a, b))
+  }
+  const kept = keptTrailer(v)
+  if (kept) return send(kept.size, 'video/mp4', (a, b) => createReadStream(kept.path, { start: a, end: b }))
   const ac = new AbortController()
   req.raw.on('close', () => ac.abort())
-  let res: Response
-  try { res = await fetch(d.url, { headers, signal: ac.signal }) } catch { return reply.code(502).send({ error: 'trailer unreachable' }) }
-  if (res.status === 403 || res.status === 410) { dropDirect(v); res.body?.cancel().catch(() => {}); return reply.code(502).send({ error: 'trailer link expired' }) }
-  if (!res.ok || !res.body) { res.body?.cancel().catch(() => {}); return reply.code(502).send({ error: `trailer HTTP ${res.status}` }) }
-  reply.code(res.status).header('content-type', d.type).header('accept-ranges', 'bytes').header('cache-control', 'private, max-age=600')
-  for (const h of ['content-length', 'content-range']) { const x = res.headers.get(h); if (x) reply.header(h, x) }
-  return reply.send(Readable.fromWeb(res.body as any).on('error', () => {}))
+  let head
+  try { head = await trailerHead(v, ac.signal) } catch { return reply.code(502).send({ error: 'no direct trailer' }) }
+  void keepTrailer(v).catch(() => {})
+  return send(head.total, head.type, (a, b) => trailerBytes(v, a, b, head.first, ac.signal).on('error', () => {}))
 })
 /** Start working out where a show's first trailer is, without waiting for it: asked by the TV while a show is highlighted,
     so that holding OK on it has nothing left to look up. */
@@ -673,9 +683,9 @@ app.get('/api/trailer/:id/prep', auth, async (req, reply) => {
   const id = Number((req.params as any).id)
   if (!canViewSeries(req.user, id)) return reply.code(404).send({ error: 'no trailer' })
   const first = getDetails(id)?.trailers?.[0]
-  if (first) void directTrailer(first).catch(() => null)
+  if (first) void directTrailer(first).then((d) => { if (d) return keepTrailer(first) }).catch(() => null)
   // Not looked up yet: look it up, then get its video ready, both in the background.
-  else void queueDetails(id).then(() => { const v = getDetails(id)?.trailers?.[0]; if (v) return directTrailer(v) }).catch(() => null)
+  else void queueDetails(id).then(async () => { const v = getDetails(id)?.trailers?.[0]; if (v && await directTrailer(v)) return keepTrailer(v) }).catch(() => null)
   return { ok: !!first }
 })
 

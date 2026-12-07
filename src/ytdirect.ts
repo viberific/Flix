@@ -12,7 +12,8 @@
  * here answers 502 at once, and the page falls back to YouTube's own player as before.
  */
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { config } from './config.ts'
 
@@ -123,3 +124,100 @@ export function directTrailer(videoId: string): Promise<Direct | null> {
 
 /** Forget a link that stopped working (YouTube answered 403), so the next play asks yt-dlp again. */
 export function dropDirect(videoId: string) { cache.delete(videoId) }
+
+/* ---------- the bytes, in pieces ----------
+ * YouTube's video servers do not keep one long download going: a single request for the whole file was throttled or simply
+ * cut off partway, and the television's <video> then stopped in the middle of the trailer ("it starts playing and then cuts
+ * out"), or, with a link that had gone stale, never started. So the file is asked for a piece at a time (as yt-dlp itself
+ * does), each piece retried, and a link YouTube refuses is worked out afresh and the download carries on from the same
+ * byte. And each trailer is kept on the box once it has been fetched whole, so a second play is read from the disk. */
+const PIECE = 2 * 1024 * 1024
+const TRAILER_DIR = join(config.dataDir, 'trailers')
+const KEEP = 200
+const fileOf = (videoId: string) => join(TRAILER_DIR, `${videoId}.mp4`)
+
+/** A trailer already kept on the box, or null. */
+export function keptTrailer(videoId: string): { path: string; size: number } | null {
+  if (!/^[\w-]{11}$/.test(videoId)) return null
+  try { const st = statSync(fileOf(videoId)); return st.size > 0 ? { path: fileOf(videoId), size: st.size } : null } catch { return null }
+}
+
+/** One piece, bytes a..b of the file, with up to three tries; a refused link is worked out again once. */
+async function piece(videoId: string, a: number, b: number, signal?: AbortSignal): Promise<{ buf: Buffer; total: number; type: string }> {
+  let refreshed = false
+  for (let tries = 0; ; tries++) {
+    const d = await directTrailer(videoId)
+    if (!d) throw new Error('no direct trailer')
+    const headers: Record<string, string> = { ...d.headers, range: `bytes=${a}-${b}` }
+    delete headers['Accept-Encoding']; delete headers['accept-encoding']
+    try {
+      const res = await fetch(d.url, { headers, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000) })
+      if ((res.status === 403 || res.status === 410) && !refreshed) { res.body?.cancel().catch(() => {}); dropDirect(videoId); refreshed = true; tries--; continue }
+      if (res.status !== 206 && res.status !== 200) { res.body?.cancel().catch(() => {}); throw new Error(`HTTP ${res.status}`) }
+      // Read as it comes: an answer cut off partway still gives what arrived, and the next piece carries on from there.
+      const got: Buffer[] = []
+      try { for await (const c of res.body as any) got.push(Buffer.from(c)) } catch (e) { if (!got.length) throw e }
+      const buf = Buffer.concat(got)
+      const total = Number(/\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1] ?? (res.status === 200 ? buf.length : NaN))
+      if (!Number.isFinite(total) || !buf.length) throw new Error('no length')
+      // A server that ignored the range sent the whole file: only the asked-for part is used.
+      return { buf: res.status === 200 ? buf.subarray(a, b + 1) : buf, total, type: d.type }
+    } catch (e) {
+      if (signal?.aborted || tries >= 2) throw e
+      await new Promise((r) => setTimeout(r, 400 * (tries + 1)))
+    }
+  }
+}
+
+/** The size and type of a trailer's file, from its first piece (which is kept, so the start is not asked for twice). */
+export async function trailerHead(videoId: string, signal?: AbortSignal) {
+  const first = await piece(videoId, 0, PIECE - 1, signal)
+  return { total: first.total, type: first.type, first: first.buf }
+}
+
+/** Bytes a..b of a trailer, as a stream fed piece by piece. `first` is the file's opening piece, when already in hand. */
+export function trailerBytes(videoId: string, a: number, b: number, first: Buffer | null, signal: AbortSignal): Readable {
+  let pos = a
+  return Readable.from((async function* () {
+    while (pos <= b) {
+      if (first && pos < first.length) { const part = first.subarray(pos, Math.min(first.length, b + 1)); pos += part.length; yield part; continue }
+      const { buf } = await piece(videoId, pos, Math.min(b, pos + PIECE - 1), signal)
+      pos += buf.length
+      yield buf
+    }
+  })())
+}
+
+const saving = new Map<string, Promise<void>>()
+let saveChain: Promise<unknown> = Promise.resolve()
+/** Fetch a trailer whole onto the box, in the background, one at a time; at most KEEP are kept (the oldest go). */
+export function keepTrailer(videoId: string): Promise<void> {
+  if (!/^[\w-]{11}$/.test(videoId) || keptTrailer(videoId)) return Promise.resolve()
+  const on = saving.get(videoId)
+  if (on) return on
+  const job = (saveChain = saveChain.catch(() => {}).then(async () => {
+    if (keptTrailer(videoId)) return
+    mkdirSync(TRAILER_DIR, { recursive: true })
+    const head = await trailerHead(videoId)
+    if (head.total > 200 * 1024 * 1024) return // not a trailer
+    const part = fileOf(videoId) + '.part'
+    const out = createWriteStream(part)
+    try {
+      out.write(head.first)
+      for (let pos = head.first.length; pos < head.total;) {
+        const { buf } = await piece(videoId, pos, Math.min(head.total - 1, pos + PIECE - 1))
+        if (!out.write(buf)) await new Promise((r) => out.once('drain', r))
+        pos += buf.length
+      }
+      await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())))
+      renameSync(part, fileOf(videoId))
+      const all = readdirSync(TRAILER_DIR).filter((f) => f.endsWith('.mp4')).map((f) => ({ f, t: statSync(join(TRAILER_DIR, f)).mtimeMs })).sort((x, y) => y.t - x.t)
+      for (const { f } of all.slice(KEEP)) rmSync(join(TRAILER_DIR, f), { force: true })
+    } catch (e: any) {
+      out.destroy(); rmSync(part, { force: true })
+      console.warn(`[trailer] could not keep ${videoId}: ${e?.message ?? e}`)
+    }
+  })).finally(() => saving.delete(videoId)) as Promise<void>
+  saving.set(videoId, job)
+  return job
+}
