@@ -1,0 +1,171 @@
+// The wait before an episode starts (Brian):
+//  - an episode already on the box must never get the download screen, however long it takes to open: the Flix logo stays
+//    (slowing down) and the show zooms out of it. A 20-second timer used to put the download screen over it whenever the
+//    engine said the file was short of whole (a re-check after a restart);
+//  - the wait's ambient sound must go once the episode plays, by whatever path it starts;
+//  - an episode really being downloaded shows its facts and "Watch this while you wait" from the moment the download
+//    screen is up, not only once the wait has run past twenty seconds or a minute.
+// The player runs for real in Chromium against a stubbed server and a stubbed media element, on Playwright's clock.
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer, type Server } from 'node:http'
+import { readFileSync, existsSync } from 'node:fs'
+import { chromium, type Browser, type Page } from 'playwright-core'
+
+const EXE = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH, '/usr/bin/chromium'].find((p) => p && existsSync(p))
+const skip = !EXE ? 'needs a Chromium (CHROMIUM_PATH or /usr/bin/chromium)' : false
+const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url))
+
+/** The media element of player-bar.test.ts, except that while window.__hold is set play() does nothing (a slow open). */
+const MEDIA = `(() => {
+  const S = new WeakMap()
+  const st = (el) => { let x = S.get(el); if (!x) { x = { paused: true, t: 0, dur: 1400, rs: 4, seeking: false, src: '' }; S.set(el, x) } return x }
+  const P = HTMLMediaElement.prototype
+  const def = (k, o) => Object.defineProperty(P, k, Object.assign({ configurable: true }, o))
+  def('paused', { get() { return st(this).paused } })
+  def('currentTime', { get() { return st(this).t }, set(v) { st(this).t = Number(v) || 0 } })
+  def('duration', { get() { return st(this).dur } })
+  def('readyState', { get() { return st(this).rs } })
+  def('seeking', { get() { return st(this).seeking } })
+  def('src', { get() { return st(this).src }, set(v) { st(this).src = String(v) } })
+  def('currentSrc', { get() { return st(this).src } })
+  def('videoWidth', { get() { return 1920 } })
+  def('videoHeight', { get() { return 1080 } })
+  def('buffered', { get() { return { length: 0, start() { return 0 }, end() { return 0 } } } })
+  P.play = function () { const x = st(this); if (window.__hold) { window.__wanted = true; return Promise.resolve() } if (x.paused) { x.paused = false; this.dispatchEvent(new Event('play')); this.dispatchEvent(new Event('playing')) } return Promise.resolve() }
+  P.pause = function () { const x = st(this); if (!x.paused) { x.paused = true; this.dispatchEvent(new Event('pause')) } }
+  P.load = function () { const el = this, x = st(this); x.t = 0; this.dispatchEvent(new Event('loadstart')); setTimeout(() => { el.dispatchEvent(new Event('loadedmetadata')); el.dispatchEvent(new Event('durationchange')); el.dispatchEvent(new Event('canplay')) }, 0) }
+  P.fastSeek = function (t) { st(this).t = Number(t) || 0 }
+  setInterval(() => {
+    for (const el of document.querySelectorAll('video')) { const x = st(el); if (x.paused) continue; x.t += 0.5; el.dispatchEvent(new Event('timeupdate')) }
+  }, 500)
+})()`
+
+/** Every oscillator started and not yet told to stop: the ambience's run until it is ended; the sting's are stopped as made. */
+const AUDIO = `(() => {
+  window.__osc = new Set()
+  const O = OscillatorNode.prototype, start = O.start, stop = O.stop
+  O.start = function (...a) { window.__osc.add(this); return start.apply(this, a) }
+  O.stop = function (...a) { window.__osc.delete(this); return stop.apply(this, a) }
+})()`
+
+let watch: Record<string, unknown> = {}
+let status: Record<string, unknown> = {}
+const INFO = { url: '/media.mp4', mode: 'direct', duration: 1400, seekable: true, audio: [], audioIndex: 0, subs: [], qualities: [1080], quality: 1080 }
+
+let server: Server | null = null, base = '', browser: Browser | null = null
+before(async () => {
+  if (skip) return
+  server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const p = url.pathname
+    const send = (type: string, body: string | Buffer) => { res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body) }
+    const json = (v: unknown) => send('application/json', JSON.stringify(v))
+    if (p.startsWith('/api/')) {
+      if (p === '/api/me') return json({ user: { id: 1, name: 'Viewer', is_admin: 0, avatar: null }, needsSetup: false })
+      if (p === '/api/device-token') return json({ token: 'stub' })
+      if (p === '/api/home') return json({ sections: [], myList: [], ready: [], picked: [], because: null, hero: null, listIds: [] })
+      if (p === '/api/continue' || p === '/api/leaving') return json({ items: [] })
+      if (p === '/api/watch') return json(watch)
+      if (p === '/api/series/5/facts') return json({ facts: [{ tag: 'Cast', text: 'A fact about the show.' }], source: { name: 'Wikipedia' } })
+      if (p === '/api/meanwhile') return json({ item: { seriesId: 6, series: 'Other Show', season: 1, label: 'S01E02', title: 'Two', left: 0 } })
+      if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: [] })
+      if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) return json(INFO)
+      if (/^\/api\/stream\/\d+\/\d+\/status$/.test(p)) return json(status)
+      return json({})
+    }
+    const files: Record<string, [string, string]> = {
+      '/': ['public/index.html', 'text/html'],
+      '/app.js': ['public/app.js', 'text/javascript'], '/player.js': ['public/player.js', 'text/javascript'],
+      '/style.css': ['public/style.css', 'text/css'], '/downloads.js': ['public/downloads.js', 'text/javascript'],
+      '/playclock.js': ['public/playclock.js', 'text/javascript'], '/nativevideo.js': ['public/nativevideo.js', 'text/javascript'],
+      '/manifest.webmanifest': ['public/manifest.webmanifest', 'application/manifest+json'],
+    }
+    const f = files[p]
+    if (f) return send(f[1], read(f[0]))
+    if (p === '/sw.js' || p.startsWith('/vendor/')) return send('text/javascript', '')
+    res.writeHead(404); res.end()
+  })
+  await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r))
+  base = `http://127.0.0.1:${(server!.address() as any).port}`
+  browser = await chromium.launch({ executablePath: EXE, headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] })
+})
+after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
+
+/** Open the episode with its start held back (window.__hold), on Playwright's clock. */
+async function open(): Promise<Page> {
+  const page = await browser!.newPage({ viewport: { width: 1280, height: 800 } })
+  await page.clock.install()
+  await page.addInitScript({ content: MEDIA })
+  await page.addInitScript({ content: AUDIO })
+  await page.addInitScript({ content: 'window.__hold = true' })
+  await page.goto(`${base}/`)
+  await page.clock.runFor(500)
+  await page.waitForFunction(() => !!document.getElementById('av'), null, { timeout: 15_000 })
+  await page.evaluate(() => { location.hash = '#/play/5/1/S01E01' })
+  await page.clock.runFor(500)
+  await page.waitForSelector('#pl video', { timeout: 15_000 })
+  return page
+}
+/** The held start goes ahead: the picture plays. */
+const release = (page: Page) => page.evaluate(() => { (window as any).__hold = false; for (const v of document.querySelectorAll('video')) (v as HTMLVideoElement).play() })
+const run = async (page: Page, ms: number) => { for (let t = 0; t < ms; t += 1000) { await page.clock.runFor(1000); await page.waitForTimeout(5) } }
+const screen = (page: Page) => page.evaluate(() => ({
+  intro: !!document.querySelector('#pintro'), first: !!document.querySelector('#wait.first'), bar: !(document.querySelector('#pnow') as HTMLElement)?.hidden,
+  facts: (document.querySelector('#pwhile') as HTMLElement)?.hidden === false ? document.querySelector('#pwo')?.textContent : null, mean: !!document.querySelector('#pmean'),
+  osc: (window as any).__osc.size as number,
+}))
+
+test('an episode on the box that is slow to open keeps the logo, never the download screen, and its sound goes when it plays', { skip }, async () => {
+  watch = { torrentId: 9001, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: false }
+  // The engine re-checking the finished file: well short of whole, nothing arriving.
+  status = { fileProgress: 0.4, dlspeed: 0, seeds: 9, peers: 2, size: 1e9, state: 'checkingUP' }
+  const page = await open()
+  try {
+    await run(page, 30_000)
+    const s = await screen(page)
+    assert.equal(s.intro, true, 'the Flix logo is still up after thirty seconds')
+    assert.equal(s.bar, false, 'no download bar')
+    assert.equal(s.first, false, 'no download screen')
+    assert.ok(s.osc > 0, 'the wait has its ambience (the test can see it)')
+    await release(page)
+    await run(page, 8000)
+    const after = await screen(page)
+    assert.equal(after.osc, 0, 'the ambience has stopped now the episode plays')
+    assert.equal(await page.evaluate(() => document.querySelector('#wait')?.classList.contains('gone')), true, 'the wait screen has gone')
+  } finally { await page.close() }
+})
+
+test('an episode really being downloaded shows its facts and "Watch this while you wait" from the start', { skip }, async () => {
+  watch = { torrentId: 9002, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  // A quick one: about nine seconds left, which never offered something to watch before.
+  status = { fileProgress: 0.1, dlspeed: 1e7, seeds: 9, peers: 2, size: 1e8, state: 'downloading' }
+  const page = await open()
+  try {
+    await run(page, 4000)
+    const s = await screen(page)
+    assert.equal(s.bar, true, 'the download screen is up')
+    assert.equal(s.facts, 'A fact about the show.', 'its facts are on it')
+    assert.equal(s.mean, true, '"Watch this while you wait" is on it')
+    await release(page)
+    await run(page, 8000)
+    assert.equal((await screen(page)).osc, 0, 'nothing of the wait is still sounding')
+  } finally { await page.close() }
+})
+
+test('the ambience never starts once the picture is moving, even when the first frame was never announced', { skip }, async () => {
+  watch = { torrentId: 9003, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: false }
+  status = { fileProgress: 1, dlspeed: 0, seeds: 9, peers: 2, size: 1e9, state: 'uploading' }
+  const page = await open()
+  try {
+    await run(page, 7000)
+    assert.ok((await screen(page)).osc > 0, 'a wait past six seconds has its ambience')
+    // A WebView that plays without ever saying 'playing': the clock moves, the element is not paused.
+    await page.evaluate(`(() => { window.__hold = false; for (const v of document.querySelectorAll('video')) { let t = 0
+      Object.defineProperty(v, 'paused', { configurable: true, get: () => false })
+      Object.defineProperty(v, 'buffered', { configurable: true, get: () => ({ length: 1, start: () => 0, end: () => 1e4 }) })
+      Object.defineProperty(v, 'currentTime', { configurable: true, get: () => (t += 0.25), set() {} }) } })()`)
+    await run(page, 6000)
+    assert.equal((await screen(page)).osc, 0, 'the moving picture silenced it')
+  } finally { await page.close() }
+})

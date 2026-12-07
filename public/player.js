@@ -127,8 +127,9 @@ function waitAmbience() {
     try {
       const c = audioCtx, t = c.currentTime
       out.gain.cancelScheduledValues(t); out.gain.setValueAtTime(Math.max(0.0001, out.gain.value), t); out.gain.exponentialRampToValueAtTime(0.0001, t + fade)
-      setTimeout(() => { for (const o of oscs) { try { o.stop() } catch { /* already */ } } try { out.disconnect() } catch { /* gone */ } }, fade * 1000 + 200)
-    } catch { /* never started */ }
+    } catch { /* never started, or the ramp was refused: the hard stop below still silences it */ }
+    // Always, whatever the fade did: a ramp that threw used to leave every oscillator running under the episode.
+    setTimeout(() => { for (const o of oscs) { try { o.stop() } catch { /* already */ } } try { out?.disconnect() } catch { /* gone */ } }, fade * 1000 + 200)
   }
   let out = null; const oscs = []
   try {
@@ -393,7 +394,8 @@ export function playView(seriesId, season, label) {
     flixSting()
     // A wait past the sting and the logo gets the soft ambience (see waitAmbience); a quick start never hears it.
     let ambStop = null
-    const ambT = setTimeout(() => { if (alive && !started && !$('.pf-tr.on')) ambStop = waitAmbience() }, 6000)
+    // Never once the picture is moving, however it got going (a WebView that skips 'playing' starts it with `started` unset).
+    const ambT = setTimeout(() => { if (alive && !started && !$('.pf-tr.on') && !(v && isPlaying(v)) && !$('#wait')?.classList.contains('gone')) ambStop = waitAmbience() }, 6000)
     const ambEnd = (fade) => { clearTimeout(ambT); ambStop?.(fade); ambStop = null }
     const INTRO_MS = 4000, introAt = Date.now()
     let holding = false, holdT = null
@@ -496,6 +498,8 @@ export function playView(seriesId, season, label) {
       // Already on its way out: a 'playing' or the watchdog asking again must not cut the window's flight short (they used
       // to settle the layer at once, the moment the show started after the hold). It is settled by the clock when done.
       if (layer.classList.contains('gone') && !layer.classList.contains('settled') && Date.now() - goneAt < EXIT_MS) return
+      ambEnd() // the wait is over, and its sound goes with it: fading out as the logo flies at the camera
+      slowIntro(1) // the streaks back to full speed for the flight
       frameTr?.(settled || isTv)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
       goneAt = Date.now()
@@ -523,6 +527,21 @@ export function playView(seriesId, season, label) {
       // finishes one -- the mark and the black were left up over the picture. So the layer is settled by the clock as well.
       setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, EXIT_MS)
     }
+    /**
+     * The opening slows as the wait goes on: past the first four seconds the streaks of light ease down to about a third of
+     * their speed over the next sixteen, so an episode that takes a while to open holds on a calm logo instead of the
+     * download screen, and the way out (revealWait) is the zoom into the show. Back to full speed as it flies.
+     */
+    let introRate = 1
+    function slowIntro(force) {
+      const x = $('#pintro')
+      if (!x || calmIntro()) return
+      const gone = $('#wait')?.classList.contains('gone'), waited = Date.now() - introAt
+      const rate = force ?? (gone ? 1 : waited < 4000 ? 1 : Math.max(0.35, 1 - (waited - 4000) / 16000 * 0.65))
+      if (Math.abs(rate - introRate) < 0.02) return
+      introRate = rate
+      try { for (const a of x.querySelector('.pi-fx')?.getAnimations({ subtree: true }) ?? []) a.updatePlaybackRate ? a.updatePlaybackRate(rate) : (a.playbackRate = rate) } catch { /* no Web Animations */ }
+    }
     function restoreWait() {
       $('#wait').classList.remove('gone', 'settled', 'tvfade')
       pl.classList.remove('live')
@@ -531,6 +550,9 @@ export function playView(seriesId, season, label) {
     // `playing` event), a picture that is plainly moving takes it down. Cheap -- one read of the clock a second.
     const liveWatch = setInterval(() => {
       if (!alive || !pl.isConnected) { clearInterval(liveWatch); return }
+      // The ambience is only for the wait: an episode under way silences it, by whatever path it started.
+      if (ambStop && (started || (v && isPlaying(v)))) ambEnd()
+      slowIntro()
       const layer = $('#wait')
       if (!layer || !v || layer.classList.contains('settled')) return
       // Already on its way out: let the window finish its flight (revealWait settles the layer when it has).
@@ -1346,7 +1368,7 @@ export function playView(seriesId, season, label) {
      * show's checked trailers, and goes the moment the episode does. With trailers switched off in Profile, or none found, the
      * banner simply stays. The facts card is only shown when there are facts.
      */
-    let wyw = false
+    let wyw = false, factsP = null
     function startWhileYouWait() {
       if (wyw || !$('#pwhile') || !play) return
       wyw = true
@@ -1354,11 +1376,11 @@ export function playView(seriesId, season, label) {
       // The facts card's place is kept from the start (style.css, .p-wait.first), so it fades in where it stands; with no facts
       // to show it is given up instead.
       const none = () => { if (alive && !started) $('#wait')?.classList.add('nofacts') }
-      api(`/api/series/${seriesId}/facts`).then((r) => { if (!alive || started) return; if (r?.facts?.length) showFacts(r); else none() }).catch(none)
+      (factsP ?? api(`/api/series/${seriesId}/facts`)).then((r) => { if (!alive || started) return; if (r?.facts?.length) showFacts(r); else none() }).catch(none)
       if (previewsOn() && navigator.onLine) frameTrailer()
       // Asked now, shown later (offerMeanwhile): with nothing to suggest, its place beside the facts is given up from the
       // start, so the facts card has the width to itself rather than changing size later.
-      meanP = api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
+      meanP ??= api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
       meanP.then((r) => { if (alive && !started && !r?.item) $('#wait')?.classList.add('nomean') })
     }
     function frameTrailer() {
@@ -1441,7 +1463,11 @@ export function playView(seriesId, season, label) {
       // engine can report a finished file below 100% for a moment (a re-check after a restart), and that used to swap the
       // splash for the download screen over an episode that was already here. Only a wait that really goes on -- the file
       // is truly being fetched again -- gets the download screen.
-      if (!play?.firstTime && !fetching && waited < 20000) return
+      // No timer decides it any more: after 20 s an episode that was slow to open (a cold start of its converted sound, a
+      // re-check) was put on the download screen too. Only a file the engine is really fetching again -- downloading, bytes
+      // arriving, well short of whole -- leaves the opening for the download screen. Otherwise the logo stays, slowing
+      // (slowIntro), until the picture starts and it flies into it.
+      if (!play?.firstTime && !fetching && !(/^(downloading|forcedDL)$/.test(s.state ?? '') && s.dlspeed > 0 && frac < 0.95 && waited > 20000)) return
       fetching = true
       const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
       // What the viewer reads: what is happening, then how long. A bar frozen at nothing reads as broken, so until bytes
@@ -1459,7 +1485,8 @@ export function playView(seriesId, season, label) {
       // Said once, in plain words, under the headline: why this takes a moment, and that it only happens the first time.
       const sub = play?.firstTime && frac < 1 ? 'Nobody has watched this one yet, so Flix is fetching it for you. It is kept on the server, so next time it starts right away.' : ''
       if ($('#psub').textContent !== sub) { $('#psub').textContent = sub; $('#psub').hidden = !sub }
-      if (play?.firstTime && frac < 1) startWhileYouWait()
+      // The facts and "Watch this while you wait" are there from the moment the download screen is (asked for in begin).
+      if (frac < 1) { startWhileYouWait(); if (!meanwhileAsked) offerMeanwhile() }
       $('#pnow').hidden = false
       $('#pbar').classList.toggle('wait', frac <= 0)
       $('#pfill').style.width = pct + '%'
@@ -1471,8 +1498,6 @@ export function playView(seriesId, season, label) {
       $('#pstats').textContent = stats.join(' · ')
       $('#pstats').hidden = !detOpen
       $('#cnc').hidden = waited < 20000
-      // A wait of more than a minute (or one that cannot say how long, twenty seconds in): offer something already here.
-      if (!meanwhileAsked && (left > 60 || (!left && frac < 0.999 && waited > 20000))) offerMeanwhile()
     }
     /**
      * "Watch this while you wait": one episode already whole on the box, from another show (a show being watched first). Play
@@ -1510,6 +1535,12 @@ export function playView(seriesId, season, label) {
         play = await api('/api/watch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label, avoid, play: true })
         clog('watch', {}, { ms: Date.now() - askedAt, position: Math.round(Number(play.position) || 0), playQuality: play.quality ?? null, next: play.next?.label ?? null, avoid })
         if (!alive) return
+        // An episode still to fetch: what its download screen shows (the facts, something to watch meanwhile) is asked for
+        // now, so both are on it the moment it comes up rather than arriving seconds later.
+        if (play.firstTime) {
+          factsP = api(`/api/series/${seriesId}/facts`).catch(() => null)
+          meanP = api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
+        }
         // Not dropped here for a first fetch: the server says "first time" whenever it could not confirm the file was whole at
         // that moment (the download engine slow to answer, or re-checking a finished file), and dropping the splash at once
         // put the download screen over an episode that was already here. The file's own progress decides (showWaiting).
