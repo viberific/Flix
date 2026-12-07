@@ -160,16 +160,17 @@ export async function trailerCheck(id: string): Promise<{ playable: boolean; tit
 }
 
 const failedAt = new Map<number, number>()
-const pending = new Set<number>()
+/** Lookups running now, so a second caller waits on the same one rather than being told it is done. */
+const pending = new Map<number, Promise<void>>()
 
 /** Fill in summary, cast and a trailer (TMDB by TVDB id when keyed, else a YouTube search) when we have none or only a stale copy. */
 export function queueDetails(seriesId: number): Promise<void> {
-  if (pending.has(seriesId)) return Promise.resolve()
+  const running = pending.get(seriesId)
+  if (running) return running
   const have = db.prepare('SELECT fetched_at, trailers, v FROM series_details WHERE series_id = ?').get(seriesId) as any
   if (have && have.fetched_at > now() - 14 * 86400 && have.trailers !== null && have.v >= 5) return Promise.resolve()
   if ((failedAt.get(seriesId) ?? 0) > Date.now() - 6 * 3600_000) return Promise.resolve()
-  pending.add(seriesId)
-  return (async () => {
+  const p = (async () => {
     try {
       const t = db.prepare('SELECT series, tvdb_id, imdb_id FROM releases WHERE series_id = ? ORDER BY tvdb_id IS NULL LIMIT 1').get(seriesId) as any
       if (!t) return
@@ -206,8 +207,9 @@ export function queueDetails(seriesId: number): Promise<void> {
       }
       db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, v) VALUES (?,?,?,?,?,?,?,5)').run(seriesId, d?.overview || null, JSON.stringify(cast), trailers[0] ?? null, year, now(), JSON.stringify(trailers))
     } catch (e: any) { failedAt.set(seriesId, Date.now()); console.warn(`[details] series ${seriesId}: ${e.message}`) }
-    finally { pending.delete(seriesId) }
-  })()
+  })().finally(() => { pending.delete(seriesId) }) // always after the set below: a finally never runs synchronously
+  pending.set(seriesId, p)
+  return p
 }
 
 /** Whether a show's trailer lookup is running right now (so "no trailers" may still change in a moment). */

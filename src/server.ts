@@ -395,12 +395,17 @@ app.get('/api/series/:id', auth, async (req) => {
   if (!have || !synced) await sync
   if (!seasonsOf(id)) throw notFound('This show is not available yet')
   queueRating(id) // no-op when its rating and score are recent; otherwise the next visit shows the IMDb score
-  // Two slow things a first visit gives a moment to, AT ONCE and under one 4-second limit (they used to be waited on one
-  // after the other, up to 8 s): reading a season pack's .torrent for its episode list, and the details lookup, so the
-  // trailer is already there. Whatever is not done by then carries on in the background for the next visit.
-  const packs = ensurePackFiles(id)
-  const looking = Promise.all([queueDetails(id), queueEpisodeInfo(id)])
-  await Promise.race([Promise.all([packs, !getDetails(id) || !episodeInfoFor(id).size ? looking : null]), new Promise((r) => setTimeout(r, 4000).unref())])
+  // Reading a season pack's .torrent for its episode list is waited for (under 4 s), because without it a season is one
+  // "Season N" entry. The details and episode-info lookups (TMDB, TVmaze, Wikipedia, YouTube's checks) are NOT: they often
+  // take longer than that, and holding the page for them made every show's first open sit on the placeholder for the
+  // full 4 s. The page is drawn at once with what is known and marked `filling`; it then asks again with ?wait=1, which
+  // waits for the lookups, and redraws in place (see seriesView in app.js).
+  const packs = ensurePackFiles(id, undefined, 10 * 60_000)
+  let looked = false
+  const looking = Promise.all([queueDetails(id), queueEpisodeInfo(id)]).finally(() => { looked = true })
+  const wait = (req.query as any)?.wait === '1'
+  await Promise.race([Promise.all([packs, wait ? looking : null]), new Promise((r) => setTimeout(r, wait ? 15_000 : 4000).unref())])
+  await new Promise((r) => setImmediate(r)) // a lookup with nothing to do has already settled: let its finally run before `looked` is read
   const info = db.prepare(`SELECT ${seriesCols}, MAX(genres) AS genres, MAX(youtube_trailer) AS trailer FROM releases WHERE series_id = ? GROUP BY series_id`).get(id) as any
   if (!info) throw notFound()
   const d = getDetails(id)
@@ -417,6 +422,8 @@ app.get('/api/series/:id', auth, async (req) => {
   const episodes = await withFileProgress(buildEpisodes(id, req.user!.id))
   const cur = currentEpisode(episodes)
   return {
+    // Titles, pictures, the trailer or cast are still being looked up: the page asks again (?wait=1) and redraws.
+    ...(looked || wait ? {} : { filling: true }),
     // The episode this person is on (the one they played last, or the next once it is finished), for Resume.
     current: cur < 0 ? null : { season: episodes[cur].season, label: episodes[cur].label },
     // The soonest of this show's downloads that is leaving and that this person has not finished, for a note on the show page.

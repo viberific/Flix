@@ -96,15 +96,17 @@ async function api(path, body, method, timeoutMs) {
   let p
   if (get && ahead.has(path)) { p = ahead.get(path); ahead.delete(path) } else p = apiFetch(path, body, method, timeoutMs)
   const data = await p
-  if (get && cacheable(path)) {
-    const k = cacheKey(path), text = JSON.stringify(data)
-    if (pageCache.get(k) !== text) {
-      pageChanged.add(path)
-      pageCache.delete(k); pageCache.set(k, text)
-      if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value)
-    }
-  }
+  if (get && cacheable(path)) keepPage(path, data)
   return data
+}
+/** Keep an answer as the one a page is next drawn from; true when it differs from the one kept before. */
+function keepPage(path, data) {
+  const k = cacheKey(path), text = JSON.stringify(data)
+  if (pageCache.get(k) === text) return false
+  pageChanged.add(path)
+  pageCache.delete(k); pageCache.set(k, text)
+  if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value)
+  return true
 }
 async function apiFetch(path, body, method, timeoutMs) {
   const apiT0 = Date.now()
@@ -1010,10 +1012,12 @@ function videoTrailer(host, src, { onReady, onStateChange, onError } = {}) {
   queueMicrotask(() => { if (!dead) onReady?.({ target: api }) })
   return api
 }
-/** Inside the Flix app on a television (its WebView, which hands the page the FlixNative bridge), YouTube's player never
- *  plays a picture at all: what it left over a poster or the billboard was its grey pause mark. There, Flix's own copy of a
- *  trailer is the only one tried. (A TV's browser with no bridge -- and the tests' stand-in for one -- may still use it.) */
-const noYouTube = () => isTv && !!window.FlixNative
+/** Inside the Flix app on a television (its WebView, which hands the page the FlixNative bridge). There every one of the
+ *  show's trailers is tried as Flix's own copy first; YouTube's player is the last resort, after all of them. (It was taken
+ *  away there altogether in 0.3.178, on the belief that it never plays in the WebView -- it does, and with it gone, a box
+ *  that could not get its own copies said "No trailer for this show" for every show.) Nothing of YouTube's player is shown
+ *  until its picture is moving (ytSettled), so a refusal leaves the poster or the still, not its pause mark. */
+const tvApp = () => isTv && !!window.FlixNative
 
 /**
  * Calls `done` once the player has really been playing for most of a second. Even with controls=0, YouTube draws its big
@@ -1163,12 +1167,9 @@ function heroTrailer(hero, seriesId) {
       player = null
       if (!box?.isConnected) return
       const ph = document.createElement('div'); ph.id = 'htp'; box.prepend(ph)
-      // Never YouTube's player on the television: it cannot play there, and sat over the billboard as a grey pause mark.
-      // The show's next trailer, Flix's own copy again, or the still stays.
-      if (noYouTube()) {
-        if (++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events) } else gone()
-        return
-      }
+      // In the TV app the show's next trailer is tried as Flix's own copy first; with none left, YouTube's player, from the first.
+      if (tvApp() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events); return }
+      if (tvApp()) { n = 0; cur = ids[0] }
       viaDirect = false
       try { await ytApi() } catch { return gone() }
       if (!dead && box?.isConnected) youTube()
@@ -1527,9 +1528,8 @@ function tilePreviews() {
     if (!ids?.length) { if (ids) noTrailer.add(id); previewNote('none', id); return quit('No trailer for this show') }
     // The television plays Flix's own copy of the trailer (videoTrailer), never YouTube's player, so YouTube's script is
     // not waited for there.
-    // The television never uses YouTube's player (see toYouTube): with no copy of Flix's own to be had, no trailer.
-    if (noYouTube() && directRefusedNow()) { previewNote('none', id); return quit('No trailer for this show') }
-    const direct = isTv && (!directRefusedNow() || noYouTube())
+    // When the box has refused its own copies three times in a row this visit, YouTube's player straight away (see toYouTube).
+    const direct = isTv && !directRefusedNow()
     if (!direct) { try { await ytApi() } catch { previewNote('script', id); return quit('Couldn’t load the trailer') } }
     if (mine !== seq || !t.isConnected) return
     const poster = $('.poster', t)
@@ -1657,13 +1657,11 @@ function tilePreviews() {
       player = null; last = null; moving = false
       if (!myStage.isConnected) return
       const ph = document.createElement('span'); ph.id = 'pvt'; myStage.prepend(ph)
-      // Never YouTube's player on the television: it cannot play inside the TV's WebView, and what it left on the poster
-      // was its grey pause mark. The show's next trailer (Flix's own copy again), or the card goes back to the poster.
-      if (noYouTube()) {
-        if (playing) return close()
-        if (!directRefusedNow() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), 15000); return }
-        return quit('The trailer wouldn’t start')
-      }
+      if (playing && tvApp()) return close() // it was playing and broke off: the card simply closes
+      // In the TV app the show's next trailer is tried as Flix's own copy first; with none left (or the box refusing them all),
+      // YouTube's player, from the first. It shows nothing until its picture is moving.
+      if (tvApp() && !directRefusedNow() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), 15000); return }
+      if (tvApp()) { n = 0; cur = ids[0] }
       viaDirect = false
       try { await ytApi() } catch { previewNote('script', id); return quit() }
       if (mine === seq && myStage.isConnected) youTube()
@@ -2130,7 +2128,8 @@ async function seriesView(id) {
   // Straight from the player, its last position may still be on its way: give it a moment to land (see saveProgress).
   // Not when drawing the page from its last visit: nothing is asked of the server then.
   if (!fromCache) await progressSettled(3000)
-  const { series, episodes, leavesAt, current: told } = await api('/api/series/' + id)
+  const kept = fromCache
+  const { series, episodes, leavesAt, current: told, filling } = await api('/api/series/' + id)
   const current = freshCurrent(id, told)
   const seasons = new Map()
   for (const e of episodes) { const k = e.season ?? 'x'; if (!seasons.has(k)) seasons.set(k, []); seasons.get(k).push(e) }
@@ -2297,6 +2296,22 @@ async function seriesView(id) {
     let alive = true
     addEventListener('flix-dl', onDl)
     cleanup = () => { alive = false; clearInterval(pollT); removeEventListener('flix-dl', onDl) }
+    // The server drew this before its lookups were done (episode titles and pictures, the trailer, the cast: `filling`),
+    // rather than holding the page for them. Ask once more, waiting for them this time, and redraw the page where it stands.
+    const fillIn = async () => {
+      const token = navToken, here = location.hash
+      let d
+      try { d = await apiFetch(`/api/series/${id}?wait=1`) } catch { return }
+      if (!alive || token !== navToken || location.hash !== here) return
+      const was = pageCache.get(cacheKey('/api/series/' + id))
+      if (!keepPage('/api/series/' + id, d)) return
+      try { const { filling: _, ...w } = JSON.parse(was ?? 'null') ?? {}; if (JSON.stringify(w) === JSON.stringify(d)) return } catch { /* draw it */ } // the lookups found nothing new
+      let render
+      fromCache = true
+      try { render = await seriesView(id) } catch { return } finally { fromCache = false }
+      if (alive && token === navToken && location.hash === here) quietRedraw(render)
+    }
+    if (filling && !kept) fillIn()
     if (episodes.some(goingOf)) pollServer() // something is already arriving: keep its ring filling
     app.querySelectorAll('.pill').forEach((p) => p.onclick = () => {
       cur = p.dataset.k === 'x' ? 'x' : +p.dataset.k
