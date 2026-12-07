@@ -2472,10 +2472,12 @@ html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--t
 .p-mslot { display: none; }
 .p-wait.first:has(> .mark) .p-mslot { display: grid; min-width: 0; }
 .p-mslot .p-mean { margin: 0; width: 100%; height: 100%; box-sizing: border-box; padding: 10px 14px; column-gap: 14px; row-gap: 6px; overflow: hidden;
-  grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; align-items: center; animation: firstUp .7s var(--ease-out) 1.1s backwards; }
+  grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; align-items: center; animation: firstUp .7s var(--ease-out) .7s backwards; }
 .p-mslot .p-mean img { grid-row: 1 / -1; align-self: stretch; height: auto; width: calc((var(--fact-h) - 24px) * 2 / 3); aspect-ratio: auto; object-fit: cover; }
 .p-mslot .p-mean .pm-t { align-self: end; min-width: 0; }
-.p-mslot .p-mean .btn { justify-self: start; align-self: start; padding: 7px 16px; }
+.p-mslot .p-mean .btn { justify-self: start; align-self: start; padding: 4px 12px; gap: 6px; font-size: 13px; border-radius: 999px; }
+.p-mslot .p-mean .btn svg { width: 13px; height: 13px; }
+html.tv .p-mslot .p-mean .btn:focus { transform: none; }
 .p-mslot .p-mean small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A short screen (a television's page, a phone on its side): a smaller logo and tighter gaps. */
 @media (max-height: 620px) {
@@ -2486,7 +2488,6 @@ html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--t
   .p-wait.first:has(> .mark) .p-title b { font-size: 19px; }
   .p-mslot .p-mean { padding: 9px 12px; row-gap: 6px; }
   html.tv .p-mslot .p-mean b { font-size: 15px; } html.tv .p-mslot .p-mean span { font-size: 13px; } html.tv .p-mslot .p-mean small { font-size: 10.5px; }
-  .p-mslot .p-mean .btn { padding: 5px 14px; font-size: 14px; }
 }
 html.tv .p-mslot .p-mean { width: 100%; padding: 10px 12px; }
 html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
