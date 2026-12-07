@@ -1347,14 +1347,17 @@ export function playView(seriesId, season, label) {
      * banner simply stays. The facts card is only shown when there are facts.
      */
     let wyw = false
+    // The facts come first and the suggestion after them: settled when the facts card is in (or there are none to show).
+    let factsIn = () => {}
+    const factsReady = new Promise((ok) => { factsIn = () => ok(Date.now()) })
     function startWhileYouWait() {
       if (wyw || !$('#pwhile') || !play) return
       wyw = true
       $('#wait').classList.add('first')
       // The facts card's place is kept from the start (style.css, .p-wait.first), so it fades in where it stands; with no facts
       // to show it is given up instead.
-      const none = () => { if (alive && !started) $('#wait')?.classList.add('nofacts') }
-      api(`/api/series/${seriesId}/facts`).then((r) => { if (!alive || started) return; if (r?.facts?.length) showFacts(r); else none() }).catch(none)
+      const none = () => { factsIn(); if (alive && !started) $('#wait')?.classList.add('nofacts') }
+      api(`/api/series/${seriesId}/facts`).then((r) => { if (!alive || started) return; if (r?.facts?.length) { showFacts(r); factsIn() } else none() }).catch(none)
       if (previewsOn() && navigator.onLine) frameTrailer()
       // Asked now, shown later (offerMeanwhile): with nothing to suggest, its place beside the facts is given up from the
       // start, so the facts card has the width to itself rather than changing size later.
@@ -1485,6 +1488,11 @@ export function playView(seriesId, season, label) {
       const r = await (meanP ?? api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null))
       const x = r?.item
       if (!x || !alive || started || $('#pmean')) return
+      // After the facts, never before: wait for them (a few seconds at most), then let their card finish coming in.
+      const at = await Promise.race([factsReady, new Promise((ok) => setTimeout(() => ok(0), 6000))])
+      const after = at ? 400 - (Date.now() - at) : 0
+      if (after > 0) await new Promise((ok) => setTimeout(ok, after))
+      if (!alive || started || $('#pmean')) return
       const el = document.createElement('div')
       el.className = 'p-mean'; el.id = 'pmean'
       el.innerHTML = `<img alt="" src="/api/art/${x.seriesId}/poster"><div class="pm-t"><small>Watch this while you wait</small><b>${esc(x.series)}</b><span>${esc(epName(x.label))}${x.title ? ' · ' + esc(x.title) : ''}${x.left ? ` · ${x.left} min left` : ''}</span></div><button class="btn primary" type="button" id="pmgo">${I.play} Play</button>`
