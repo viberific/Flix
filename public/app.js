@@ -1795,6 +1795,41 @@ tilePreviews()
  * the size is worked out from the logo's shape: a wide one comes out wider and shorter, a compact one narrower and taller,
  * and they weigh about the same on screen; the old box stays as a limit. Width and height are set together from the picture's own shape, so nothing is ever stretched.
  */
+/**
+ * Cut away the see-through margin round a title logo, so the size worked out for it (logoSize) is the size of the lettering
+ * and not of a box with the lettering somewhere inside it. Returns true when a cropped copy is on its way (the image then
+ * loads again with it and `again` is not needed), false when there was nothing worth cutting -- a logo with no margin, or
+ * one with no transparency at all.
+ */
+function trimLogo(img, again) {
+  try {
+    const W = img.naturalWidth, H = img.naturalHeight, k = Math.min(1, 1200 / Math.max(W, H)), forShow = img._for
+    const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k))
+    const c = document.createElement('canvas'); c.width = w; c.height = h
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h)
+    const d = g.getImageData(0, 0, w, h).data, on = (x, y) => d[(y * w + x) * 4 + 3] > 12
+    const rowOn = (y) => { for (let x = 0; x < w; x++) if (on(x, y)) return true; return false }
+    const colOn = (x, y0, y1) => { for (let y = y0; y <= y1; y++) if (on(x, y)) return true; return false }
+    let t = 0; while (t < h && !rowOn(t)) t++
+    if (t >= h) return false // nothing drawn at all
+    let b = h - 1; while (b > t && !rowOn(b)) b--
+    let l = 0; while (l < w && !colOn(l, t, b)) l++
+    let r = w - 1; while (r > l && !colOn(r, t, b)) r--
+    const cw = r - l + 1, ch = b - t + 1
+    if (cw >= w * .97 && ch >= h * .97) return false // next to no margin: leave it be
+    const sx = l / k, sy = t / k, sw = cw / k, sh = ch / k
+    const out = document.createElement('canvas'); out.width = Math.round(sw); out.height = Math.round(sh)
+    out.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, out.width, out.height)
+    out.toBlob((blob) => {
+      if (img._for !== forShow) return // the slideshow has moved on to another show's logo
+      if (!blob) { again(); return }
+      if (img._blob) URL.revokeObjectURL(img._blob)
+      img._blob = URL.createObjectURL(blob); img.src = img._blob
+    }, 'image/png')
+    return true
+  } catch { return false } // a picture the page may not read (another site's): shown as it is
+}
+
 function logoSize(img) {
   const r = img.naturalWidth / img.naturalHeight
   if (!(r > 0) || !isFinite(r)) return
@@ -1875,7 +1910,13 @@ function artSlideshow(items, opts = {}) {
     $('.arts-tags', el).innerHTML = (s.tags || []).slice(0, 3).map((w) => `<span>${esc(w)}</span>`).join('<i aria-hidden="true"></i>')
     // Neither the logo nor the name shows until it is known which: a name that is swapped for a logo a moment later is a flicker.
     info.classList.remove('has-logo', 'no-logo')
-    logo.onload = () => { if (logo.naturalWidth > 1) { logoSize(logo); info.classList.add('has-logo') } else info.classList.add('no-logo') }
+    // Trimmed of the empty margin some logos carry first (trimLogo swaps in the cropped picture, which loads again), then sized.
+    logo.onload = () => {
+      if (logo.naturalWidth <= 1) { info.classList.add('no-logo'); return }
+      if (!logo._trimmed) { logo._trimmed = true; if (trimLogo(logo, () => { if (logo._for === s.id) logo.onload() })) return }
+      logoSize(logo); info.classList.add('has-logo')
+    }
+    logo._trimmed = false; logo._for = s.id
     // A name in text: a long one is set smaller rather than running to three or four lines.
     const nm = s.name || '', longest = Math.max(nm.length * .62, ...nm.split(/\s+/).map((w) => w.length))
     $('.arts-t', el).style.fontSize = longest > 13 ? `max(26px, calc(${(13 / longest).toFixed(3)} * clamp(34px, 4.4vw, 84px)))` : ''
