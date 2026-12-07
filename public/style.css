@@ -1134,13 +1134,13 @@ svg.inl { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 .arts-shade { position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(ellipse 70% 60% at 0% 100%, rgba(0,0,0,.78), rgba(0,0,0,.35) 55%, transparent 80%), linear-gradient(to top, rgba(0,0,0,.55), transparent 35%); }
 /* The title: the show's own logo, else its name, with three words about it underneath ("Gritty · Suspenseful · Drama"). */
-.arts-info { position: absolute; left: 6vw; bottom: 9vh; max-width: 44vw; display: grid; justify-items: start; gap: 2.2vh; opacity: 0; transition: opacity 1.2s ease .3s; }
+.arts-info { position: absolute; left: 6vw; bottom: 9vh; max-width: 44vw; display: grid; justify-items: center; gap: 2.2vh; opacity: 0; transition: opacity 1.2s ease .3s; }
 .arts-info.has-logo, .arts-info.no-logo { opacity: 1; }
-.arts-logo { display: none; max-width: min(32vw, 560px); max-height: 17vh; width: auto; height: auto; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 22px rgba(0,0,0,.65)); }
+.arts-logo { display: none; max-width: min(32vw, 560px); max-height: 17vh; width: auto; height: auto; object-fit: contain; object-position: center bottom; filter: drop-shadow(0 4px 22px rgba(0,0,0,.65)); }
 .arts-info.has-logo .arts-logo { display: block; }
-.arts-t { margin: 0; text-align: left; font-family: "Bebas Neue", "Oswald", "Arial Narrow", Impact, system-ui, sans-serif; font-weight: 900; font-size: clamp(34px, 4.4vw, 84px); line-height: .94; letter-spacing: -.01em; text-transform: uppercase; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.75); overflow-wrap: anywhere; }
+.arts-t { margin: 0; text-align: center; font-family: "Bebas Neue", "Oswald", "Arial Narrow", Impact, system-ui, sans-serif; font-weight: 900; font-size: clamp(34px, 4.4vw, 84px); line-height: .94; letter-spacing: -.01em; text-transform: uppercase; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.75); overflow-wrap: anywhere; }
 .arts-info.has-logo .arts-t { display: none; }
-.arts-tags { display: flex; flex-wrap: wrap; align-items: center; gap: .55em; font-size: clamp(15px, 1.35vw, 26px); font-weight: 600; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.8); }
+.arts-tags { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .55em; font-size: clamp(15px, 1.35vw, 26px); font-weight: 600; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.8); }
 .arts-tags:empty { display: none; }
 .arts-tags > i { width: .28em; height: .28em; border-radius: 50%; background: rgba(255,255,255,.75); }
 /* Flix's mark at the bottom right, where a streaming app keeps its own. */
