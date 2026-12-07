@@ -2243,10 +2243,10 @@ html.tv .p-wait .p-bar i::before { display: none; }
   animation: piArrive 1.5s linear .1s both, piDrift 10s linear 1.3s both; }
 /* After the arrival it never comes to rest: a slow drift on toward the viewer (the scale property, apart from the
    arrival's transform), so it slows to a crawl and then speeds away into the window. */
-/* Landed a little smaller than its box (.85), it never stops: it keeps coming on toward the viewer at one slow, steady
+/* Landed smaller than its box (.7), it never stops: it keeps coming on toward the viewer at one slow, steady
    rate, about a quarter bigger by the time the show opens (at half that pace it read as stopped). (It used to head for 2.4x on an easing curve, and was far too big by
    the way out; eased to a stop instead, it looked frozen.) */
-@keyframes piDrift { from { scale: .85; } to { scale: 1.65; } }
+@keyframes piDrift { from { scale: .7; } to { scale: 1.5; } }
 .p-intro .pi-logo::before { content: ""; position: absolute; inset: 1.5%; border-radius: 23%; background: #0d0f15; }
 .p-intro .pi-logo svg { position: relative; width: 100%; height: 100%; display: block; filter: drop-shadow(0 18px 50px rgba(0,0,0,.6)); }
 .p-wait.gone .p-intro .pi-logo { animation: piClear 1.6s linear forwards; }
