@@ -1837,7 +1837,7 @@ function logoSize(img) {
   // Height falls a little faster than the shape widens (r^-0.55, between keeping the height and keeping the area): equal
   // area alone made the widest logos look thin and small beside the rest.
   let h = 13.2 * Math.pow(r, -0.55) * u, w = h * r
-  const k = Math.min(1, (Math.min(innerWidth * .36, 620)) / w, (innerHeight * .2) / h)
+  const k = Math.min(1, (Math.min(innerWidth * .32, 560)) / w, (innerHeight * .17) / h)
   w *= k; h *= k
   img.style.width = Math.round(w) + 'px'; img.style.height = Math.round(h) + 'px'
 }

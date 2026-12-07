@@ -1136,7 +1136,7 @@ svg.inl { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 /* The title: the show's own logo, else its name, with three words about it underneath ("Gritty · Suspenseful · Drama"). */
 .arts-info { position: absolute; left: 6vw; bottom: 9vh; max-width: 44vw; display: grid; justify-items: start; gap: 2.2vh; opacity: 0; transition: opacity 1.2s ease .3s; }
 .arts-info.has-logo, .arts-info.no-logo { opacity: 1; }
-.arts-logo { display: none; max-width: min(36vw, 620px); max-height: 22vh; width: auto; height: auto; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 22px rgba(0,0,0,.65)); }
+.arts-logo { display: none; max-width: min(32vw, 560px); max-height: 17vh; width: auto; height: auto; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 22px rgba(0,0,0,.65)); }
 .arts-info.has-logo .arts-logo { display: block; }
 .arts-t { margin: 0; text-align: left; font-family: "Bebas Neue", "Oswald", "Arial Narrow", Impact, system-ui, sans-serif; font-weight: 900; font-size: clamp(34px, 4.4vw, 84px); line-height: .94; letter-spacing: -.01em; text-transform: uppercase; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.75); overflow-wrap: anywhere; }
 .arts-info.has-logo .arts-t { display: none; }
