@@ -1675,10 +1675,11 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 /* The tracer is drawn by ROTATING a real element, not by animating a registered custom property through a conic-gradient.
    A --pv-t angle animation repaints the whole ring every frame, which a television's WebView cannot keep up with (it
    stutters or drops it outright); a rotate() on its own layer is composited by the GPU and runs at the panel's rate.
-   The ring is drawn far larger than the poster and rotated about its own centre, so the bright band sweeps the edge. */
-.pv-glow > b { position: absolute; inset: -4px; border-radius: calc(var(--radius) + 4px); padding: 4px; pointer-events: none; overflow: hidden;
+   The ring is drawn far larger than the poster and rotated about its own centre, so the bright band sweeps the edge.
+   The band is 16px wide (6px outside the poster, 10px over its edge): at 4px it read as a hairline. */
+.pv-glow > b { position: absolute; inset: -6px; border-radius: calc(var(--radius) + 6px); padding: 16px; pointer-events: none; overflow: hidden;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  filter: drop-shadow(0 0 5px var(--accent)) drop-shadow(0 0 12px var(--accent-2));
+  filter: drop-shadow(0 0 8px var(--accent)) drop-shadow(0 0 18px var(--accent-2));
   animation: pvTrace var(--pv-rest, 2s) cubic-bezier(.45,.05,.55,.95) forwards; will-change: opacity; }
 /* Two comets, opposite each other, in one square twice the poster's diagonal so the corners are always covered. */
 .pv-glow > b::before { content: ""; position: absolute; left: 50%; top: 50%; width: 220%; aspect-ratio: 1; margin: -110% 0 0 -110%;
