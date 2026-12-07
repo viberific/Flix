@@ -1283,8 +1283,11 @@ function tilePreviews() {
   const noTrailer = new Set()
   /** Where the page was when the hold began: the trailer is put away if the page really scrolls away from it. */
   let scrollAt = 0
-  /** The box said it cannot hand the TV a trailer of its own (no yt-dlp, or YouTube refused it): YouTube's player for the rest of this visit. */
-  let directRefused = false
+  // The box could not hand over its own copy of a trailer: a <video> reports every refusal (one video YouTube will not give,
+  // as much as no yt-dlp at all) as the same error 4, so one is not taken to mean all. Three in a row are, for this visit;
+  // any trailer that plays clears the count.
+  let directFails = 0
+  const directRefusedNow = () => directFails >= 3
   /** Shows the box has been asked to get a trailer ready for (the TV only; see /api/trailer/:id/prep). */
   const prepped = new Set()
   /** How long the picture takes to go before the card snaps back: a beat, so the video is never seen squeezed. */
@@ -1411,7 +1414,7 @@ function tilePreviews() {
     // On the television, a show the highlight rests on has its trailer fetched ahead by the box, so a hold plays at once.
     if (isTv) prepT = setTimeout(() => {
       const id = idOf(t)
-      if (document.activeElement !== t || !id || prepped.has(id) || directRefused || noTrailer.has(id) || !onHome() || blocked()) return
+      if (document.activeElement !== t || !id || prepped.has(id) || directRefusedNow() || noTrailer.has(id) || !onHome() || blocked()) return
       prepped.add(id); api(`/api/trailer/${id}/prep`).catch(() => {})
     }, 600)
   })
@@ -1515,8 +1518,8 @@ function tilePreviews() {
     // The television plays Flix's own copy of the trailer (videoTrailer), never YouTube's player, so YouTube's script is
     // not waited for there.
     // The television never uses YouTube's player (see toYouTube): with no copy of Flix's own to be had, no trailer.
-    if (noYouTube() && directRefused) { previewNote('none', id); return quit('No trailer for this show') }
-    const direct = isTv && (!directRefused || noYouTube())
+    if (noYouTube() && directRefusedNow()) { previewNote('none', id); return quit('No trailer for this show') }
+    const direct = isTv && (!directRefusedNow() || noYouTube())
     if (!direct) { try { await ytApi() } catch { previewNote('script', id); return quit('Couldn’t load the trailer') } }
     if (mine !== seq || !t.isConnected) return
     const poster = $('.poster', t)
@@ -1620,7 +1623,7 @@ function tilePreviews() {
         last = e.data
         if (mine !== seq) return
         if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
-        if (e.data === 1) { moving = true; clearTimeout(directWait); if (viaDirect) previewNote('direct-ok', id); growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live, viaDirect ? 0.2 : 0.8) }
+        if (e.data === 1) { moving = true; clearTimeout(directWait); if (viaDirect) { previewNote('direct-ok', id); directFails = 0 } growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live, viaDirect ? 0.2 : 0.8) }
         else if (e.data === 0) { if (playing) again(); else close() }
         else if (e.data === 2 && playing) close()
       },
@@ -1638,7 +1641,7 @@ function tilePreviews() {
       if (!viaDirect || mine !== seq) return
       clearTimeout(directWait)
       previewNote('direct-fail', id, { reason: String(why).slice(0, 60) })
-      if (why === 'video:4') directRefused = true // the box has no yt-dlp, or YouTube will not hand it over: stop asking this visit
+      if (why === 'video:4') directFails++ // this one would not come; three in a row and the box is not asked again this visit
       sound?.cancel(); sound = null
       try { player?.destroy?.() } catch { /* gone */ }
       player = null; last = null; moving = false
@@ -1648,7 +1651,7 @@ function tilePreviews() {
       // was its grey pause mark. The show's next trailer (Flix's own copy again), or the card goes back to the poster.
       if (noYouTube()) {
         if (playing) return close()
-        if (why !== 'video:4' && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), 15000); return }
+        if (!directRefusedNow() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), 15000); return }
         return quit('The trailer wouldn’t start')
       }
       viaDirect = false

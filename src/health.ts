@@ -6,6 +6,7 @@ import { db, now } from './db.ts'
 import { btnState } from './btn/client.ts'
 import { qb } from './qb.ts'
 import { unsyncedCount } from './seasons.ts'
+import { keptCount, trailerState } from './ytdirect.ts'
 
 /** banner: false keeps an issue out of the strip every page shows -- it is listed under Settings only. */
 export interface Issue { level: 'bad' | 'warn' | 'info'; title: string; detail: string; link?: string; banner?: boolean; free?: number; total?: number }
@@ -114,6 +115,36 @@ export async function health(): Promise<Issue[]> {
   if (!config.tmdb.apiKey) out.push({ level: 'info', title: 'Ratings and Trending need a TMDB key', detail: 'Add a free TMDB key under Settings so kids’ accounts hide unsuitable shows automatically and the home screen can show a Trending row.', link: '#/admin/settings' })
   const left = unsyncedCount()
   if (config.btn.apiKey && left > 0) out.push({ level: 'info', title: 'Still building the library', detail: `${left} show${left === 1 ? '' : 's'} left to check with BTN. The home page fills in as they finish.` })
+  const tr = trailerIssue()
+  if (tr) out.push(tr)
   if (!lastBackup() && (process.env.DB_PATH ?? '') !== ':memory:') out.push({ level: 'warn', title: 'No backup yet', detail: 'Accounts and watch history are backed up once a day; the first one is made shortly after start.' })
   return out
+}
+
+/**
+ * The TV app plays trailers from copies the server fetches with yt-dlp (ytdirect.ts); the TV itself can only tell that one
+ * did not play. When the server has been failing to get them, this says why, in plain words, under Settings only.
+ */
+export function trailerIssue(): Issue | null {
+  const t = trailerState, kept = keptCount()
+  const title = 'The TV can’t get trailers'
+  if (t.installError && !t.resolved) {
+    return { level: 'warn', banner: false, title, detail: `The TV app plays trailers from copies this server downloads with a small tool called yt-dlp, and it can’t be set up: ${t.installError}. Until it can, trailers on the TV show the poster instead. Phones and browsers are not affected.` }
+  }
+  // A few failures in a row with no success since: something is wrong for every trailer, not just one video.
+  if (t.failsInARow < 3 || !t.lastFail) return null
+  const m = t.lastFail.message
+  const why = /not a bot|sign in to confirm|confirm you.re not/i.test(m)
+    ? 'YouTube is asking this server to prove it is not a bot, so it won’t hand trailers over. That usually clears by itself after a while; it lasts longer on a VPN or a shared address.'
+    : /HTTP Error 429|too many requests/i.test(m) ? 'YouTube says this server has asked too often and is making it wait.'
+    : /took longer than 45 seconds/.test(m) ? 'yt-dlp is taking too long to answer (over 45 seconds), so each attempt is given up. The server may be very busy, or its connection to YouTube slow.'
+    : /would not start/.test(m) ? `yt-dlp could not be started on this server (${m}).`
+    : /Video unavailable|private video|removed/i.test(m) ? 'YouTube says the trailers asked for recently are unavailable.'
+    : `yt-dlp says: “${m}”`
+  const when = t.lastOkAt ? ` The last trailer it got was ${ago(t.lastOkAt)}.` : ' It has not managed to get one since the server started.'
+  return { level: 'warn', banner: false, title, detail: `${t.failsInARow} trailers in a row could not be fetched for the TV. ${why}${when} ${kept} trailer${kept === 1 ? ' is' : 's are'} already kept on the server and still play.` }
+}
+function ago(at: number): string {
+  const m = Math.round((Date.now() - at) / 60000)
+  return m < 2 ? 'just now' : m < 120 ? `${m} minutes ago` : `${Math.round(m / 60)} hours ago`
 }

@@ -30,6 +30,26 @@ function assetName(): string | null {
   return null
 }
 
+/**
+ * How getting the TV's trailers is going, for Settings > Health: the TV only ever sees "it didn't play", so the reason
+ * (yt-dlp could not be downloaded, YouTube refused this server, a link that would not download) is kept here.
+ */
+export const trailerState = {
+  installError: null as string | null,
+  resolved: 0, failedRuns: 0, failsInARow: 0,
+  lastFail: null as { videoId: string; message: string; at: number } | null,
+  lastOkAt: 0,
+  keepError: null as { videoId: string; message: string; at: number } | null,
+}
+const noteFail = (videoId: string, message: string) => {
+  trailerState.failedRuns++; trailerState.failsInARow++
+  trailerState.lastFail = { videoId, message: message.slice(0, 300), at: Date.now() }
+}
+/** How many trailers are kept on the box. */
+export function keptCount(): number {
+  try { return readdirSync(join(config.dataDir, 'trailers')).filter((f) => f.endsWith('.mp4') && !f.endsWith('.level.mp4')).length } catch { return 0 }
+}
+
 let installing: Promise<string | null> | null = null
 let installFailedAt = 0
 /** The path of a working yt-dlp, fetching (or refreshing) it first when needed. null: none can be had right now. */
@@ -42,7 +62,7 @@ export function ytDlp(): Promise<string | null> {
   if (Date.now() - installFailedAt < 3600_000) return Promise.resolve(existsSync(BIN) ? BIN : null)
   installing = (async () => {
     const name = assetName()
-    if (!name) return null
+    if (!name) { trailerState.installError = `no yt-dlp build for ${process.platform}/${process.arch}`; return null }
     try {
       const res = await fetch(RELEASE + name, { signal: AbortSignal.timeout(120_000), redirect: 'follow' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -53,10 +73,12 @@ export function ytDlp(): Promise<string | null> {
       chmodSync(BIN + '.new', 0o755)
       renameSync(BIN + '.new', BIN)
       console.log(`[trailer] yt-dlp fetched (${name}, ${(buf.length / 1e6).toFixed(1)} MB)`)
+      trailerState.installError = null
       return BIN
     } catch (e: any) {
       installFailedAt = Date.now()
       console.warn(`[trailer] could not fetch yt-dlp: ${e.message}`)
+      trailerState.installError = `could not download yt-dlp from GitHub: ${e.message}`
       return existsSync(BIN) ? BIN : null
     } finally { installing = null }
   })()
@@ -84,18 +106,25 @@ function resolveWith(bin: string, videoId: string): Promise<Direct | null> {
     p.stdout.on('data', (d) => { if (out.length < 8_000_000) out += d })
     p.stderr.on('data', (d) => { if (err.length < 4000) err += d })
     const kill = setTimeout(() => p.kill('SIGKILL'), 45_000)
-    p.on('error', () => { clearTimeout(kill); done(null) })
+    p.on('error', (e) => { clearTimeout(kill); noteFail(videoId, `yt-dlp would not start: ${e.message}`); done(null) })
     p.on('close', (code) => {
       clearTimeout(kill)
-      if (code !== 0) { console.warn(`[trailer] yt-dlp ${videoId}: exit ${code}: ${err.trim().split('\n').pop()?.slice(0, 300)}`); return done(null) }
+      if (code !== 0) {
+        // The line that says why, not the last one (often a hint about --verbose).
+        const lines = err.trim().split('\n'), why = (lines.find((l) => /^ERROR:/.test(l)) ?? lines.pop() ?? '').slice(0, 300)
+        console.warn(`[trailer] yt-dlp ${videoId}: exit ${code}: ${why}`)
+        noteFail(videoId, code === null ? 'yt-dlp took longer than 45 seconds' : why || `yt-dlp exit ${code}`)
+        return done(null)
+      }
       try {
         const j = JSON.parse(out)
         const f = j.requested_downloads?.[0] ?? j
         const url: string | undefined = f.url
-        if (!url || !/^https:\/\//.test(url)) return done(null)
+        if (!url || !/^https:\/\//.test(url)) { noteFail(videoId, 'yt-dlp found no single MP4 with picture and sound'); return done(null) }
+        trailerState.resolved++; trailerState.failsInARow = 0; trailerState.lastOkAt = Date.now()
         const exp = Number(new URL(url).searchParams.get('expire')) * 1000
         done({ url, headers: f.http_headers ?? j.http_headers ?? {}, type: f.ext === 'webm' ? 'video/webm' : 'video/mp4', expires: Number.isFinite(exp) && exp > 0 ? exp - 10 * 60_000 : Date.now() + 3 * 3600_000 })
-      } catch { done(null) }
+      } catch { noteFail(videoId, 'yt-dlp gave an answer that could not be read'); done(null) }
     })
   })
 }
@@ -211,7 +240,11 @@ export function keepTrailer(videoId: string): Promise<void> {
   const job = (saveChain = saveChain.catch(() => {}).then(async () => {
     if (keptTrailer(videoId)) return
     mkdirSync(TRAILER_DIR, { recursive: true })
-    const head = await trailerHead(videoId)
+    let head
+    try { head = await trailerHead(videoId) } catch (e: any) {
+      trailerState.keepError = { videoId, message: String(e?.message ?? e).slice(0, 300), at: Date.now() }
+      throw e
+    }
     if (head.total > 200 * 1024 * 1024) return // not a trailer
     const part = fileOf(videoId) + '.part'
     const out = createWriteStream(part)
@@ -233,6 +266,7 @@ export function keepTrailer(videoId: string): Promise<void> {
     } catch (e: any) {
       out.destroy(); rmSync(part, { force: true })
       console.warn(`[trailer] could not keep ${videoId}: ${e?.message ?? e}`)
+      trailerState.keepError = { videoId, message: String(e?.message ?? e).slice(0, 300), at: Date.now() }
     }
   })).finally(() => saving.delete(videoId)) as Promise<void>
   saving.set(videoId, job)
