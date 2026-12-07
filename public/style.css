@@ -2502,3 +2502,9 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
   .p-mslot .p-mean .btn { align-self: center; }
 }
 @media (prefers-reduced-motion: reduce) { .p-wait.first:has(> .mark) .p-glass, .p-mslot .p-mean { animation: none; } .p-wait.first:has(> .mark) .p-frame, .p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-bar, .p-wait.first:has(> .mark) .p-eta { animation: none; } }
+
+/* The trailer's own <video> (videoTrailer) is a picture, not a player: no media controls of the browser's, whatever it
+   would draw on a tap or before the first frame. */
+video.pv-vid { pointer-events: none; }
+video.pv-vid::-webkit-media-controls, video.pv-vid::-webkit-media-controls-enclosure, video.pv-vid::-webkit-media-controls-overlay-play-button,
+video.pv-vid::-webkit-media-controls-start-playback-button { display: none !important; -webkit-appearance: none; }

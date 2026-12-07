@@ -978,6 +978,11 @@ function videoTrailer(host, src, { onReady, onStateChange, onError } = {}) {
   v.muted = true; v.defaultMuted = true; v.playsInline = true; v.autoplay = true; v.preload = 'auto'
   v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('tabindex', '-1'); v.setAttribute('aria-hidden', 'true')
   v.disablePictureInPicture = true
+  // Nothing of a player on it, ever: Android's WebView draws its own big grey play mark over a <video> that has no picture
+  // yet (no poster), and that showed in the poster's frame until the trailer started. A see-through poster takes its place,
+  // and the browser's own buttons (download, full screen, remote playback) are switched off.
+  v.poster = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+  v.setAttribute('controlslist', 'nodownload nofullscreen noremoteplayback'); v.disableRemotePlayback = true
   let state = -1, dead = false
   const api = {
     getPlayerState: () => state,
