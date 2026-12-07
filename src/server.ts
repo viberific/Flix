@@ -53,7 +53,7 @@ import { trimPlan, trimPack } from './packtrim.ts'
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
 import { detailsPending, getDetails, queueDetails, warmDetails } from './details.ts'
-import { directTrailer, keepTrailer, keptTrailer, trailerBytes, trailerHead, ytDlp } from './ytdirect.ts'
+import { directTrailer, downloadTrailer, keepTrailer, keptTrailer, trailerBytes, trailerHead, ytDlp } from './ytdirect.ts'
 import { Readable } from 'node:stream'
 import { factsFor } from './facts.ts'
 
@@ -706,7 +706,14 @@ app.get('/api/trailer/:id/video', auth, async (req, reply) => {
   const ac = new AbortController()
   req.raw.on('close', () => ac.abort())
   let head
-  try { head = await trailerHead(v, ac.signal) } catch { return reply.code(502).send({ error: 'no direct trailer' }) }
+  try { head = await trailerHead(v, ac.signal) } catch {
+    // No file to pass through: yt-dlp fetches the trailer whole itself (joining picture and sound if it has to), and it is
+    // played from the box. The TV waits for it with "Loading trailer…" up.
+    if (ac.signal.aborted) return reply.code(502).send({ error: 'no direct trailer' })
+    const k = (await downloadTrailer(v)) ? keptTrailer(v) : null
+    if (k && !ac.signal.aborted) return send(k.size, 'video/mp4', (a, b) => createReadStream(k.path, { start: a, end: b }))
+    return reply.code(502).send({ error: 'no direct trailer' })
+  }
   void keepTrailer(v).catch(() => {})
   return send(head.total, head.type, (a, b) => trailerBytes(v, a, b, head.first, ac.signal).on('error', () => {}))
 })
@@ -716,9 +723,10 @@ app.get('/api/trailer/:id/prep', auth, async (req, reply) => {
   const id = Number((req.params as any).id)
   if (!canViewSeries(req.user, id)) return reply.code(404).send({ error: 'no trailer' })
   const first = getDetails(id)?.trailers?.[0]
-  if (first) void directTrailer(first).then((d) => { if (d) return keepTrailer(first) }).catch(() => null)
+  // Kept on the box: passed through from YouTube, or else downloaded by yt-dlp itself (keepTrailer tries both).
+  if (first) void keepTrailer(first).catch(() => null)
   // Not looked up yet: look it up, then get its video ready, both in the background.
-  else void queueDetails(id).then(async () => { const v = getDetails(id)?.trailers?.[0]; if (v && await directTrailer(v)) return keepTrailer(v) }).catch(() => null)
+  else void queueDetails(id).then(async () => { const v = getDetails(id)?.trailers?.[0]; if (v) return keepTrailer(v) }).catch(() => null)
   return { ok: !!first }
 })
 

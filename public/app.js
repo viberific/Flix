@@ -1242,8 +1242,16 @@ const PREVIEW_PREP_MS = 200
 const PREVIEW_HINT_MS = 3000
 /** A player that has shown no moving picture by now is not going to: the card puts its light out and stays a poster. */
 const PREVIEW_GIVE_UP_MS = 10000
-/** How long the card takes to spring open to 16:9 (the width transition in style.css, .5s): the picture is shown once it has. */
-const PREVIEW_GROW_MS = 500
+/** How long the TV waits for the box's own copy of a trailer before trying the next. The first time a trailer is asked for,
+    the box has yt-dlp work out (and sometimes download whole) where YouTube keeps it, which on a small box takes longer
+    than the 15 s this used to be: the TV gave up on it, started the next one alongside, and played neither. */
+const DIRECT_WAIT_MS = 35000
+/** After three refusals in a row the box's copies are left alone for this long, then asked for again. */
+const DIRECT_RETRY_MS = 5 * 60_000
+/** How long the card takes to open out to 16:9 in its row (the picture is shown once it has), and to close back. */
+const PREVIEW_GROW_MS = 460
+const PREVIEW_SHUT_MS = 320
+const PV_OPEN_EASE = 'cubic-bezier(.22,.8,.24,1)', PV_SHUT_EASE = 'cubic-bezier(.45,0,.25,1)'
 /** The trailer goes back to its start this close to its end, before YouTube can draw its replay mark or end screen over it. */
 const PREVIEW_END_TRIM_S = 1.2
 /** Puts away a trailer a hold opened, if there is one (Android's Back, see pageBack); true when it did. Set by tilePreviews. */
@@ -1252,18 +1260,67 @@ let previewBack = () => false
 const onHome = () => !location.hash || /^#\/?(\?|$)/.test(location.hash)
 /**
  * The grown card is wider than the poster it was, so at the right-hand end of a row its far edge is past what the row shows.
- * Bring the row round to it once, after the width has finished growing -- never on a frame, and instantly on a television,
- * where a smooth scroll under the remote's own movement reads as a stutter.
+ * The row is brought round to it at once, inside the same change as the width (flipRow), so the slide that follows carries
+ * the row round too, instead of the row jumping once the card has finished opening.
  */
-function revealGrown(t) {
-  const row = t.closest?.('.row-scroll')
+function bringIn(card) {
+  const row = card.closest?.('.row-scroll')
   if (!row) return
-  setTimeout(() => {
-    if (!t.isConnected || !t.classList.contains('pv-grow')) return
-    const r = row.getBoundingClientRect(), b = t.getBoundingClientRect(), pad = 48 // clear of the row's right-hand arrow
-    const dx = b.right > r.right - pad ? b.right - r.right + pad : b.left < r.left + pad ? b.left - r.left - pad : 0
-    if (dx) row.scrollBy({ left: dx, behavior: isTv || rmq.matches ? 'instant' : 'smooth' })
-  }, PREVIEW_GROW_MS + 40)
+  const r = row.getBoundingClientRect(), b = card.getBoundingClientRect(), pad = 48 // clear of the row's right-hand arrow
+  const dx = b.right > r.right - pad ? b.right - r.right + pad : b.left < r.left + pad ? b.left - r.left - pad : 0
+  if (dx) row.scrollTo({ left: row.scrollLeft + dx, behavior: 'instant' })
+}
+/**
+ * A card opening out (or closing back) in its row, smoothly on a television. Its width used to be animated, which lays the
+ * whole row out again on every frame -- more than a TV's WebView can do while a trailer is loading, so it stuttered (and on
+ * the TV a focus rule's own `transition` replaced the width's, so the card jumped to its new size in one frame and the row
+ * jumped after it). Instead every card in the row is measured where it is on screen, `change` is made in one go (one
+ * layout), each is measured again, and those that moved are slid from where they were to where they now are by a
+ * transform, which the compositor runs by itself whatever the page is busy with. A slide still running is taken over
+ * from where it has got to.
+ */
+function flipRow(box, change, ms, easing) {
+  const kids = box.parentElement ? [...box.parentElement.children] : [box]
+  const before = kids.map((k) => k.getBoundingClientRect())
+  for (const k of kids) { k._pvFlip?.cancel(); k._pvFlip = null }
+  change()
+  if (!ms || rmq.matches) return
+  const far = innerWidth * 2
+  kids.forEach((k, i) => {
+    const a = before[i], b = k.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return
+    if ((a.right < -far || a.left > far) && (b.right < -far || b.left > far)) return // nowhere near the screen either way
+    try { k._pvFlip = k.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }], { duration: ms, easing }) } catch { /* no animations here */ }
+  })
+}
+/**
+ * How much of the trailer's stage is open, as a window sliding over it: `hide` px of its right-hand end are out of sight.
+ * The stage (which clips) is slid left by that much and its pane, holding the picture, slid back right by exactly as much,
+ * so the picture stands still and only the stage's right-hand edge, rounded corners and all, moves. Both are transforms.
+ */
+const pvHidden = (stage) => { try { return -(new DOMMatrix(getComputedStyle(stage).transform).m41 || 0) } catch { return 0 } }
+function pvWindow(stage, from, to, ms, easing) {
+  const pane = stage?.querySelector?.('.pv-pane')
+  if (!pane) return
+  stage._pvWin?.forEach((a) => a.cancel())
+  stage._pvWin = null
+  if (rmq.matches || !ms) { if (to > 0) stage.style.visibility = 'hidden'; return }
+  const o = { duration: ms, easing, fill: 'forwards' }
+  try {
+    stage._pvWin = [stage.animate([{ transform: `translateX(${-from}px)` }, { transform: `translateX(${-to}px)` }], o),
+      pane.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], o)]
+  } catch { if (to > 0) stage.style.visibility = 'hidden' }
+}
+/** Calls `fn` once animation `a` has finished (not if it was cancelled: whatever cancelled it has taken over), or after `ms`. */
+const pvAfter = (a, ms, fn) => { if (a?.finished) a.finished.then(fn, () => {}); else setTimeout(fn, ms) }
+/** An opacity fade that starts from wherever the element is now (a fade still running is taken over). */
+function pvFade(el, to, ms, easing, delay = 0) {
+  if (!el) return
+  const from = parseFloat(getComputedStyle(el).opacity)
+  el._pvFade?.cancel(); el._pvFade = null
+  if (rmq.matches || !ms) { el.style.opacity = String(to); return }
+  el.style.opacity = String(to)
+  try { el._pvFade = el.animate([{ opacity: Number.isFinite(from) ? from : 1 - to }, { opacity: to }], { duration: ms, delay, easing, fill: 'backwards' }) } catch { /* shown as it ends */ }
 }
 /** On a phone the trailer does not grow inside its row: a 357 px card in a grid of 134 px posters wrapped onto a line of its
     own (or past the screen's edge), so it lifts out instead and plays in a card centred on the screen. */
@@ -1289,10 +1346,17 @@ function tilePreviews() {
   /** Where the page was when the hold began: the trailer is put away if the page really scrolls away from it. */
   let scrollAt = 0
   // The box could not hand over its own copy of a trailer: a <video> reports every refusal (one video YouTube will not give,
-  // as much as no yt-dlp at all) as the same error 4, so one is not taken to mean all. Three in a row are, for this visit;
-  // any trailer that plays clears the count.
-  let directFails = 0
-  const directRefusedNow = () => directFails >= 3
+  // as much as no yt-dlp at all) as the same error 4, so one is not taken to mean all. Three in a row are; any trailer that
+  // plays clears the count.
+  // Only for a while, though: the TV app stays open for days, and three refusals used to switch the box's copies off for the
+  // rest of that -- every trailer after went to YouTube's player, which does not play in the TV's WebView, so no trailer
+  // played on the TV again until the app was restarted. After five minutes the box is asked again.
+  let directFails = 0, directOffAt = 0
+  const directRefusedNow = () => {
+    if (directFails < 3) return false
+    if (Date.now() - directOffAt > DIRECT_RETRY_MS) { directFails = 0; return false }
+    return true
+  }
   /** Shows the box has been asked to get a trailer ready for (the TV only; see /api/trailer/:id/prep). */
   const prepped = new Set()
   /** How long the picture takes to go before the card snaps back: a beat, so the video is never seen squeezed. */
@@ -1308,7 +1372,7 @@ function tilePreviews() {
     const at = parseFloat(getComputedStyle(p).scale) || 1
     a.cancel(); anim(p, [{ scale: at }, { scale: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.9,.3,1.25)' })
   }
-  const pop = (t) => { t._pvSink?.cancel(); t._pvSink = null; anim($('.poster', t), [{ scale: 0.93 }, { scale: 1.08, offset: 0.38 }, { scale: 0.985, offset: 0.72 }, { scale: 1 }], { duration: 620, easing: 'cubic-bezier(.2,.7,.3,1)' }) }
+  const pop = (t) => { t._pvSink?.cancel(); t._pvSink = null; t._pvPop = anim($('.poster', t), [{ scale: 0.93 }, { scale: 1.08, offset: 0.38 }, { scale: 0.985, offset: 0.72 }, { scale: 1 }], { duration: 620, easing: 'cubic-bezier(.2,.7,.3,1)' }) }
   const land = (t) => anim($('.poster', t), [{ scale: 1 }, { scale: 0.95, offset: 0.4 }, { scale: 1.015, offset: 0.75 }, { scale: 1 }], { duration: 420, easing: 'ease-out' })
   /** Back to the poster: the poster comes back over the picture, the sound eases out, and the card snaps shut; the player is
       torn down once it is unseen and silent. */
@@ -1333,7 +1397,12 @@ function tilePreviews() {
       oldStage.classList.add('pv-gone')
       if (wasLive) oldSound?.down(TRAILER_SOUND_OUT_MS); else oldSound?.cancel()
       oldStage._wrap?.classList.add('pv-gone')
-      setTimeout(() => { oldSound?.cancel(); try { oldPlayer?.destroy?.() } catch { /* already gone */ } (oldStage._wrap ?? oldStage).remove() }, TRAILER_SOUND_OUT_MS + 80)
+      let gone = false
+      const tearDown = () => { if (gone) return; gone = true; oldSound?.cancel(); try { oldPlayer?.destroy?.() } catch { /* already gone */ } (oldStage._wrap ?? oldStage).remove() }
+      // A card closing back in its row keeps its stage until it has closed over it: shrink lets go of it when its slide has
+      // really finished (a timer can run out before an animation the page was too busy to start), this is only the backstop.
+      if (tile?.classList.contains('pv-grow') && !oldStage._wrap) { oldStage._pvTearDown = tearDown; setTimeout(tearDown, 2500) }
+      else setTimeout(tearDown, TRAILER_SOUND_OUT_MS + 80)
     } else try { oldPlayer?.destroy?.() } catch { /* already gone */ }
     if (playing) { playing = false; trailerStopped() }
     stepAside(false)
@@ -1342,32 +1411,117 @@ function tilePreviews() {
     if (!t) return
     unsink(t)
     clearTimeout(t._pvShrink)
-    if (t.classList.contains('pv-grow')) t._pvShrink = setTimeout(() => shrink(t), wasLive ? PREVIEW_OUT_MS : 0)
+    if (t.classList.contains('pv-grow')) t._pvShrink = setTimeout(() => shrink(t, oldStage), wasLive ? PREVIEW_OUT_MS : 0)
     else if (oldStage?._wrap) setTimeout(() => land(t), 200) // the lifted card snaps back into its poster, and it lands
   }
-  /** The card springs open to 16:9 where it stands; the tiles beside it move aside and the row keeps its height. */
+  /** The Queue sizes its own card, not the tile inside it, so that is the box that changes width. */
+  const boxOf = (t) => (t.parentElement?.classList.contains('qcard') ? t.parentElement : t)
+  /**
+   * A copy of the poster as it was (its picture, and what is printed on it), lying over the left-hand end of the opened card:
+   * it fades away as the card opens and back as it closes, so the poster turns into the trailer's still rather than being
+   * swapped for it. It wears the poster's own shadow and ring.
+   */
+  const ghostOf = (t, poster, w, h) => {
+    let g = t._pvGhost
+    if (!g) {
+      g = document.createElement('span'); g.className = 'pv-ghost'; g.setAttribute('aria-hidden', 'true')
+      const img = $('img', poster), src = img && img.classList.contains('in') ? img.currentSrc || img.src : ''
+      const bg = getComputedStyle(poster).backgroundImage
+      g.style.backgroundImage = [src ? `url("${String(src).replace(/"/g, '%22')}")` : '', bg && bg !== 'none' ? bg : ''].filter(Boolean).join(', ')
+      for (const c of poster.children) if (!c.matches('img, .pv-stage, .pv-glow, .pv-hint, .pv-ring, .pv-ghost')) g.append(c.cloneNode(true))
+      t._pvGhost = g
+    }
+    g.style.width = w + 'px'; g.style.height = h + 'px'; g.style.boxShadow = t._pvShadow || ''
+    poster.append(g)
+    return g
+  }
+  /** The ring (and shadow) the poster wore, drawn round the whole opened card. */
+  const ringOf = (t, poster) => {
+    let r = $('.pv-ring', poster)
+    if (!r) { r = document.createElement('span'); r.className = 'pv-ring'; r.setAttribute('aria-hidden', 'true'); poster.prepend(r) }
+    r.style.boxShadow = t._pvShadow || ''
+    return r
+  }
+  /** The stage opened out to the card's full width (`w` px), its picture laid out once at the size it will be seen at. */
+  const widen = (st, w) => {
+    if (!st) return
+    st.style.right = 'auto'; st.style.width = w + 'px'
+    // Opened out, the box is 16:9: the trailer's own still fills it (the poster under it, if the show has no still), where the
+    // poster's picture would have been blown up and cropped to a strip. The poster's ghost covers the change.
+    const veil = $('.pv-veil', st)
+    if (veil && st._still && !veil._wide) { veil._wide = true; veil.style.backgroundImage = [st._still, veil.style.backgroundImage].filter(Boolean).join(', ') }
+  }
+  /**
+   * The card opens out to 16:9 where it stands; the tiles beside it slide aside and the row keeps its height. The width
+   * changes once (flipRow); the stage's right-hand edge slides out to the new width (pvWindow) while the poster's ghost
+   * fades away over it, and the ring crosses over from the poster to the whole card. Transforms and opacity only.
+   */
   const grow = (t) => {
     const poster = $('.poster', t)
-    clearTimeout(t._pvShrink) // opened again before it had begun to come back: it simply stays open
-    if (!poster || t.classList.contains('pv-grow')) return
-    // A poster card holds the height it has now while it widens to 16:9 (see style.css), rather than dipping to a 16:9 box
-    // of its old width first. A wide card is 16:9 already and keeps its shape.
-    if (!t.classList.contains('wide')) { clearTimeout(t._pvHold); t.style.setProperty('--pv-h', poster.offsetHeight + 'px'); t.classList.add('pv-hold') }
-    t.classList.add('pv-grow')
-    // The Queue sizes its own card, not the tile inside it (168 or 300 px in style.css), so the card grows too or the tile
-    // would grow out of it and over its neighbours.
-    const card = t.parentElement
-    if (card?.classList.contains('qcard')) card.classList.add('pv-grow')
-    t.closest('.row-scroll')?.classList.add('pv-row')
-    revealGrown(t)
+    clearTimeout(t._pvShrink); t._pvStep = null
+    if (!poster) return
+    const st = stage && poster.contains(stage) ? stage : null
+    // Opened again before it had begun to come back: it simply stays open, round the new stage.
+    if (t.classList.contains('pv-grow')) { widen(st, poster.offsetWidth); return }
+    const box = boxOf(t), closing = t.classList.contains('pv-shut')
+    const w0 = poster.offsetWidth, h0 = poster.offsetHeight
+    const cs = getComputedStyle(poster)
+    if (!closing) t._pvShadow = cs.boxShadow !== 'none' ? cs.boxShadow : ''
+    const scale = parseFloat(cs.scale) || 1
+    const ghost = ghostOf(t, poster, w0, h0)
+    // The light of the hold goes with the poster: it flashes once and fades with the ghost, never stretched round the card.
+    if (glow && glow.parentNode === poster) { ghost.append(glow); popGlow() }
+    t._pvSink?.cancel(); t._pvSink = null; t._pvPop?.cancel(); t._pvPop = null
+    flipRow(box, () => {
+      if (!t.classList.contains('wide')) { clearTimeout(t._pvHold); t.style.setProperty('--pv-h', h0 + 'px'); t.classList.add('pv-hold') }
+      // The highlight's scale and the hold's sink let go about the poster's own centre, not the wide card's.
+      poster.style.transformOrigin = `${w0 / 2}px 50%`
+      t.classList.remove('pv-shut')
+      t.classList.add('pv-grow')
+      if (box !== t) box.classList.add('pv-grow')
+      t.closest('.row-scroll')?.classList.add('pv-row')
+      bringIn(box)
+    }, PREVIEW_GROW_MS, PV_OPEN_EASE)
+    const w = poster.offsetWidth
+    widen(st, w)
+    pvWindow(st, Math.max(0, w - w0), 0, PREVIEW_GROW_MS, PV_OPEN_EASE)
+    if (scale !== 1) anim(poster, [{ scale }, { scale: 1 }], { duration: PREVIEW_GROW_MS, easing: PV_OPEN_EASE })
+    pvFade(ghost, 0, PREVIEW_GROW_MS * 0.7, 'cubic-bezier(.4,0,.6,1)', PREVIEW_GROW_MS * 0.1)
+    pvFade(ringOf(t, poster), 1, PREVIEW_GROW_MS * 0.5, 'ease-out', PREVIEW_GROW_MS * 0.5)
+    const mine = t._pvStep = {}
+    pvAfter(st?._pvWin?.[0], PREVIEW_GROW_MS + 40, () => {
+      if (t._pvStep !== mine || !t.classList.contains('pv-grow')) return
+      poster.style.removeProperty('transform-origin')
+      ghost.remove(); t._pvGhost = null
+    })
   }
-  /** Snap shut: the width comes back quickly (style.css), and the poster gives a little click as it lands. */
-  const shrink = (t) => {
-    t.classList.remove('pv-grow', 'pv-live'); if (t.parentElement?.classList.contains('qcard')) t.parentElement.classList.remove('pv-grow'); t.closest?.('.row-scroll')?.classList.remove('pv-row')
-    setTimeout(() => land(t), 240)
-    // The picture keeps the height it had until the width has finished coming back: given its 2:3 shape back at once, a
-    // card still 448 wide is 672 tall for a moment, and the row and everything under it bounced down and up again.
-    if (t.classList.contains('pv-hold')) { clearTimeout(t._pvHold); t._pvHold = setTimeout(() => { if (!t.classList.contains('pv-grow')) { t.classList.remove('pv-hold'); t.style.removeProperty('--pv-h') } }, 400) }
+  /** Closing back: the width changes back at once, and the stage's edge slides back in over the tiles sliding back, while
+      the poster's ghost fades in over it. The stage is let go of by close() once this is done. */
+  const shrink = (t, st) => {
+    const poster = $('.poster', t)
+    if (!poster || !t.classList.contains('pv-grow')) return
+    const box = boxOf(t), w = poster.offsetWidth
+    const hidden = st?.isConnected ? pvHidden(st) : 0
+    t.classList.add('pv-shut')
+    flipRow(box, () => {
+      t.classList.remove('pv-grow', 'pv-live')
+      if (box !== t) box.classList.remove('pv-grow')
+      t.closest('.row-scroll')?.classList.remove('pv-row')
+    }, PREVIEW_SHUT_MS, PV_SHUT_EASE)
+    const w0 = poster.offsetWidth, h0 = poster.offsetHeight
+    if (st?.isConnected) pvWindow(st, hidden, Math.max(0, w - w0), PREVIEW_SHUT_MS, PV_SHUT_EASE)
+    const ghost = ghostOf(t, poster, w0, h0)
+    pvFade(ghost, 1, PREVIEW_SHUT_MS * 0.8, 'cubic-bezier(.4,0,.6,1)')
+    const ring = $('.pv-ring', poster)
+    pvFade(ring, 0, PREVIEW_SHUT_MS * 0.45, 'ease-in')
+    const mine = t._pvStep = {}
+    pvAfter(st?._pvWin?.[0] ?? ghost._pvFade, PREVIEW_SHUT_MS + 30, () => {
+      if (st) { st.style.visibility = 'hidden'; st._pvTearDown?.() }
+      if (t._pvStep !== mine || t.classList.contains('pv-grow')) return // opened again meanwhile
+      t.classList.remove('pv-shut', 'pv-hold'); t.style.removeProperty('--pv-h')
+      poster.style.removeProperty('transform-origin')
+      ghost.remove(); t._pvGhost = null; ring?.remove()
+    })
   }
   /**
    * The lead-up: while a show is held, a light gathers round the edge of its poster over the hold while a bright tracer circles it, quickening, then breathes at
@@ -1542,14 +1696,20 @@ function tilePreviews() {
     // picture layer at all, so YouTube's clock runs and reports "playing" while its cover image is all that is ever drawn --
     // which is what the television showed. Instead a veil with the poster's own picture lies over the player and is what
     // fades away once the trailer is moving (and back, on the way out).
-    stage.innerHTML = '<span id="pvt"></span><span class="pv-veil"></span>'
+    stage.innerHTML = '<span class="pv-pane"><span id="pvt"></span><span class="pv-veil"></span></span>'
     const art = $('img', poster), veil = $('.pv-veil', stage)
     const float = !isTv && pvFloatMq.matches
     const artUrl = art?.currentSrc || art?.src ? `url("${String(art.currentSrc || art.src).replace(/"/g, '%22')}")` : ''
     // Lifted out on a phone, the box is 16:9 from the start, so the trailer's own still covers it (the poster under it if that fails).
-    if (float) veil.style.backgroundImage = [`url("/api/art/${id}/trailer")`, artUrl].filter(Boolean).join(', ')
-    else if (artUrl) veil.style.backgroundImage = artUrl
-    else veil.style.background = getComputedStyle(poster).background
+    const still = `url("/api/art/${id}/trailer")`
+    if (float) veil.style.backgroundImage = [still, artUrl].filter(Boolean).join(', ')
+    else {
+      // Opened out in its row the box is 16:9, and the trailer's still fills it then (grow); fetched now, so it is there.
+      stage._still = still
+      try { new Image().src = `/api/art/${id}/trailer` } catch { /* only a head start */ }
+      if (artUrl) veil.style.backgroundImage = artUrl
+      else veil.style.background = getComputedStyle(poster).background
+    }
     if (float) {
       // Its own layer on the page, not inside the poster: a transformed ancestor would pin a fixed box to the tile, not the screen.
       const wrap = document.createElement('div'); wrap.className = 'pv-float'; wrap.setAttribute('aria-hidden', 'true')
@@ -1618,7 +1778,14 @@ function tilePreviews() {
       if (mine !== seq || committed) return
       committed = true; arm = null
       // A picture that is moving by then has started, however its settling went: it is shown, not given up on.
-      giveUp = setTimeout(() => { if (mine === seq && !playing) { if (moving) { settling?.(); live(); return } say(null); quit('The trailer wouldn’t start') } }, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
+      // While the box is still fetching its own copy (DIRECT_WAIT_MS), that wait is let run out first.
+      const giveUpNow = () => {
+        if (mine !== seq || playing) return
+        if (viaDirect && Date.now() - directSince < DIRECT_WAIT_MS) { giveUp = setTimeout(giveUpNow, 1000); return }
+        if (moving) { settling?.(); live(); return }
+        say(null); quit('The trailer wouldn’t start')
+      }
+      giveUp = setTimeout(giveUpNow, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
       if (float) { leap(); if (loadPill && loadPill.parentNode !== myStage) { loadPill.remove(); loadPill = null; showLoading(t) } }
       growNow(); reveal()
     }
@@ -1644,33 +1811,33 @@ function tilePreviews() {
         playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
         events })
     }
-    let viaDirect = false, directWait = null
+    let viaDirect = false, directWait = null, directSince = 0
     /** Flix's own copy could not be played (none to be had, or it never started): YouTube's player takes its place -- except
      * on the television, which tries the show's next trailer instead. */
     const toYouTube = async (why) => {
       if (!viaDirect || mine !== seq) return
       clearTimeout(directWait)
       previewNote('direct-fail', id, { reason: String(why).slice(0, 60) })
-      if (why === 'video:4') directFails++ // this one would not come; three in a row and the box is not asked again this visit
+      if (why === 'video:4' && ++directFails === 3) directOffAt = Date.now() // three in a row: not asked again for a while
       sound?.cancel(); sound = null
       try { player?.destroy?.() } catch { /* gone */ }
       player = null; last = null; moving = false
       if (!myStage.isConnected) return
-      const ph = document.createElement('span'); ph.id = 'pvt'; myStage.prepend(ph)
+      const ph = document.createElement('span'); ph.id = 'pvt'; ($('.pv-pane', myStage) ?? myStage).prepend(ph)
       if (playing && tvApp()) return close() // it was playing and broke off: the card simply closes
       // In the TV app the show's next trailer is tried as Flix's own copy first; with none left (or the box refusing them all),
       // YouTube's player, from the first. It shows nothing until its picture is moving.
-      if (tvApp() && !directRefusedNow() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), 15000); return }
+      if (tvApp() && !directRefusedNow() && ++n < ids.length) { cur = ids[n]; directSince = Date.now(); player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), DIRECT_WAIT_MS); return }
       if (tvApp()) { n = 0; cur = ids[0] }
       viaDirect = false
       try { await ytApi() } catch { previewNote('script', id); return quit() }
       if (mine === seq && myStage.isConnected) youTube()
     }
     if (direct) {
-      viaDirect = true
+      viaDirect = true; directSince = Date.now()
       player = videoTrailer($('#pvt', myStage), `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events)
       // Nothing moving after this long (the box is still asking YouTube, or the TV cannot decode it): the next one, or none.
-      directWait = setTimeout(() => toYouTube('slow'), 15000)
+      directWait = setTimeout(() => toYouTube('slow'), DIRECT_WAIT_MS)
     } else youTube()
   }
   const tileOf = (e) => e.target?.closest?.('#app .tile')

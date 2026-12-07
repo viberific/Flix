@@ -1580,14 +1580,11 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    These selectors are CLASSES ONLY, deliberately: YouTube gives its iframe the id it was handed (#pvt), and one id
    selector outranks any chain of classes -- `.pv-stage #pvp { opacity: 0 }` used to outrank `.pv.live .pv-stage iframe
    { opacity: 1 }`, which is how a trailer that was really playing stayed invisible behind a black stage. */
-/* Opening pops (.7s on a spring that overshoots a little and settles); coming back snaps shut (.32s, slow for an instant
-   and then all at once) and starts only once the poster is back over the trailer (app.js). Each direction
-   takes the timing of the state it is going TO, so the two are set on the grown card and on everything else. Set on the
-   root, so the Queue's own card (which holds the tile, and carries the width) has them too: on the tile alone, the card's
-   var(--pv-t) was undefined and a Queue card jumped to its new width instead of growing. */
-:root { --pv-t: width .32s var(--pv-snap); }
-.tile.pv-grow, .qcard.pv-grow { --pv-t: width .5s var(--pv-ease); }
-.tile { --pv-w: 448px; transition: var(--pv-t); }
+/* The card does not animate its width: a width that changes every frame lays the whole row out again every frame, which a
+   television's WebView cannot keep up with (and on the TV a focus rule's own `transition` replaced it, so the card simply
+   jumped to its new size). The width changes once; everything that moves is then slid there with transforms and faded with
+   opacity (app.js: flipRow, pvWindow), which the compositor runs by itself. */
+.tile { --pv-w: 448px; }
 /* Grown, a card is a 16:9 box exactly as tall as a poster was: 448 x 252 is 16/9, and 252 is what the poster was, so the
    row's height never changes and the tiles beside it only shift sideways. A wide card is 16:9 to begin with, so it gets its
    own grown width and its own height (450 x 253) rather than the poster's. */
@@ -1606,8 +1603,7 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    specificity, so the grown width holds there too and never depends on where in this file a rule happens to sit. */
 .row-scroll.qgrid > .qcard.pv-grow { width: var(--pv-w); }
 .row-scroll.qgrid > .qcard.wide.pv-grow { width: var(--pv-w); }
-.qcard { transition: var(--pv-t); }
-.qcard > .tile.pv-grow { width: 100%; } /* the card around it animates instead, so the width grows once and smoothly */
+.qcard > .tile.pv-grow { width: 100%; } /* the card around it carries the width */
 .tile.pv-grow .poster { aspect-ratio: 16 / 9; }
 .tile.pv-grow .poster img { object-fit: cover; }
 /* A poster card's picture stays exactly as tall as it was (--pv-h, measured in app.js) while its width grows and while it
@@ -1615,13 +1611,16 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 .tile.pv-hold .poster { aspect-ratio: auto; height: var(--pv-h); } /* the still crops to the wider box rather than squatting in it */
 .row-scroll.pv-row { scroll-snap-type: none; }
 .pv-stage { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: transparent; z-index: 2; }
+/* What the stage shows (the player and the veil), in a pane of its own: opening, the stage slides in from the left while
+   the pane slides back by exactly as much, so the picture stands still and only its right-hand edge moves out (pvWindow). */
+.pv-pane { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
 /* The picture is a bare 16:9 frame with nothing of YouTube's on it. controls=0 still leaves a title bar along the top and a logo
    and progress strip along the bottom (and a big play/pause mark while it buffers), so the player is drawn three times as
    tall as the card, centred on it: the video, letterboxed to the card's width, lands exactly on the card, and everything
    YouTube draws at the iframe's own edges is cropped away by the stage.
    The player is given the grown card's width from the start (--pv-w), centred on the poster, so YouTube lays itself out
    once at the size it will be seen at instead of re-fitting while the card opens out round it. */
-.pv-stage > :not(.pv-veil) { position: absolute; left: 50%; top: -100%; width: var(--pv-w, 100%); margin-left: calc(var(--pv-w, 100%) / -2); height: 300%; border: 0; pointer-events: none; }
+.pv-pane > :not(.pv-veil) { position: absolute; left: 50%; top: -100%; width: var(--pv-w, 100%); margin-left: calc(var(--pv-w, 100%) / -2); height: 300%; border: 0; pointer-events: none; }
 /* The player is never made invisible (see app.js: a WebView may then never give the video a picture). A veil holding the
    poster's own picture lies over it instead, exactly where the poster is, so nothing of the player shows until it has
    played for a moment (see ytSettled); the veil then eases away as the glow bursts, and on leaving eases back while the
@@ -2099,11 +2098,7 @@ html.native-video, html.native-video body, html.native-video main#app, html.nati
 @keyframes fgOpen { from { opacity: 0; transform: translateY(-6px); } }
 @media (prefers-reduced-motion: reduce) { .rm-btn.armed, .rm-btn.armed::after, .fg-eps, .fg-seasons { animation: none; } .leaving { transition: none; } }
 
-/* Rows that cascade in on scroll (.reveal) and the television give their tiles their own `transition`, which used to replace the
-   width one: the card then snapped to size, and after the cascade's per-tile delay. Width is listed again, with no delay. */
-html .reveal.in .tile.rise, html.tv .reveal.in .tile.rise { transition: opacity .6s var(--ease-out), transform .7s var(--ease-out), var(--pv-t); transition-delay: calc(var(--i, 0) * 50ms), calc(var(--i, 0) * 50ms), 0s; }
-html.tv .tile, html.tv .reveal .tile.rise { transition: var(--pv-t); }
-@media (prefers-reduced-motion: reduce) { .tile, .qcard, html .reveal.in .tile.rise, html.tv .tile { transition: none; } html:not(.tv) .pv-glow { display: none; } }
+@media (prefers-reduced-motion: reduce) { html:not(.tv) .pv-glow { display: none; } }
 
 /* The hint: a show the remote's highlight has rested on says how to play its trailer, in a small pill at the foot of its
    poster (app.js, tilePreviews). Opacity and transform only, so a television's compositor runs it by itself. */
@@ -2356,7 +2351,7 @@ html.tv .pills .pill[aria-selected="true"]:focus .pill-ck { color: inherit; }
 html.tv .snav .pills .pill[aria-selected="true"]:focus { background-color: var(--accent); color: #fff; }
 /* The TV app's trailers are a plain <video> of Flix's own copy (videoTrailer in app.js), not YouTube's player: nothing of
    YouTube's to crop away, so the picture simply fills the card, or the billboard, edge to edge. */
-.pv-stage > video.pv-vid { left: 0; top: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; background: transparent; }
+.pv-pane > video.pv-vid { left: 0; top: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; background: transparent; }
 .hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; border: 0; }
 /* The light round a held poster, on a television: the same comets as a phone's, chasing round the edge, 8px wide. The
    phone's ring is cut out of the spinning square with mask compositing, which a TV's WebView did not draw at all (the hold
@@ -2512,3 +2507,15 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
 video.pv-vid { pointer-events: none; }
 video.pv-vid::-webkit-media-controls, video.pv-vid::-webkit-media-controls-enclosure, video.pv-vid::-webkit-media-controls-overlay-play-button,
 video.pv-vid::-webkit-media-controls-start-playback-button { display: none !important; -webkit-appearance: none; }
+
+/* ---------- a card opening out in its row, and closing back ----------
+   Only transforms and opacity move (app.js: grow, shrink). While the card is open or closing, the poster lends its box to
+   what is on it: its own picture, colour and shadow step aside, the stage shows the trailer (or its still), a ghost of the
+   poster as it was fades over its left-hand end, and the ring the poster wore is drawn round the wide card by .pv-ring. */
+html .tile:is(.pv-grow, .pv-shut) .poster, html .tile:is(.pv-grow, .pv-shut):is(:hover, :focus, :focus-visible, :active) .poster,
+html.tv .tile:is(.pv-grow, .pv-shut):focus .poster { transform: none; box-shadow: none; background: none; overflow: visible; transition: transform .46s cubic-bezier(.22,.8,.24,1); }
+html .tile:is(.pv-grow, .pv-shut) .poster > :not(.pv-stage, .pv-ghost, .pv-ring, .pv-hint, .pv-glow) { visibility: hidden; }
+html .tile.wide:is(.pv-grow, .pv-shut) .poster::after { display: none; }
+.pv-ghost { position: absolute; left: 0; top: 0; z-index: 3; border-radius: inherit; background: center / cover no-repeat; pointer-events: none; }
+.tile.wide .pv-ghost::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(to top, rgba(0,0,0,.5), transparent 50%); }
+.pv-ring { position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none; opacity: 0; }

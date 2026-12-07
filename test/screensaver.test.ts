@@ -50,7 +50,7 @@ test('the preview is a card that grows in its row, never a pop-up over it', () =
   assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /#pvt\b/, 'no id selector may style the player')
   assert.match(css, /\.tile\.pv-live \.pv-veil(, [^{]+)? \{ opacity: 0/, 'the picture is revealed by a class-only rule, taking the poster veil away')
   // A WebView can give a video that starts inside an invisible frame no picture at all: the player itself is never faded.
-  const player = /\.pv-stage > :not\(\.pv-veil\) \{([^}]*)\}/.exec(css)
+  const player = /\.pv-pane > :not\(\.pv-veil\) \{([^}]*)\}/.exec(css)
   assert.ok(player, 'the player has its own rule')
   assert.doesNotMatch(player![1], /opacity/, 'and it never sets the player\'s opacity')
 })
