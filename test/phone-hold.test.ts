@@ -169,6 +169,52 @@ test('a finger that moves is a swipe, not a hold', { skip }, async () => {
   } finally { await p.context().close() }
 })
 
+test('a finger that barely moves while the row scrolls under it is a swipe, not a hold', { skip }, async () => {
+  const p = await page()
+  try {
+    const at = await spot(p)
+    const cdp = await p.context().newCDPSession(p)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await p.waitForTimeout(150)
+    // The row (or the page) scrolls while the finger is down: whatever its own movement says, that is a swipe.
+    await p.evaluate(() => { document.querySelector('#app .row-scroll')!.scrollLeft += 40 })
+    await p.waitForTimeout(1400)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await p.waitForTimeout(400)
+    const s = await state(p)
+    assert.equal(s.players, 0, 'no trailer for a swipe: ' + JSON.stringify(s))
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-glow')), false, 'no light left on the poster')
+  } finally { await p.context().close() }
+})
+
+test('a finger put down on a poster while the rows are still gliding from a flick catches the scroll, it is not a hold', { skip }, async () => {
+  const p = await page()
+  try {
+    const at = await spot(p)
+    await p.evaluate(() => { document.querySelector('#app .row-scroll')!.scrollLeft += 30 })
+    const cdp = await p.context().newCDPSession(p)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await p.waitForTimeout(1400)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await p.waitForTimeout(400)
+    assert.equal((await state(p)).players, 0, 'no trailer')
+  } finally { await p.context().close() }
+})
+
+test('nothing lights for the first quarter second of a press, then the light gathers', { skip }, async () => {
+  const p = await page()
+  try {
+    const at = await spot(p)
+    const cdp = await p.context().newCDPSession(p)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await p.waitForTimeout(120)
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-glow')), false, 'not lit yet')
+    await p.waitForTimeout(300)
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-glow')), true, 'lit by now')
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } finally { await p.context().close() }
+})
+
 test('on a phone the rows glide under a flick instead of snapping at each poster', { skip }, async () => {
   const p = await page()
   try {
