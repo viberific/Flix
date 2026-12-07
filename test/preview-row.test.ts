@@ -442,7 +442,7 @@ test('a trailer plays with its sound, swelling in from silence once the picture 
     assert.ok(early.vol > 0 && early.vol < 40, `still quiet a moment in (${early.vol})`)
     await p.waitForTimeout(1800)
     const later = await rowSound(p)
-    assert.equal(later.vol, 100, 'full sound once the swell is over')
+    assert.equal(later.vol, 70, 'the trailer volume (70%) once the swell is over')
     const vols = later.log.filter((x: any[]) => x[0] === 'vol').map((x: any[]) => x[1])
     assert.ok(vols.length >= 10, `a gradual rise, not a jump (${vols.length} steps)`)
     assert.ok(vols.every((v: number, i: number) => i === 0 || v >= vols[i - 1]), 'only ever rising')

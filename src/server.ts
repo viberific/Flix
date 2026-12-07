@@ -590,6 +590,32 @@ app.post('/api/mylist', auth, async (req) => {
 
 app.get('/api/continue', auth, async (req) => ({ items: continueWatching(req.user!, hiddenSeries()) }))
 
+/**
+ * Something to watch while an episode downloads for the first time: one episode that is already whole on the box, from a
+ * show other than `not`. A show being watched comes first (its next or part-watched episode), then one that is ready to
+ * watch (the newest download first). { item: null } when there is nothing on the box to offer.
+ */
+app.get('/api/meanwhile', auth, async (req) => {
+  const user = req.user!, not = Number((req.query as any).not)
+  const hidden = hiddenSeries(), finished = finishedShows(user.id)
+  const whole = (e: any) => e && e.onServer && e.available !== false && (e.fileIndex == null || !e.isPack || fileWasDone(e.torrentId, e.fileIndex))
+  const offer = (seriesId: number, series: string, e: any) => ({ item: { seriesId, series, season: e.season, label: e.label, title: (e as any).title ?? null,
+    left: !e.watched && e.position > 30 && e.duration ? Math.max(1, Math.ceil((e.duration - e.position) / 60)) : 0 } })
+  for (const c of continueWatching(user, hidden)) {
+    if (c.seriesId === not) continue
+    const e = buildEpisodes(c.seriesId, user.id).find((x) => x.label === c.label && x.season === c.season)
+    if (whole(e)) return offer(c.seriesId, c.series, e)
+  }
+  const ready = db.prepare(`SELECT r.series_id AS id, MAX(r.series) AS name, MAX(d.added_at) AS at FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id
+    WHERE d.state = 'active' AND r.series_id IS NOT NULL GROUP BY r.series_id ORDER BY at DESC LIMIT 25`).all() as { id: number; name: string }[]
+  for (const r of ready) {
+    if (r.id === not || hidden.has(r.id) || finished.has(r.id) || !canViewSeries(user, r.id)) continue
+    const eps = buildEpisodes(r.id, user.id), k = currentEpisode(eps)
+    if (k >= 0 && whole(eps[k])) return offer(r.id, r.name, eps[k])
+  }
+  return { item: null }
+})
+
 /** Season packs already watched by others and about to be removed, which this person never opened (see updateLeaving in retention.ts). */
 app.get('/api/leaving', auth, async (req) => ({ items: leavingSoonFor(req.user!) }))
 

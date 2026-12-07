@@ -43,6 +43,9 @@ import {
   ytApi,
   ytIdentity,
   ytSettled,
+  videoTrailer,
+  readyWatch,
+  playHref,
   setLogPlayer,
   setCleanup,
 } from '/app.js'
@@ -1211,6 +1214,8 @@ export function playView(seriesId, season, label) {
       // Where the viewer stopped, written now rather than at the next ten-second tick that will never come. Left in the
       // credits, the episode is finished, and the show moves on to the next one.
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
+      // Left while its file was still arriving: the download carries on, and the viewer is told wherever they are when it is ready.
+      if (fetching && !started && play?.torrentId != null && play.fileIndex != null) readyWatch({ torrentId: play.torrentId, fileIndex: play.fileIndex, seriesId: +seriesId, season: play.season ?? (season === 'x' ? null : +season), label: play.title ?? label, series: play.seriesName ?? '' })
       alive = false; ambEnd(0.4); clearInterval(mediaT); if (window.__flixMedia === onMedia) { window.__flixMedia = null; try { window.FlixMedia?.end?.() } catch { /* gone */ } } removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
@@ -1342,7 +1347,7 @@ export function playView(seriesId, season, label) {
     }
     function frameTrailer() {
       const frame = $('#pframe'); if (!frame) return
-      let dead = false, player = null, sound = null, settling = null, last = -1, box = null, ok = [], n = 0
+      let dead = false, player = null, sound = null, settling = null, last = -1, box = null, ok = [], n = 0, events = null
       const fade = (on) => box?.classList.toggle('on', on)
       // now: a television takes it away at once, as it is about to start the episode's own decoder.
       frameTr = (now = false) => {
@@ -1352,18 +1357,25 @@ export function playView(seriesId, season, label) {
         const end = () => { sound?.cancel(); try { p?.destroy?.() } catch { /* already gone */ } b?.remove() }
         if (now || !sound) end(); else sound.down(TRAILER_SOUND_OUT_MS, end)
       }
-      const play1 = () => { last = -1; settling?.(); settling = null; fade(false); try { player.loadVideoById({ videoId: ok[n % ok.length] }) } catch { /* gone */ } }
+      // The TV plays Flix's own copy of each trailer in a plain <video> (YouTube's player never plays in its WebView), made
+      // afresh for each one; elsewhere YouTube's player is handed the next one.
+      const play1 = () => {
+        last = -1; settling?.(); settling = null; fade(false)
+        if (!isTv) { try { player.loadVideoById({ videoId: ok[n % ok.length] }) } catch { /* gone */ } return }
+        try { player?.destroy?.() } catch { /* gone */ }
+        sound?.cancel(); sound = null
+        const ph = document.createElement('div'); box.appendChild(ph)
+        player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(ok[n % ok.length])}`, events)
+      }
       ;(async () => {
         let ids; try { ids = await trailerIdsOf(seriesId) } catch { return }
         if (dead || !ids?.length) return
-        try { await ytApi() } catch { return }
+        if (!isTv) try { await ytApi() } catch { return }
         if (dead || !frame.isConnected) return
         ok = [...ids]
         box = document.createElement('div'); box.className = 'pf-tr'; box.innerHTML = '<div id="pftp"></div>'
         frame.appendChild(box)
-        player = new YT.Player('pftp', { videoId: ok[0], host: 'https://www.youtube-nocookie.com',
-          playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
-          events: {
+        events = {
             onReady: (e) => { if (dead) return; e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
             // Shown only once it has played for a moment, so YouTube's own play mark is never seen (see ytSettled).
             onStateChange: (e) => {
@@ -1375,7 +1387,11 @@ export function playView(seriesId, season, label) {
             },
             // Private, removed or not embeddable: dropped, and the next one tried; with none left the banner stays.
             onError: () => { if (dead) return; ok.splice(n % ok.length, 1); if (ok.length) play1(); else frameTr?.(true) },
-          } })
+        }
+        player = isTv ? null : new YT.Player('pftp', { videoId: ok[0], host: 'https://www.youtube-nocookie.com',
+          playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+          events })
+        if (isTv) { $('#pftp', box)?.remove(); play1() }
       })()
     }
     function showFacts(r) {
@@ -1439,6 +1455,33 @@ export function playView(seriesId, season, label) {
       $('#pstats').textContent = stats.join(' · ')
       $('#pstats').hidden = !detOpen
       $('#cnc').hidden = waited < 20000
+      // A wait of more than a minute (or one that cannot say how long, twenty seconds in): offer something already here.
+      if (!meanwhileAsked && (left > 60 || (!left && frac < 0.999 && waited > 20000))) offerMeanwhile()
+    }
+    /**
+     * "Watch this while you wait": one episode already whole on the box, from another show (a show being watched first). Play
+     * leaves for it; the download carries on, and when it is done a card says so wherever the viewer is (readyWatch,
+     * registered as the player is left).
+     */
+    let meanwhileAsked = false
+    async function offerMeanwhile() {
+      meanwhileAsked = true
+      const r = await api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
+      const x = r?.item
+      if (!x || !alive || started || $('#pmean')) return
+      const el = document.createElement('div')
+      el.className = 'p-mean'; el.id = 'pmean'
+      el.innerHTML = `<img alt="" src="/api/art/${x.seriesId}/poster"><div class="pm-t"><small>Watch this while you wait</small><b>${esc(x.series)}</b><span>${esc(epName(x.label))}${x.title ? ' · ' + esc(x.title) : ''}${x.left ? ` · ${x.left} min left` : ''}</span></div><button class="btn primary" type="button" id="pmgo">${I.play} Play</button>`
+      $('#pnow')?.after(el)
+      $('#pmgo').onclick = () => { location.hash = playHref(x.seriesId, x) }
+      $('img', el).onerror = function () { this.style.visibility = 'hidden' }
+      // The remote lands on it, so OK plays it -- once it can take the highlight: the screen under the logo is still hidden
+      // while the logo hands over to it (introOff), and a hidden button cannot be focused.
+      if (isTv) {
+        let tries = 0
+        const land = () => { const b = $('#pmgo'); if (!b || !alive || started) return; if (b.offsetParent) b.focus({ preventScroll: true }); else if (++tries < 20) setTimeout(land, 200) }
+        land()
+      }
     }
     // Leaving while it downloads is allowed and is not a fault: the download carries on and the episode is here next time.
     $('#cnc').onclick = () => { clearInterval(timer); leavePlayer() }

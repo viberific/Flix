@@ -2154,6 +2154,8 @@ html:not(.tv) .p-frame img { animation: frameDrift 26s ease-in-out infinite alte
 .pf-tr { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .8s ease; }
 .pf-tr.on { opacity: 1; }
 .pf-tr iframe { position: absolute; left: 50%; top: 50%; width: 100%; height: auto; aspect-ratio: 16 / 9; transform: translate(-50%, -50%) scale(1.04); border: 0; }
+/* The TV's own copy of the trailer (videoTrailer), filling the frame the same way. */
+.pf-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: transparent; }
 .p-frame::after { z-index: 1; }
 /* a first download says nothing but what it is and how long: no status line, no explanation */
 .p-wait.first:has(> .mark) #msg, .p-wait.first:has(> .mark) .p-why { display: none; }
@@ -2386,3 +2388,28 @@ html[data-cue="l"] .p-carcue { font-size: clamp(19px, 6.6vh, 34px); }
   text-shadow: 1.5px 0 0 rgba(0,0,0,.55), -1.5px 0 0 rgba(0,0,0,.55), 0 1.5px 0 rgba(0,0,0,.55), 0 -1.5px 0 rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.55); transition: font-size .2s ease; }
 html[data-cue="s"] .cue-sample span { font-size: 12px; }
 html[data-cue="l"] .cue-sample span { font-size: 20px; }
+
+/* ---------- "watch this while you wait" and "ready to watch" ----------
+   The first one sits on the download screen under the bar: a poster, which episode, and Play. The second is a card in the
+   bottom-right corner, wherever the viewer is, when an episode left downloading is whole. Both are the app's glass. */
+.p-mean, .ready-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; text-align: left;
+  padding: 12px 14px; border-radius: 16px; background-color: var(--glass-fill, rgba(20,22,30,.8)); background-image: var(--glass, none);
+  box-shadow: var(--glass-edge, 0 8px 26px rgba(0,0,0,.45)); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); color: #fff; }
+.p-mean { width: min(440px, 84vw); margin: 14px auto 0; justify-self: center; animation: noteIn .35s var(--ease-out) both; }
+.p-mean img, .ready-card img { width: 44px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; background: rgba(255,255,255,.08); }
+.p-mean small, .ready-card small { display: block; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--accent); text-transform: uppercase; }
+.p-mean b, .ready-card b { display: block; font-size: 15px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-mean span, .ready-card span { display: block; font-size: 13px; color: rgba(255,255,255,.75); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-mean .btn, .ready-card .btn { padding: 9px 16px; white-space: nowrap; }
+.ready-card { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 16px)); z-index: 70;
+  grid-template-columns: auto minmax(0, 1fr) auto auto; width: min(420px, calc(100vw - 32px));
+  opacity: 0; transform: translateY(16px); transition: opacity .3s ease, transform .35s var(--ease-out); }
+.ready-card.on { opacity: 1; transform: none; }
+/* Over a bright picture the glass read as a smudge: the corner card is nearly solid. */
+.ready-card { background-color: rgba(14,16,22,.9); }
+.ready-card .rc-x { width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(255,255,255,.12); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+html.tv .p-mean, html.tv .ready-card { width: min(520px, 60vw); padding: 14px 18px; }
+html.tv .p-mean img, html.tv .ready-card img { width: 56px; }
+html.tv .p-mean b, html.tv .ready-card b { font-size: 19px; } html.tv .p-mean span, html.tv .ready-card span { font-size: 16px; } html.tv .p-mean small, html.tv .ready-card small { font-size: 14px; }
+html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--tv-ring); transform: scale(1.06); }
+@media (prefers-reduced-motion: reduce) { .p-mean { animation: none; } .ready-card { transition: none; } }

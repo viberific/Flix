@@ -2251,6 +2251,63 @@ function flashNote(text) {
   noteTimer = setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400) }, 2400)
 }
 
+/* ---------- "ready to watch" ----------
+ * An episode left downloading for the first time -- the viewer picked something else to watch meanwhile, or simply went
+ * back -- is watched for here, app-wide, and when its file is whole a card says so wherever they are, with a Play button.
+ * Kept for this visit (and a reload of it), never on the server: the download itself carries on either way. */
+const READY_KEY = 'flix.readyWatch'
+let readyList = []
+try { readyList = JSON.parse(sessionStorage.getItem(READY_KEY) || '[]') } catch { readyList = [] }
+const saveReady = () => { try { sessionStorage.setItem(READY_KEY, JSON.stringify(readyList)) } catch { /* private window */ } }
+let readyT = 0
+/** Watch for an episode's file to finish: { torrentId, fileIndex, seriesId, season, label, series }. */
+function readyWatch(x) {
+  if (!x?.torrentId || readyList.some((r) => r.torrentId === x.torrentId && r.fileIndex === x.fileIndex)) return
+  readyList.push({ ...x, at: Date.now() }); saveReady()
+  if (!readyT) readyT = setTimeout(readyTick, 10_000)
+}
+async function readyTick() {
+  readyT = 0
+  for (const r of [...readyList]) {
+    // Given up on after six hours: a download that long is not one anybody is waiting at the screen for.
+    if (Date.now() - r.at > 6 * 3600_000) { readyList = readyList.filter((y) => y !== r); continue }
+    const st = await api(`/api/stream/${r.torrentId}/${r.fileIndex}/status`).catch(() => null)
+    if (!st || st.error || !((Number(st.fileProgress) || 0) >= 0.999)) continue
+    readyList = readyList.filter((y) => y !== r)
+    // Already back on that very episode: nothing to say.
+    if (location.hash === playHref(r.seriesId, r)) continue
+    readyCard(r)
+  }
+  saveReady()
+  if (readyList.length) readyT = setTimeout(readyTick, 15_000)
+}
+if (readyList.length) readyT = setTimeout(readyTick, 5000)
+/** The card: the show's poster, "Ready to watch", which episode, and Play. It goes by itself after 15 seconds. */
+function readyCard(r) {
+  document.querySelector('.ready-card')?.remove()
+  const el = document.createElement('div')
+  el.className = 'ready-card'; el.setAttribute('role', 'status')
+  el.innerHTML = `<img alt="" src="/api/art/${r.seriesId}/poster"><div class="rc-t"><small>Ready to watch</small><b>${esc(r.series || 'Your episode')}</b><span>${esc(epShort(r))}</span></div>
+    <button class="btn primary rc-play" type="button">${I.play} Play</button><button class="rc-x" type="button" aria-label="Dismiss">×</button>`
+  const host = document.fullscreenElement || document.body
+  host.appendChild(el)
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')))
+  const was = document.activeElement
+  $('img', el).onerror = function () { this.style.visibility = 'hidden' }
+  const gone = () => {
+    clearTimeout(t); el.classList.remove('on'); setTimeout(() => el.remove(), 350)
+    // The remote's highlight goes back where it was (the player, mid-episode) rather than nowhere.
+    if (el.contains(document.activeElement) && was?.isConnected) was.focus({ preventScroll: true })
+  }
+  const t = setTimeout(gone, 15_000)
+  $('.rc-play', el).onclick = () => { gone(); location.hash = playHref(r.seriesId, r) }
+  $('.rc-x', el).onclick = gone
+  // On a TV the remote needs somewhere to be: the Play button, even mid-episode (OK plays the new one; Back or waiting
+  // fifteen seconds leaves the episode as it was).
+  if (isTv) $('.rc-play', el).focus({ preventScroll: true })
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); e.stopPropagation(); gone() } })
+}
+
 /* ---------- admin ---------- */
 const PRESETS = { Kids: ['TV-Y', 'TV-Y7', 'TV-G'], Teens: ['TV-Y', 'TV-Y7', 'TV-G', 'TV-PG', 'TV-14'], Everything: null }
 const RATING_HELP = { 'TV-Y': 'All children', 'TV-Y7': 'Ages 7+', 'TV-G': 'General audience', 'TV-PG': 'Parental guidance', 'TV-14': 'Ages 14+', 'TV-MA': 'Mature, 17+', Unrated: 'No rating known' }
@@ -4207,6 +4264,9 @@ export {
   ytApi,
   ytIdentity,
   ytSettled,
+  videoTrailer,
+  readyWatch,
+  playHref,
   setLogPlayer,
   setCleanup,
 }
