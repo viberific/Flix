@@ -148,8 +148,8 @@ test('the next episode held back for space pauses the show and asks, once per ep
 })
 
 test('a trailer is on screen under two seconds after the press: what it needs is fetched while the show is only highlighted', () => {
-  assert.match(app, /const PREVIEW_HOLD_MS = 1000/)
-  assert.match(app, /const PREVIEW_GROW_MS = 700/)
+  assert.match(app, /const PREVIEW_HOLD_MS = 500/)
+  assert.match(app, /const PREVIEW_GROW_MS = 500/)
   assert.match(app, /if \(!id \|\| noTrailer\.has\(id\) \|\| !onHome\(\) \|\| blocked\(\)\) return/, 'only on Home, only with trailers switched on')
   // Warmed once the highlight rests on it for a moment, not on every press of a held arrow key.
   assert.match(app, /warmT = setTimeout\(\(\) => \{ if \(document\.activeElement === t\) warm\(t\) \}, 350\)/)
@@ -174,7 +174,8 @@ test('a first download shows the trailer in the frame, facts under it and the ba
 
 test('every episode opens on the warp logo; only an episode still to fetch swaps it for the framed wait screen', () => {
   assert.match(app, /<div class="p-wait intro" id="wait">\$\{warpIntro\(\)\}<div class="p-art"/, 'the opening sits inside the wait layer, so it leaves with it')
-  assert.match(app, /if \(play\.firstTime\) introOff\(\)/, 'a first fetch hands over to the wait screen as soon as /api/watch says so')
+  assert.doesNotMatch(app, /if \(play\.firstTime\) introOff\(\)/, 'the server\'s "first time" alone never drops the splash: the file\'s own progress decides')
+  assert.match(app, /if \(!fetching && \+\+shortSeen < 2\) return/, 'and only two answers in a row short of whole')
   assert.match(css, /\.p-wait\.intro > \.p-under, \.p-wait\.intro > \.p-art \{ display: none; \}/, 'the wait screen comes in after the logo lands, not behind the opening')
   assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\); restoreWait\(\)/, 'an error never shows under the opening')
   assert.doesNotMatch(app, /introOff\(\), 9000/, 'an episode already on the box keeps the logo however long it takes to start: no timer swaps in the download screen')

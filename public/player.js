@@ -1397,11 +1397,14 @@ export function playView(seriesId, season, label) {
       }, 11000)
     }
     let fetching = false // the file has been seen short of complete on this opening
+    let shortSeen = 0 // how many answers in a row have said the file is not all here
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
       // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
       // screen with a full bar and "Ready — opening it now" over it.
-      if (frac >= 0.999 && !fetching) return
+      if (frac >= 0.999 && !fetching) { shortSeen = 0; return }
+      // One answer short of whole is not a download: two in a row (two seconds) are, for a first fetch.
+      if (!fetching && ++shortSeen < 2) return
       // Already on the box (the server says so: firstTime is false), the Flix splash stays until the picture starts. The
       // engine can report a finished file below 100% for a moment (a re-check after a restart), and that used to swap the
       // splash for the download screen over an episode that was already here. Only a wait that really goes on -- the file
@@ -1447,7 +1450,9 @@ export function playView(seriesId, season, label) {
         play = await api('/api/watch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label, avoid, play: true })
         clog('watch', {}, { ms: Date.now() - askedAt, position: Math.round(Number(play.position) || 0), playQuality: play.quality ?? null, next: play.next?.label ?? null, avoid })
         if (!alive) return
-        if (play.firstTime) introOff()
+        // Not dropped here for a first fetch: the server says "first time" whenever it could not confirm the file was whole at
+        // that moment (the download engine slow to answer, or re-checking a finished file), and dropping the splash at once
+        // put the download screen over an episode that was already here. The file's own progress decides (showWaiting).
         // A different episode: the position kept for the last one says nothing about this one.
         held = 0
         // What the server holds for this file, read fresh as the episode is opened: the resume condition that outranks
