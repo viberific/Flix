@@ -335,6 +335,24 @@ test('a player that never plays is put away after a while, opens the card on the
   } finally { await p.close() }
 })
 
+test('inside the TV app, a trailer of Flix\'s own that will not play never brings in YouTube\'s player (its grey pause mark)', { skip }, async () => {
+  // The app's WebView hands the page its FlixNative bridge; YouTube's player shows nothing but its pause mark there.
+  const p = await page(1, { init: `window.FlixNative = { caps: () => '{}' }` })
+  try {
+    diags.length = 0
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.querySelector('.pv-stage'), null, { timeout: 8000 })
+    // Flix's own copy is refused (this server has none), and nothing else is tried: the card goes back to its poster.
+    await p.waitForFunction(() => !document.activeElement?.querySelector('.pv-stage'), null, { timeout: 20_000 })
+    await p.waitForTimeout(300)
+    const yt = await p.evaluate(() => ({ made: ((window as any).__ytPlayers ?? []).length, iframe: !!document.querySelector('#app iframe') }))
+    assert.equal(yt.made, 0, 'no YouTube player was made')
+    assert.equal(yt.iframe, false, 'and no YouTube frame is on the page')
+    assert.ok((await snap(p)).posterVisible, 'the poster is showing')
+    assert.ok(diags.some((d) => d?.ctx?.why === 'direct-fail'), 'the failure is in the log: ' + JSON.stringify(diags))
+  } finally { await p.close() }
+})
+
 test('a refused embed falls back to the artwork, and the refusal is recorded', { skip }, async () => {
   const p = await page(-1)
   try {
