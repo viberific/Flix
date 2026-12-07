@@ -1790,6 +1790,24 @@ tilePreviews()
 
 /* ---------- the idle sit-back slideshow ---------- */
 /**
+ * Every show's title logo at the same visual size. Fitting each into one box, at whatever size the picture came in, made a
+ * long, thin logo run the full width and a squarish one the full height, so a few looked far bigger than the rest. Instead
+ * the size is worked out from the logo's shape: a wide one comes out wider and shorter, a compact one narrower and taller,
+ * and they weigh about the same on screen; the old box stays as a limit. Width and height are set together from the picture's own shape, so nothing is ever stretched.
+ */
+function logoSize(img) {
+  const r = img.naturalWidth / img.naturalHeight
+  if (!(r > 0) || !isFinite(r)) return
+  const u = Math.min(innerWidth, innerHeight * 16 / 9) / 100 // one percent of a 16:9 screen, whatever the window's shape
+  // Height falls a little faster than the shape widens (r^-0.55, between keeping the height and keeping the area): equal
+  // area alone made the widest logos look thin and small beside the rest.
+  let h = 13.2 * Math.pow(r, -0.55) * u, w = h * r
+  const k = Math.min(1, (Math.min(innerWidth * .36, 620)) / w, (innerHeight * .2) / h)
+  w *= k; h *= k
+  img.style.width = Math.round(w) + 'px'; img.style.height = Math.round(h) + 'px'
+}
+
+/**
  * The screensaver's shows, the ones this person is most likely to want first: Picked for you (their thumbs and what they
  * finished), Because you watched, what is new in a show they finished, then My List and what is ready on the box. Only after
  * those come the billboard and the rows everybody gets (Trending, the services' rows), so a short or empty history still
@@ -1857,7 +1875,10 @@ function artSlideshow(items, opts = {}) {
     $('.arts-tags', el).innerHTML = (s.tags || []).slice(0, 3).map((w) => `<span>${esc(w)}</span>`).join('<i aria-hidden="true"></i>')
     // Neither the logo nor the name shows until it is known which: a name that is swapped for a logo a moment later is a flicker.
     info.classList.remove('has-logo', 'no-logo')
-    logo.onload = () => { if (logo.naturalWidth > 1) info.classList.add('has-logo'); else info.classList.add('no-logo') }
+    logo.onload = () => { if (logo.naturalWidth > 1) { logoSize(logo); info.classList.add('has-logo') } else info.classList.add('no-logo') }
+    // A name in text: a long one is set smaller rather than running to three or four lines.
+    const nm = s.name || '', longest = Math.max(nm.length * .62, ...nm.split(/\s+/).map((w) => w.length))
+    $('.arts-t', el).style.fontSize = longest > 13 ? `max(26px, calc(${(13 / longest).toFixed(3)} * clamp(34px, 4.4vw, 84px)))` : ''
     logo.onerror = () => info.classList.add('no-logo')
     logo.alt = s.name || ''
     logo.src = `/api/art/${s.id}/logo`
