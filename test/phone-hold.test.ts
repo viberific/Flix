@@ -274,6 +274,39 @@ test('a quick tap is a tap: the show opens, no trailer', { skip }, async () => {
   } finally { await p.context().close() }
 })
 
+test('a slower tap opens the show even when the phone makes no click for it (its own long-press)', { skip }, async () => {
+  const p = await page()
+  try {
+    // A real phone sends no click for a finger held past its long-press time; stand in for that by dropping the browser's own.
+    await p.evaluate(() => addEventListener('click', (e) => { if (e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation() } }, true))
+    await finger(p, await spot(p), 450)
+    await p.waitForTimeout(300)
+    const s = await state(p)
+    assert.match(s.hash, /series\/501/, 'opened: ' + JSON.stringify(s))
+    assert.ok(!s.lifted && !s.live, 'no trailer')
+  } finally { await p.context().close() }
+})
+
+test('a tap opens the show once, not twice', { skip }, async () => {
+  const p = await page()
+  try {
+    // Every click that reaches a show's tile, whichever tile is drawn at the time.
+    await p.evaluate(() => document.addEventListener('click', (e) => { if ((e.target as Element).closest?.('#app .tile')) (window as any).__clicks++ }))
+    for (const ms of [60, 200, 450]) {
+      if (ms !== 60) {
+        await p.evaluate(() => { location.hash = '#/' })
+        await p.waitForFunction(() => !!document.querySelector('#app .row-scroll .tile'), null, { timeout: 10_000 })
+        await p.waitForTimeout(500)
+      }
+      await p.evaluate(() => { (window as any).__clicks = 0 })
+      await finger(p, await spot(p), ms)
+      const s = await state(p)
+      assert.match(s.hash, /series\/501/, `a ${ms} ms tap opened the show: ` + s.hash)
+      assert.equal(await p.evaluate(() => (window as any).__clicks), 1, `a ${ms} ms tap is one click`)
+    }
+  } finally { await p.context().close() }
+})
+
 test('a finger held but let go a moment before the hold completes still plays the trailer, and the show does not open', { skip }, async () => {
   const p = await page()
   try {

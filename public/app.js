@@ -1722,7 +1722,15 @@ function tilePreviews() {
     else { abandon(); held = null; if (opened && !onOpened(e.target)) close() }
   }, { passive: true })
   document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (p) moved(p.clientX, p.clientY) }, { passive: true })
-  document.addEventListener('touchend', () => { if (press?.via === 'touch' && !press.released) letGo() }, { passive: true })
+  // A tap opens the show from here rather than waiting for the browser's click: a phone makes no click for a finger held
+  // past its own long-press time (Android's is about 400-500 ms), so a slower tap -- let go before it had become a hold --
+  // did nothing at all, neither the show nor its trailer, and had to be tapped again. The browser's own click is cancelled,
+  // so the show is opened once.
+  document.addEventListener('touchend', (e) => {
+    if (press?.via !== 'touch' || press.released) return
+    const t = press.t
+    if (letGo() && e.cancelable && t.isConnected) { e.preventDefault(); t.click() }
+  })
   // A real phone takes a held finger over for its own long-press (Android's is 400 ms) and cancels the touch: a finger that
   // has not moved and has been down that long is a hold, so it carries on to the trailer. A cancel that early in a touch is
   // something else (a second finger, the system) and is not a hold.
