@@ -978,6 +978,11 @@ function videoTrailer(host, src, { onReady, onStateChange, onError } = {}) {
   v.muted = true; v.defaultMuted = true; v.playsInline = true; v.autoplay = true; v.preload = 'auto'
   v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('tabindex', '-1'); v.setAttribute('aria-hidden', 'true')
   v.disablePictureInPicture = true
+  // Nothing of a player on it, ever: Android's WebView draws its own big grey play mark over a <video> that has no picture
+  // yet (no poster), and that showed in the poster's frame until the trailer started. A see-through poster takes its place,
+  // and the browser's own buttons (download, full screen, remote playback) are switched off.
+  v.poster = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+  v.setAttribute('controlslist', 'nodownload nofullscreen noremoteplayback'); v.disableRemotePlayback = true
   let state = -1, dead = false
   const api = {
     getPlayerState: () => state,
@@ -1005,6 +1010,11 @@ function videoTrailer(host, src, { onReady, onStateChange, onError } = {}) {
   queueMicrotask(() => { if (!dead) onReady?.({ target: api }) })
   return api
 }
+/** Inside the Flix app on a television (its WebView, which hands the page the FlixNative bridge), YouTube's player never
+ *  plays a picture at all: what it left over a poster or the billboard was its grey pause mark. There, Flix's own copy of a
+ *  trailer is the only one tried. (A TV's browser with no bridge -- and the tests' stand-in for one -- may still use it.) */
+const noYouTube = () => isTv && !!window.FlixNative
+
 /**
  * Calls `done` once the player has really been playing for most of a second. Even with controls=0, YouTube draws its big
  * play/pause mark over the first moments of a muted autoplay (and its spinner while that first frame buffers), so a picture
@@ -1030,7 +1040,9 @@ function ytSettled(player, lastState, done, needS = 0.8) {
  * (TRAILER_SOUND_OUT_MS). A browser that will not let this page make sound yet (nothing on it has been touched or
  * clicked) pauses the video the moment it is unmuted: then it is muted again and carries on silently, never stopped.
  * The TV app lets a page play sound without a press. */
-const TRAILER_SOUND_IN_MS = 1800, TRAILER_SOUND_OUT_MS = 420, TRAILER_VOLUME = 100
+// 70%, the billboard's and a row's alike: at full volume a trailer starting under a quiet home screen was jarring. (The
+// TV's trailers are also levelled to one loudness when the box keeps them: see keepTrailer in ytdirect.ts.)
+const TRAILER_SOUND_IN_MS = 1800, TRAILER_SOUND_OUT_MS = 420, TRAILER_VOLUME = 70
 /** Ease a YouTube player's volume from where it is to `to` (0-100) over `ms`. Rising, it starts slowly (the ear hears the
     first steps most); falling, it slows into silence and mutes. Returns a function that stops it where it is. */
 function ytVolume(player, to, ms, done) {
@@ -1142,16 +1154,22 @@ function heroTrailer(hero, seriesId) {
     let n = 0
     cur = ids[0]
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; player.loadVideoById({ videoId: ids[n] }) } else gone() }
-    // On the television, Flix's own copy of the trailer (videoTrailer) first, and YouTube's player only if that cannot play.
+    // On the television, Flix's own copy of the trailer (videoTrailer) only; elsewhere YouTube's player.
     let viaDirect = false
     const toYouTube = async () => {
       if (!viaDirect || dead) return
-      viaDirect = false
       sound?.cancel(); sound = null
       try { player?.destroy?.() } catch { /* gone */ }
       player = null
       if (!box?.isConnected) return
       const ph = document.createElement('div'); ph.id = 'htp'; box.prepend(ph)
+      // Never YouTube's player on the television: it cannot play there, and sat over the billboard as a grey pause mark.
+      // The show's next trailer, Flix's own copy again, or the still stays.
+      if (noYouTube()) {
+        if (++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events) } else gone()
+        return
+      }
+      viaDirect = false
       try { await ytApi() } catch { return gone() }
       if (!dead && box?.isConnected) youTube()
     }
@@ -1206,9 +1224,9 @@ function heroTrailer(hero, seriesId) {
  * One player at a time, made only once a hold has completed. Trailers come from YouTube (the privacy-friendly nocookie host),
  * so it is the Profile page's "Play trailer previews" switch that turns them off; never in a hidden tab.
  */
-/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen 1.7
-    seconds after the press began. */
-const PREVIEW_HOLD_MS = 1000
+/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen about a
+    second after the press began (a 1 s hold and a .7 s open read as two seconds). */
+const PREVIEW_HOLD_MS = 500
 /** A press held this long is a hold, not a tap: let go after it (and before PREVIEW_HOLD_MS) and the trailer still plays,
     rather than the show opening because the button came up a moment too soon. A tap is far quicker than this. */
 const PREVIEW_INTENT_MS = 350
@@ -1219,8 +1237,8 @@ const PREVIEW_PREP_MS = 200
 const PREVIEW_HINT_MS = 3000
 /** A player that has shown no moving picture by now is not going to: the card puts its light out and stays a poster. */
 const PREVIEW_GIVE_UP_MS = 10000
-/** How long the card takes to spring open to 16:9 (the width transition in style.css, .7s): the picture is shown once it has. */
-const PREVIEW_GROW_MS = 700
+/** How long the card takes to spring open to 16:9 (the width transition in style.css, .5s): the picture is shown once it has. */
+const PREVIEW_GROW_MS = 500
 /** The trailer goes back to its start this close to its end, before YouTube can draw its replay mark or end screen over it. */
 const PREVIEW_END_TRIM_S = 1.2
 /** Puts away a trailer a hold opened, if there is one (Android's Back, see pageBack); true when it did. Set by tilePreviews. */
@@ -1265,8 +1283,11 @@ function tilePreviews() {
   const noTrailer = new Set()
   /** Where the page was when the hold began: the trailer is put away if the page really scrolls away from it. */
   let scrollAt = 0
-  /** The box said it cannot hand the TV a trailer of its own (no yt-dlp, or YouTube refused it): YouTube's player for the rest of this visit. */
-  let directRefused = false
+  // The box could not hand over its own copy of a trailer: a <video> reports every refusal (one video YouTube will not give,
+  // as much as no yt-dlp at all) as the same error 4, so one is not taken to mean all. Three in a row are, for this visit;
+  // any trailer that plays clears the count.
+  let directFails = 0
+  const directRefusedNow = () => directFails >= 3
   /** Shows the box has been asked to get a trailer ready for (the TV only; see /api/trailer/:id/prep). */
   const prepped = new Set()
   /** How long the picture takes to go before the card snaps back: a beat, so the video is never seen squeezed. */
@@ -1353,8 +1374,8 @@ function tilePreviews() {
     glow.style.setProperty('--pv-rest', ms + 'ms')
     glow.innerHTML = '<i></i><b></b>'
     poster.append(glow)
-    // On a television the ring is also the poster's own box-shadow -- the same thing its highlight is drawn with, which
-    // every TV WebView shows -- because the layered ring above was not seen on the TV at all.
+    // pv-charge / pv-charged mark the tile as held and as held for the full time (no longer drawn on a TV: the tracer,
+    // cut with a clip-path there, is the light round the poster everywhere).
     glow._t = t; t.classList.remove('pv-charged'); t.classList.add('pv-charge')
     clearTimeout(t._pvCharged); t._pvCharged = setTimeout(() => { if (t.classList.contains('pv-charge')) t.classList.add('pv-charged') }, ms)
   }
@@ -1393,7 +1414,7 @@ function tilePreviews() {
     // On the television, a show the highlight rests on has its trailer fetched ahead by the box, so a hold plays at once.
     if (isTv) prepT = setTimeout(() => {
       const id = idOf(t)
-      if (document.activeElement !== t || !id || prepped.has(id) || directRefused || noTrailer.has(id) || !onHome() || blocked()) return
+      if (document.activeElement !== t || !id || prepped.has(id) || directRefusedNow() || noTrailer.has(id) || !onHome() || blocked()) return
       prepped.add(id); api(`/api/trailer/${id}/prep`).catch(() => {})
     }, 600)
   })
@@ -1479,7 +1500,9 @@ function tilePreviews() {
   async function prepare(t, id, mine) {
     /** Still being held, or opened: the person is waiting on this trailer, so a failure is said rather than shown as nothing. */
     const waiting = () => opened === t || press?.t === t
-    const quit = (why) => { if (mine !== seq) return; if (why && waiting()) sorry(t, why); close() }
+    // A trailer that was playing and then stopped (its stream broke off near the end) just shrinks back: "wouldn't start"
+    // over a trailer that plainly did was the confusing part.
+    const quit = (why) => { if (mine !== seq) return; if (why && waiting() && !playing) sorry(t, why); close() }
     if (!t.isConnected || !allowed(id)) return quit()
     let ids
     // The box may still be looking this show up (a show nobody has opened yet): asked again every couple of seconds while
@@ -1492,9 +1515,11 @@ function tilePreviews() {
       if (mine !== seq) return
     }
     if (!ids?.length) { if (ids) noTrailer.add(id); previewNote('none', id); return quit('No trailer for this show') }
-    // The television plays Flix's own copy of the trailer (videoTrailer); YouTube's player is only its fallback, so its
-    // script is not waited for here.
-    const direct = isTv && !directRefused
+    // The television plays Flix's own copy of the trailer (videoTrailer), never YouTube's player, so YouTube's script is
+    // not waited for there.
+    // The television never uses YouTube's player (see toYouTube): with no copy of Flix's own to be had, no trailer.
+    if (noYouTube() && directRefusedNow()) { previewNote('none', id); return quit('No trailer for this show') }
+    const direct = isTv && (!directRefusedNow() || noYouTube())
     if (!direct) { try { await ytApi() } catch { previewNote('script', id); return quit('Couldn’t load the trailer') } }
     if (mine !== seq || !t.isConnected) return
     const poster = $('.poster', t)
@@ -1550,8 +1575,8 @@ function tilePreviews() {
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else quit('The trailer wouldn’t start') }
     /** One line per attempt, on the error YouTube reported or when the wait runs out with no picture (see trailerDiag). */
     const say = (code) => { if (said) return; said = true; trailerDiag('preview', cur, code, pstate()) }
-    /** It plays until it is pressed or left: near its end it goes back to the start rather than stopping. */
-    const again = () => { try { player?.seekTo?.(0, true); player?.playVideo?.() } catch { close() } }
+    /** At its end the card shrinks back to the poster, the highlight still on it, rather than playing the trailer again. */
+    const again = () => { if (mine === seq) close() }
     /** Shown once it has played for a moment AND the card has finished opening out, so the picture fades into a still box. */
     const live = () => { settling = null; ready = true; reveal() }
     const reveal = () => {
@@ -1571,7 +1596,7 @@ function tilePreviews() {
           const ask = (f) => { try { return player[f]?.() ?? null } catch { return null } }
           previewNote('playing', id, { video: String(cur).slice(0, 24), state: pstate(), quality: ask('getPlaybackQuality'), time: ask('getCurrentTime'), duration: ask('getDuration'), loaded: ask('getVideoLoadedFraction'), ua: navigator.userAgent.slice(0, 200) })
         }, 3000)
-        // Back to the start a moment before the end, so the last thing seen is the trailer and not YouTube's replay mark.
+        // Put away a moment before the end, so the last thing seen is the trailer and not YouTube's replay mark.
         endWatch = setInterval(() => {
           try { const d = player?.getDuration?.(), c = player?.getCurrentTime?.(); if (d > 0 && c > 0 && d - c < PREVIEW_END_TRIM_S) again() } catch { /* not ready */ }
         }, 250)
@@ -1582,7 +1607,8 @@ function tilePreviews() {
     const commitNow = () => {
       if (mine !== seq || committed) return
       committed = true; arm = null
-      giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); quit('The trailer wouldn’t start') } }, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
+      // A picture that is moving by then has started, however its settling went: it is shown, not given up on.
+      giveUp = setTimeout(() => { if (mine === seq && !playing) { if (moving) { settling?.(); live(); return } say(null); quit('The trailer wouldn’t start') } }, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
       if (float) { leap(); if (loadPill && loadPill.parentNode !== myStage) { loadPill.remove(); loadPill = null; showLoading(t) } }
       growNow(); reveal()
     }
@@ -1597,11 +1623,11 @@ function tilePreviews() {
         last = e.data
         if (mine !== seq) return
         if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
-        if (e.data === 1) { moving = true; clearTimeout(directWait); if (viaDirect) previewNote('direct-ok', id); growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live) }
+        if (e.data === 1) { moving = true; clearTimeout(directWait); if (viaDirect) { previewNote('direct-ok', id); directFails = 0 } growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live, viaDirect ? 0.2 : 0.8) }
         else if (e.data === 0) { if (playing) again(); else close() }
         else if (e.data === 2 && playing) close()
       },
-      onError: (e) => { if (viaDirect) return toYouTube(String(e?.data ?? 'error')); say(e?.data); next() },
+      onError: (e) => { if (playing) { say(e?.data); return close() } if (viaDirect) return toYouTube(String(e?.data ?? 'error')); say(e?.data); next() },
     }
     const youTube = () => {
       player = new YT.Player('pvt', { videoId: cur, host: 'https://www.youtube-nocookie.com',
@@ -1609,25 +1635,34 @@ function tilePreviews() {
         events })
     }
     let viaDirect = false, directWait = null
-    /** Flix's own copy could not be played (none to be had, or it never started): YouTube's player takes its place. */
+    /** Flix's own copy could not be played (none to be had, or it never started): YouTube's player takes its place -- except
+     * on the television, which tries the show's next trailer instead. */
     const toYouTube = async (why) => {
       if (!viaDirect || mine !== seq) return
-      viaDirect = false; clearTimeout(directWait)
+      clearTimeout(directWait)
       previewNote('direct-fail', id, { reason: String(why).slice(0, 60) })
-      if (why === 'video:4') directRefused = true // the box has no yt-dlp, or YouTube will not hand it over: stop asking this visit
+      if (why === 'video:4') directFails++ // this one would not come; three in a row and the box is not asked again this visit
       sound?.cancel(); sound = null
       try { player?.destroy?.() } catch { /* gone */ }
       player = null; last = null; moving = false
       if (!myStage.isConnected) return
       const ph = document.createElement('span'); ph.id = 'pvt'; myStage.prepend(ph)
+      // Never YouTube's player on the television: it cannot play inside the TV's WebView, and what it left on the poster
+      // was its grey pause mark. The show's next trailer (Flix's own copy again), or the card goes back to the poster.
+      if (noYouTube()) {
+        if (playing) return close()
+        if (!directRefusedNow() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), 15000); return }
+        return quit('The trailer wouldn’t start')
+      }
+      viaDirect = false
       try { await ytApi() } catch { previewNote('script', id); return quit() }
       if (mine === seq && myStage.isConnected) youTube()
     }
     if (direct) {
       viaDirect = true
       player = videoTrailer($('#pvt', myStage), `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events)
-      // Nothing moving after this long (the box is still asking YouTube, or the TV cannot decode it): YouTube's player instead.
-      directWait = setTimeout(() => toYouTube('slow'), 12000)
+      // Nothing moving after this long (the box is still asking YouTube, or the TV cannot decode it): the next one, or none.
+      directWait = setTimeout(() => toYouTube('slow'), 15000)
     } else youTube()
   }
   const tileOf = (e) => e.target?.closest?.('#app .tile')
@@ -1709,6 +1744,8 @@ function tilePreviews() {
    * under an opened trailer nor press whatever the show's page has focused by the time they arrive.
    */
   let nativeOk = null
+  /** The press `m` is over on both sides: OK is the WebView's again, after a moment for a click that trails its keyup. */
+  const doneOk = (m) => setTimeout(() => { if (nativeOk === m) nativeOk = null }, 150)
   const focusedTile = () => { const a = document.activeElement, t = a?.closest?.('#app .tile'); return t && a === t ? t : null }
   window.__flixOk = (down) => {
     if (down) {
@@ -1726,9 +1763,13 @@ function tilePreviews() {
     }
     const mine = nativeOk
     if (!mine) return false
-    // The WebView's own keyup may still be on its way: swallow it for a moment more, then OK is the WebView's again.
+    // The WebView's own keydown, click and keyup for this press may still be on their way -- on a Google TV they only come
+    // when OK is let go, and while the page is busy (the first trailer of a visit, still loading) they came over a second
+    // late: past the 0.8 s this used to wait, they landed as a press of the open trailer and opened the show. So they are
+    // swallowed until the WebView's own keyup for the press has come through (doneOk), or four seconds at the most.
     mine.up = true
-    setTimeout(() => { if (nativeOk === mine) nativeOk = null }, 800)
+    if (mine.webUp) doneOk(mine)
+    else setTimeout(() => { if (nativeOk === mine) nativeOk = null }, 4000)
     if (press?.via === 'key' && !press.released) { const t = press.t; if (letGo() && t.isConnected) t.click() } // let go before the hold completed
     return true
   }
@@ -1747,7 +1788,12 @@ function tilePreviews() {
     if (opened || glow || stage) close()
   }, true)
   document.addEventListener('keyup', (e) => {
-    if (nativeOk && isOk(e)) { e.preventDefault(); e.stopImmediatePropagation(); return }
+    if (nativeOk && isOk(e)) {
+      e.preventDefault(); e.stopImmediatePropagation()
+      // The WebView's last word on this press. Before the app's own "let go" (it can overtake it), that is waited for too.
+      const m = nativeOk; m.webUp = true; if (m.up) doneOk(m)
+      return
+    }
     if (!isOk(e) || press?.via !== 'key' || press.released) return
     const t = press.t
     e.preventDefault()
@@ -1773,6 +1819,59 @@ function tilePreviews() {
 tilePreviews()
 
 /* ---------- the idle sit-back slideshow ---------- */
+/**
+ * Every show's title logo at the same visual size. Fitting each into one box, at whatever size the picture came in, made a
+ * long, thin logo run the full width and a squarish one the full height, so a few looked far bigger than the rest. Instead
+ * the size is worked out from the logo's shape: a wide one comes out wider and shorter, a compact one narrower and taller,
+ * and they weigh about the same on screen; the old box stays as a limit. Width and height are set together from the picture's own shape, so nothing is ever stretched.
+ */
+/**
+ * Cut away the see-through margin round a title logo, so the size worked out for it (logoSize) is the size of the lettering
+ * and not of a box with the lettering somewhere inside it. Returns true when a cropped copy is on its way (the image then
+ * loads again with it and `again` is not needed), false when there was nothing worth cutting -- a logo with no margin, or
+ * one with no transparency at all.
+ */
+function trimLogo(img, again) {
+  try {
+    const W = img.naturalWidth, H = img.naturalHeight, k = Math.min(1, 1200 / Math.max(W, H)), forShow = img._for
+    const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k))
+    const c = document.createElement('canvas'); c.width = w; c.height = h
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h)
+    const d = g.getImageData(0, 0, w, h).data, on = (x, y) => d[(y * w + x) * 4 + 3] > 12
+    const rowOn = (y) => { for (let x = 0; x < w; x++) if (on(x, y)) return true; return false }
+    const colOn = (x, y0, y1) => { for (let y = y0; y <= y1; y++) if (on(x, y)) return true; return false }
+    let t = 0; while (t < h && !rowOn(t)) t++
+    if (t >= h) return false // nothing drawn at all
+    let b = h - 1; while (b > t && !rowOn(b)) b--
+    let l = 0; while (l < w && !colOn(l, t, b)) l++
+    let r = w - 1; while (r > l && !colOn(r, t, b)) r--
+    const cw = r - l + 1, ch = b - t + 1
+    if (cw >= w * .97 && ch >= h * .97) return false // next to no margin: leave it be
+    const sx = l / k, sy = t / k, sw = cw / k, sh = ch / k
+    const out = document.createElement('canvas'); out.width = Math.round(sw); out.height = Math.round(sh)
+    out.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, out.width, out.height)
+    out.toBlob((blob) => {
+      if (img._for !== forShow) return // the slideshow has moved on to another show's logo
+      if (!blob) { again(); return }
+      if (img._blob) URL.revokeObjectURL(img._blob)
+      img._blob = URL.createObjectURL(blob); img.src = img._blob
+    }, 'image/png')
+    return true
+  } catch { return false } // a picture the page may not read (another site's): shown as it is
+}
+
+function logoSize(img) {
+  const r = img.naturalWidth / img.naturalHeight
+  if (!(r > 0) || !isFinite(r)) return
+  const u = Math.min(innerWidth, innerHeight * 16 / 9) / 100 // one percent of a 16:9 screen, whatever the window's shape
+  // Height falls a little faster than the shape widens (r^-0.55, between keeping the height and keeping the area): equal
+  // area alone made the widest logos look thin and small beside the rest.
+  let h = 13.2 * Math.pow(r, -0.55) * u, w = h * r
+  const k = Math.min(1, (Math.min(innerWidth * .32, 560)) / w, (innerHeight * .17) / h)
+  w *= k; h *= k
+  img.style.width = Math.round(w) + 'px'; img.style.height = Math.round(h) + 'px'
+}
+
 /**
  * The screensaver's shows, the ones this person is most likely to want first: Picked for you (their thumbs and what they
  * finished), Because you watched, what is new in a show they finished, then My List and what is ready on the box. Only after
@@ -1841,7 +1940,16 @@ function artSlideshow(items, opts = {}) {
     $('.arts-tags', el).innerHTML = (s.tags || []).slice(0, 3).map((w) => `<span>${esc(w)}</span>`).join('<i aria-hidden="true"></i>')
     // Neither the logo nor the name shows until it is known which: a name that is swapped for a logo a moment later is a flicker.
     info.classList.remove('has-logo', 'no-logo')
-    logo.onload = () => { if (logo.naturalWidth > 1) info.classList.add('has-logo'); else info.classList.add('no-logo') }
+    // Trimmed of the empty margin some logos carry first (trimLogo swaps in the cropped picture, which loads again), then sized.
+    logo.onload = () => {
+      if (logo.naturalWidth <= 1) { info.classList.add('no-logo'); return }
+      if (!logo._trimmed) { logo._trimmed = true; if (trimLogo(logo, () => { if (logo._for === s.id) logo.onload() })) return }
+      logoSize(logo); info.classList.add('has-logo')
+    }
+    logo._trimmed = false; logo._for = s.id
+    // A name in text: a long one is set smaller rather than running to three or four lines.
+    const nm = s.name || '', longest = Math.max(nm.length * .62, ...nm.split(/\s+/).map((w) => w.length))
+    $('.arts-t', el).style.fontSize = longest > 13 ? `max(26px, calc(${(13 / longest).toFixed(3)} * clamp(34px, 4.4vw, 84px)))` : ''
     logo.onerror = () => info.classList.add('no-logo')
     logo.alt = s.name || ''
     logo.src = `/api/art/${s.id}/logo`
@@ -2233,6 +2341,63 @@ function flashNote(text) {
   ;(document.fullscreenElement || document.body).appendChild(el) // over a fullscreen player too, or nobody sees it
   clearTimeout(noteTimer)
   noteTimer = setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400) }, 2400)
+}
+
+/* ---------- "ready to watch" ----------
+ * An episode left downloading for the first time -- the viewer picked something else to watch meanwhile, or simply went
+ * back -- is watched for here, app-wide, and when its file is whole a card says so wherever they are, with a Play button.
+ * Kept for this visit (and a reload of it), never on the server: the download itself carries on either way. */
+const READY_KEY = 'flix.readyWatch'
+let readyList = []
+try { readyList = JSON.parse(sessionStorage.getItem(READY_KEY) || '[]') } catch { readyList = [] }
+const saveReady = () => { try { sessionStorage.setItem(READY_KEY, JSON.stringify(readyList)) } catch { /* private window */ } }
+let readyT = 0
+/** Watch for an episode's file to finish: { torrentId, fileIndex, seriesId, season, label, series }. */
+function readyWatch(x) {
+  if (!x?.torrentId || readyList.some((r) => r.torrentId === x.torrentId && r.fileIndex === x.fileIndex)) return
+  readyList.push({ ...x, at: Date.now() }); saveReady()
+  if (!readyT) readyT = setTimeout(readyTick, 10_000)
+}
+async function readyTick() {
+  readyT = 0
+  for (const r of [...readyList]) {
+    // Given up on after six hours: a download that long is not one anybody is waiting at the screen for.
+    if (Date.now() - r.at > 6 * 3600_000) { readyList = readyList.filter((y) => y !== r); continue }
+    const st = await api(`/api/stream/${r.torrentId}/${r.fileIndex}/status`).catch(() => null)
+    if (!st || st.error || !((Number(st.fileProgress) || 0) >= 0.999)) continue
+    readyList = readyList.filter((y) => y !== r)
+    // Already back on that very episode: nothing to say.
+    if (location.hash === playHref(r.seriesId, r)) continue
+    readyCard(r)
+  }
+  saveReady()
+  if (readyList.length) readyT = setTimeout(readyTick, 15_000)
+}
+if (readyList.length) readyT = setTimeout(readyTick, 5000)
+/** The card: the show's poster, "Ready to watch", which episode, and Play. It goes by itself after 15 seconds. */
+function readyCard(r) {
+  document.querySelector('.ready-card')?.remove()
+  const el = document.createElement('div')
+  el.className = 'ready-card'; el.setAttribute('role', 'status')
+  el.innerHTML = `<img alt="" src="/api/art/${r.seriesId}/poster"><div class="rc-t"><small>Ready to watch</small><b>${esc(r.series || 'Your episode')}</b><span>${esc(epShort(r))}</span></div>
+    <button class="btn primary rc-play" type="button">${I.play} Play</button><button class="rc-x" type="button" aria-label="Dismiss">×</button>`
+  const host = document.fullscreenElement || document.body
+  host.appendChild(el)
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')))
+  const was = document.activeElement
+  $('img', el).onerror = function () { this.style.visibility = 'hidden' }
+  const gone = () => {
+    clearTimeout(t); el.classList.remove('on'); setTimeout(() => el.remove(), 350)
+    // The remote's highlight goes back where it was (the player, mid-episode) rather than nowhere.
+    if (el.contains(document.activeElement) && was?.isConnected) was.focus({ preventScroll: true })
+  }
+  const t = setTimeout(gone, 15_000)
+  $('.rc-play', el).onclick = () => { gone(); location.hash = playHref(r.seriesId, r) }
+  $('.rc-x', el).onclick = gone
+  // On a TV the remote needs somewhere to be: the Play button, even mid-episode (OK plays the new one; Back or waiting
+  // fifteen seconds leaves the episode as it was).
+  if (isTv) $('.rc-play', el).focus({ preventScroll: true })
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); e.stopPropagation(); gone() } })
 }
 
 /* ---------- admin ---------- */
@@ -2668,8 +2833,13 @@ function downloadsPanel(data, root) {
         const finished = (x.left ?? 0) === 0 && !!x.seedMet
         const state = finished ? 'Finished seeding' : (x.left ?? 0) > 0 ? 'Still downloading' : 'Still seeding'
         const cls = finished ? 'ok' : (x.left ?? 0) > 0 ? 'info' : 'warn'
+        // Still downloading says how much is still to come, never "100%" (a pack a few pieces short rounded up to it) and
+        // nothing about the seeding goal: seeding starts once it is all here, so a goal "met" before then (the share ratio
+        // can climb from uploading while it downloads) read as a contradiction.
+        const pctOf = (p) => { const v = p * 100; return v >= 99.5 ? Math.min(99.9, Math.floor(v * 10) / 10).toFixed(1) : String(Math.round(v)) }
+        const toGo = (n) => n >= GIB ? gb(n) : `${Math.max(1, Math.round(n / 2 ** 20))} MB`
         const left = (x.left ?? 0) > 0
-          ? `${x.progress != null ? Math.round(x.progress * 100) + '% downloaded' : 'still downloading'}${x.seedMet ? ' · seeding goal already met' : ''}`
+          ? `${x.progress != null ? pctOf(x.progress) + '% downloaded' : 'still downloading'} · ${toGo(x.left)} to go${!x.dlspeed ? ' · not moving right now' : ''}`
           : finished ? `${x.seedNote || 'Seeding goal met'}${x.notWatched?.length ? ` · not watched yet by ${esc(x.notWatched.join(', '))}` : ''}${x.leaving_at ? ' · leaving soon' : ''}`
           : (x.seedNote || `${Math.max(0, req.minHours - x.seedHours).toFixed(0)} h more seeding, or ratio ${x.ratio.toFixed(2)} of ${req.minRatio}:1`)
         return `<li class="trow tgrp"><div class="tgrp-body">${tposter(x.series_id)}<span class="tgrp-txt"><b>${esc(x.series)}</b>
@@ -4191,6 +4361,9 @@ export {
   ytApi,
   ytIdentity,
   ytSettled,
+  videoTrailer,
+  readyWatch,
+  playHref,
   setLogPlayer,
   setCleanup,
 }

@@ -12,7 +12,8 @@
  * here answers 502 at once, and the page falls back to YouTube's own player as before.
  */
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { config } from './config.ts'
 
@@ -29,6 +30,26 @@ function assetName(): string | null {
   return null
 }
 
+/**
+ * How getting the TV's trailers is going, for Settings > Health: the TV only ever sees "it didn't play", so the reason
+ * (yt-dlp could not be downloaded, YouTube refused this server, a link that would not download) is kept here.
+ */
+export const trailerState = {
+  installError: null as string | null,
+  resolved: 0, failedRuns: 0, failsInARow: 0,
+  lastFail: null as { videoId: string; message: string; at: number } | null,
+  lastOkAt: 0,
+  keepError: null as { videoId: string; message: string; at: number } | null,
+}
+const noteFail = (videoId: string, message: string) => {
+  trailerState.failedRuns++; trailerState.failsInARow++
+  trailerState.lastFail = { videoId, message: message.slice(0, 300), at: Date.now() }
+}
+/** How many trailers are kept on the box. */
+export function keptCount(): number {
+  try { return readdirSync(join(config.dataDir, 'trailers')).filter((f) => f.endsWith('.mp4') && !f.endsWith('.level.mp4')).length } catch { return 0 }
+}
+
 let installing: Promise<string | null> | null = null
 let installFailedAt = 0
 /** The path of a working yt-dlp, fetching (or refreshing) it first when needed. null: none can be had right now. */
@@ -41,7 +62,7 @@ export function ytDlp(): Promise<string | null> {
   if (Date.now() - installFailedAt < 3600_000) return Promise.resolve(existsSync(BIN) ? BIN : null)
   installing = (async () => {
     const name = assetName()
-    if (!name) return null
+    if (!name) { trailerState.installError = `no yt-dlp build for ${process.platform}/${process.arch}`; return null }
     try {
       const res = await fetch(RELEASE + name, { signal: AbortSignal.timeout(120_000), redirect: 'follow' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -52,10 +73,12 @@ export function ytDlp(): Promise<string | null> {
       chmodSync(BIN + '.new', 0o755)
       renameSync(BIN + '.new', BIN)
       console.log(`[trailer] yt-dlp fetched (${name}, ${(buf.length / 1e6).toFixed(1)} MB)`)
+      trailerState.installError = null
       return BIN
     } catch (e: any) {
       installFailedAt = Date.now()
       console.warn(`[trailer] could not fetch yt-dlp: ${e.message}`)
+      trailerState.installError = `could not download yt-dlp from GitHub: ${e.message}`
       return existsSync(BIN) ? BIN : null
     } finally { installing = null }
   })()
@@ -83,18 +106,25 @@ function resolveWith(bin: string, videoId: string): Promise<Direct | null> {
     p.stdout.on('data', (d) => { if (out.length < 8_000_000) out += d })
     p.stderr.on('data', (d) => { if (err.length < 4000) err += d })
     const kill = setTimeout(() => p.kill('SIGKILL'), 45_000)
-    p.on('error', () => { clearTimeout(kill); done(null) })
+    p.on('error', (e) => { clearTimeout(kill); noteFail(videoId, `yt-dlp would not start: ${e.message}`); done(null) })
     p.on('close', (code) => {
       clearTimeout(kill)
-      if (code !== 0) { console.warn(`[trailer] yt-dlp ${videoId}: exit ${code}: ${err.trim().split('\n').pop()?.slice(0, 300)}`); return done(null) }
+      if (code !== 0) {
+        // The line that says why, not the last one (often a hint about --verbose).
+        const lines = err.trim().split('\n'), why = (lines.find((l) => /^ERROR:/.test(l)) ?? lines.pop() ?? '').slice(0, 300)
+        console.warn(`[trailer] yt-dlp ${videoId}: exit ${code}: ${why}`)
+        noteFail(videoId, code === null ? 'yt-dlp took longer than 45 seconds' : why || `yt-dlp exit ${code}`)
+        return done(null)
+      }
       try {
         const j = JSON.parse(out)
         const f = j.requested_downloads?.[0] ?? j
         const url: string | undefined = f.url
-        if (!url || !/^https:\/\//.test(url)) return done(null)
+        if (!url || !/^https:\/\//.test(url)) { noteFail(videoId, 'yt-dlp found no single MP4 with picture and sound'); return done(null) }
+        trailerState.resolved++; trailerState.failsInARow = 0; trailerState.lastOkAt = Date.now()
         const exp = Number(new URL(url).searchParams.get('expire')) * 1000
         done({ url, headers: f.http_headers ?? j.http_headers ?? {}, type: f.ext === 'webm' ? 'video/webm' : 'video/mp4', expires: Number.isFinite(exp) && exp > 0 ? exp - 10 * 60_000 : Date.now() + 3 * 3600_000 })
-      } catch { done(null) }
+      } catch { noteFail(videoId, 'yt-dlp gave an answer that could not be read'); done(null) }
     })
   })
 }
@@ -123,3 +153,122 @@ export function directTrailer(videoId: string): Promise<Direct | null> {
 
 /** Forget a link that stopped working (YouTube answered 403), so the next play asks yt-dlp again. */
 export function dropDirect(videoId: string) { cache.delete(videoId) }
+
+/* ---------- the bytes, in pieces ----------
+ * YouTube's video servers do not keep one long download going: a single request for the whole file was throttled or simply
+ * cut off partway, and the television's <video> then stopped in the middle of the trailer ("it starts playing and then cuts
+ * out"), or, with a link that had gone stale, never started. So the file is asked for a piece at a time (as yt-dlp itself
+ * does), each piece retried, and a link YouTube refuses is worked out afresh and the download carries on from the same
+ * byte. And each trailer is kept on the box once it has been fetched whole, so a second play is read from the disk. */
+const PIECE = 2 * 1024 * 1024
+const TRAILER_DIR = join(config.dataDir, 'trailers')
+const KEEP = 200
+const fileOf = (videoId: string) => join(TRAILER_DIR, `${videoId}.mp4`)
+
+/** A trailer already kept on the box, or null. */
+export function keptTrailer(videoId: string): { path: string; size: number } | null {
+  if (!/^[\w-]{11}$/.test(videoId)) return null
+  try { const st = statSync(fileOf(videoId)); return st.size > 0 ? { path: fileOf(videoId), size: st.size } : null } catch { return null }
+}
+
+/** One piece, bytes a..b of the file, with up to three tries; a refused link is worked out again once. */
+async function piece(videoId: string, a: number, b: number, signal?: AbortSignal): Promise<{ buf: Buffer; total: number; type: string }> {
+  let refreshed = false
+  for (let tries = 0; ; tries++) {
+    const d = await directTrailer(videoId)
+    if (!d) throw new Error('no direct trailer')
+    const headers: Record<string, string> = { ...d.headers, range: `bytes=${a}-${b}` }
+    delete headers['Accept-Encoding']; delete headers['accept-encoding']
+    try {
+      const res = await fetch(d.url, { headers, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000) })
+      if ((res.status === 403 || res.status === 410) && !refreshed) { res.body?.cancel().catch(() => {}); dropDirect(videoId); refreshed = true; tries--; continue }
+      if (res.status !== 206 && res.status !== 200) { res.body?.cancel().catch(() => {}); throw new Error(`HTTP ${res.status}`) }
+      // Read as it comes: an answer cut off partway still gives what arrived, and the next piece carries on from there.
+      const got: Buffer[] = []
+      try { for await (const c of res.body as any) got.push(Buffer.from(c)) } catch (e) { if (!got.length) throw e }
+      const buf = Buffer.concat(got)
+      const total = Number(/\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1] ?? (res.status === 200 ? buf.length : NaN))
+      if (!Number.isFinite(total) || !buf.length) throw new Error('no length')
+      // A server that ignored the range sent the whole file: only the asked-for part is used.
+      return { buf: res.status === 200 ? buf.subarray(a, b + 1) : buf, total, type: d.type }
+    } catch (e) {
+      if (signal?.aborted || tries >= 2) throw e
+      await new Promise((r) => setTimeout(r, 400 * (tries + 1)))
+    }
+  }
+}
+
+/** The size and type of a trailer's file, from its first piece (which is kept, so the start is not asked for twice). */
+export async function trailerHead(videoId: string, signal?: AbortSignal) {
+  const first = await piece(videoId, 0, PIECE - 1, signal)
+  return { total: first.total, type: first.type, first: first.buf }
+}
+
+/** Bytes a..b of a trailer, as a stream fed piece by piece. `first` is the file's opening piece, when already in hand. */
+export function trailerBytes(videoId: string, a: number, b: number, first: Buffer | null, signal: AbortSignal): Readable {
+  let pos = a
+  return Readable.from((async function* () {
+    while (pos <= b) {
+      if (first && pos < first.length) { const part = first.subarray(pos, Math.min(first.length, b + 1)); pos += part.length; yield part; continue }
+      const { buf } = await piece(videoId, pos, Math.min(b, pos + PIECE - 1), signal)
+      pos += buf.length
+      yield buf
+    }
+  })())
+}
+
+/** `src`'s sound levelled to -20 LUFS (EBU R128, one pass) into `dst`, the picture copied; true when it worked. */
+function levelled(src: string, dst: string): Promise<boolean> {
+  return new Promise((done) => {
+    const p = spawn('nice', ['-n', '19', 'ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy',
+      '-af', 'loudnorm=I=-20:TP=-2:LRA=11', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-movflags', '+faststart', '-f', 'mp4', dst], { stdio: ['ignore', 'ignore', 'pipe'] })
+    let err = ''
+    p.stderr.on('data', (d) => { if (err.length < 2000) err += d })
+    const kill = setTimeout(() => p.kill('SIGKILL'), 120_000)
+    p.on('error', () => { clearTimeout(kill); done(false) })
+    p.on('close', (code) => { clearTimeout(kill); if (code !== 0) console.warn(`[trailer] could not level the sound: ${err.trim().split('\n').pop()?.slice(0, 200)}`); done(code === 0) })
+  })
+}
+
+const saving = new Map<string, Promise<void>>()
+let saveChain: Promise<unknown> = Promise.resolve()
+/** Fetch a trailer whole onto the box, in the background, one at a time; at most KEEP are kept (the oldest go). */
+export function keepTrailer(videoId: string): Promise<void> {
+  if (!/^[\w-]{11}$/.test(videoId) || keptTrailer(videoId)) return Promise.resolve()
+  const on = saving.get(videoId)
+  if (on) return on
+  const job = (saveChain = saveChain.catch(() => {}).then(async () => {
+    if (keptTrailer(videoId)) return
+    mkdirSync(TRAILER_DIR, { recursive: true })
+    let head
+    try { head = await trailerHead(videoId) } catch (e: any) {
+      trailerState.keepError = { videoId, message: String(e?.message ?? e).slice(0, 300), at: Date.now() }
+      throw e
+    }
+    if (head.total > 200 * 1024 * 1024) return // not a trailer
+    const part = fileOf(videoId) + '.part'
+    const out = createWriteStream(part)
+    try {
+      out.write(head.first)
+      for (let pos = head.first.length; pos < head.total;) {
+        const { buf } = await piece(videoId, pos, Math.min(head.total - 1, pos + PIECE - 1))
+        if (!out.write(buf)) await new Promise((r) => out.once('drain', r))
+        pos += buf.length
+      }
+      await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())))
+      // One trailer is mixed far louder than the next. Kept, its sound is levelled to one loudness (the picture is copied
+      // as it is); should ffmpeg fail, the trailer is kept as it came.
+      const level = fileOf(videoId) + '.level.mp4'
+      if (await levelled(part, level)) { renameSync(level, fileOf(videoId)); rmSync(part, { force: true }) }
+      else { rmSync(level, { force: true }); renameSync(part, fileOf(videoId)) }
+      const all = readdirSync(TRAILER_DIR).filter((f) => f.endsWith('.mp4')).map((f) => ({ f, t: statSync(join(TRAILER_DIR, f)).mtimeMs })).sort((x, y) => y.t - x.t)
+      for (const { f } of all.slice(KEEP)) rmSync(join(TRAILER_DIR, f), { force: true })
+    } catch (e: any) {
+      out.destroy(); rmSync(part, { force: true })
+      console.warn(`[trailer] could not keep ${videoId}: ${e?.message ?? e}`)
+      trailerState.keepError = { videoId, message: String(e?.message ?? e).slice(0, 300), at: Date.now() }
+    }
+  })).finally(() => saving.delete(videoId)) as Promise<void>
+  saving.set(videoId, job)
+  return job
+}

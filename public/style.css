@@ -1070,7 +1070,7 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: var(--tv-ring); ou
 }
 @keyframes markClear {
   0% { transform: scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
-  25% { transform: scale(1.3) rotate(-3deg); opacity: 0.35; animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  25% { transform: scale(1.3) rotate(-3deg); opacity: 0.15; animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
   50% { transform: scale(2.2) rotate(-6deg); opacity: 0; animation-timing-function: linear; }
   70% { transform: scale(4) rotate(-9deg); opacity: 0; animation-timing-function: linear; }
   85% { transform: scale(7.5) rotate(-11deg); opacity: 0; animation-timing-function: linear; }
@@ -1084,7 +1084,7 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: var(--tv-ring); ou
   100% { opacity: 0; transform: scale(1.16); filter: brightness(1.7) blur(12px); }
 }
 #msg:empty { display: none; }
-@media (prefers-reduced-motion: reduce) { .mark svg { animation: markFade .5s forwards; } .mark svg g { animation: none; opacity: 1; } .mark .ripple, .mark .sweep { display: none; } .mark .aura, .mark .aura::before, .mark .aura::after { animation: none; opacity: 1; } .p-wait.gone .mark { animation: none; opacity: 0; transition: opacity .4s ease; } @keyframes markFade { to { opacity: 1; } } }
+@media (prefers-reduced-motion: reduce) { html:not(.tv) .mark svg { animation: markFade .5s forwards; } html:not(.tv) .mark svg g { animation: none; opacity: 1; } html:not(.tv) .mark .ripple, html:not(.tv) .mark .sweep { display: none; } html:not(.tv) .mark .aura, html:not(.tv) .mark .aura::before, html:not(.tv) .mark .aura::after { animation: none; opacity: 1; } html:not(.tv) .p-wait.gone .mark { animation: none; opacity: 0; transition: opacity .4s ease; } @keyframes markFade { to { opacity: 1; } } }
 
 /* ---------- downloads ---------- */
 .eside { display: flex; align-items: center; gap: 10px; }
@@ -1134,13 +1134,13 @@ svg.inl { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 .arts-shade { position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(ellipse 70% 60% at 0% 100%, rgba(0,0,0,.78), rgba(0,0,0,.35) 55%, transparent 80%), linear-gradient(to top, rgba(0,0,0,.55), transparent 35%); }
 /* The title: the show's own logo, else its name, with three words about it underneath ("Gritty · Suspenseful · Drama"). */
-.arts-info { position: absolute; left: 6vw; bottom: 9vh; max-width: 44vw; display: grid; justify-items: start; gap: 2.2vh; opacity: 0; transition: opacity 1.2s ease .3s; }
+.arts-info { position: absolute; left: 6vw; bottom: 9vh; max-width: 44vw; display: grid; justify-items: center; gap: 2.2vh; opacity: 0; transition: opacity 1.2s ease .3s; }
 .arts-info.has-logo, .arts-info.no-logo { opacity: 1; }
-.arts-logo { display: none; max-width: min(36vw, 620px); max-height: 22vh; width: auto; height: auto; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 22px rgba(0,0,0,.65)); }
+.arts-logo { display: none; max-width: min(32vw, 560px); max-height: 17vh; width: auto; height: auto; object-fit: contain; object-position: center bottom; filter: drop-shadow(0 4px 22px rgba(0,0,0,.65)); }
 .arts-info.has-logo .arts-logo { display: block; }
-.arts-t { margin: 0; text-align: left; font-family: "Bebas Neue", "Oswald", "Arial Narrow", Impact, system-ui, sans-serif; font-weight: 900; font-size: clamp(34px, 4.4vw, 84px); line-height: .94; letter-spacing: -.01em; text-transform: uppercase; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.75); overflow-wrap: anywhere; }
+.arts-t { margin: 0; text-align: center; font-family: "Bebas Neue", "Oswald", "Arial Narrow", Impact, system-ui, sans-serif; font-weight: 900; font-size: clamp(34px, 4.4vw, 84px); line-height: .94; letter-spacing: -.01em; text-transform: uppercase; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.75); overflow-wrap: anywhere; }
 .arts-info.has-logo .arts-t { display: none; }
-.arts-tags { display: flex; flex-wrap: wrap; align-items: center; gap: .55em; font-size: clamp(15px, 1.35vw, 26px); font-weight: 600; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.8); }
+.arts-tags { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .55em; font-size: clamp(15px, 1.35vw, 26px); font-weight: 600; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.8); }
 .arts-tags:empty { display: none; }
 .arts-tags > i { width: .28em; height: .28em; border-radius: 50%; background: rgba(255,255,255,.75); }
 /* Flix's mark at the bottom right, where a streaming app keeps its own. */
@@ -1585,7 +1585,7 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    root, so the Queue's own card (which holds the tile, and carries the width) has them too: on the tile alone, the card's
    var(--pv-t) was undefined and a Queue card jumped to its new width instead of growing. */
 :root { --pv-t: width .32s var(--pv-snap); }
-.tile.pv-grow, .qcard.pv-grow { --pv-t: width .7s var(--pv-ease); }
+.tile.pv-grow, .qcard.pv-grow { --pv-t: width .5s var(--pv-ease); }
 .tile { --pv-w: 448px; transition: var(--pv-t); }
 /* Grown, a card is a 16:9 box exactly as tall as a poster was: 448 x 252 is 16/9, and 252 is what the poster was, so the
    row's height never changes and the tiles beside it only shift sideways. A wide card is 16:9 to begin with, so it gets its
@@ -1675,10 +1675,11 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
 /* The tracer is drawn by ROTATING a real element, not by animating a registered custom property through a conic-gradient.
    A --pv-t angle animation repaints the whole ring every frame, which a television's WebView cannot keep up with (it
    stutters or drops it outright); a rotate() on its own layer is composited by the GPU and runs at the panel's rate.
-   The ring is drawn far larger than the poster and rotated about its own centre, so the bright band sweeps the edge. */
-.pv-glow > b { position: absolute; inset: -4px; border-radius: calc(var(--radius) + 4px); padding: 4px; pointer-events: none; overflow: hidden;
+   The ring is drawn far larger than the poster and rotated about its own centre, so the bright band sweeps the edge.
+   The band is 8px wide (4px outside the poster, 4px over its edge): at 4px it read as a hairline, at 16px as too heavy. */
+.pv-glow > b { position: absolute; inset: -4px; border-radius: calc(var(--radius) + 4px); padding: 8px; pointer-events: none; overflow: hidden;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  filter: drop-shadow(0 0 5px var(--accent)) drop-shadow(0 0 12px var(--accent-2));
+  filter: drop-shadow(0 0 8px var(--accent)) drop-shadow(0 0 18px var(--accent-2));
   animation: pvTrace var(--pv-rest, 2s) cubic-bezier(.45,.05,.55,.95) forwards; will-change: opacity; }
 /* Two comets, opposite each other, in one square twice the poster's diagonal so the corners are always covered. */
 .pv-glow > b::before { content: ""; position: absolute; left: 50%; top: 50%; width: 220%; aspect-ratio: 1; margin: -110% 0 0 -110%;
@@ -2153,6 +2154,8 @@ html:not(.tv) .p-frame img { animation: frameDrift 26s ease-in-out infinite alte
 .pf-tr { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .8s ease; }
 .pf-tr.on { opacity: 1; }
 .pf-tr iframe { position: absolute; left: 50%; top: 50%; width: 100%; height: auto; aspect-ratio: 16 / 9; transform: translate(-50%, -50%) scale(1.04); border: 0; }
+/* The TV's own copy of the trailer (videoTrailer), filling the frame the same way. */
+.pf-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: transparent; }
 .p-frame::after { z-index: 1; }
 /* a first download says nothing but what it is and how long: no status line, no explanation */
 .p-wait.first:has(> .mark) #msg, .p-wait.first:has(> .mark) .p-why { display: none; }
@@ -2196,10 +2199,13 @@ html.tv .p-wait .p-bar i::before { display: none; }
 .p-wait.intro > .p-under, .p-wait.intro > .p-art { display: none; }
 .p-wait.intro > .mark { visibility: hidden; }
 /* The hand-over: the streaks and the glow die away, the black thins to the wait screen's, and the logo flies to its place. */
-.p-intro.morph { background: transparent; transition: background .9s ease; pointer-events: none; }
-.p-intro.morph .pi-fx, .p-intro.morph .pi-glow, .p-intro.morph .pi-flash { opacity: 0 !important; transition: opacity .55s ease; animation-play-state: paused; }
-.p-intro.morph .pi-logo { transition: transform .8s cubic-bezier(.65,0,.25,1); }
-.p-intro.landed .pi-logo { opacity: 0 !important; transition: opacity .4s ease .05s; }
+.p-intro.morph { background: transparent; transition: background .8s ease .15s; pointer-events: none; }
+.p-intro.morph .pi-logo { transition: transform 1s cubic-bezier(.55,0,.15,1); }
+.p-wait.handing > .mark { visibility: hidden; }
+/* the screen's logo picks up its float from the start, so it is exactly where the opening's logo came to rest */
+.mark.from-intro .mark-lift { animation-name: markFloatB; }
+@keyframes markFloatB { 0%, 100% { transform: none; } 50% { transform: translateY(-5px); } }
+.p-intro.landed .pi-logo { opacity: 0 !important; transition: opacity .3s ease .05s; }
 .mark.from-intro { animation: piFade .45s ease both; }
 /* The picture is ready. The rays and the glow fade first, and the black stays. Then the logo clears -- its glass and its
    mark fade -- leaving a window of its exact shape cut in the black with the show playing in it, and that window flies at
@@ -2239,10 +2245,13 @@ html.tv .p-wait .p-bar i::before { display: none; }
   background: radial-gradient(circle, rgba(255,240,230,.95), rgba(255,107,74,.55) 18%, rgba(255,61,113,.2) 40%, transparent 68%); animation: piFlash 1.6s ease-out 1.1s forwards; }
 .p-intro .pi-logo { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: clamp(120px, 19vmin, 240px); aspect-ratio: 1; transform: scale(.55); opacity: 0;
   will-change: transform, opacity;
-  animation: piArrive 1.5s linear .1s both, piDrift 9s cubic-bezier(.25, .45, .6, 1) 1.3s both; }
+  animation: piArrive 1.5s linear .1s both, piDrift 10s linear 1.3s both; }
 /* After the arrival it never comes to rest: a slow drift on toward the viewer (the scale property, apart from the
    arrival's transform), so it slows to a crawl and then speeds away into the window. */
-@keyframes piDrift { from { scale: 1; } to { scale: 2.4; } }
+/* Landed smaller than its box (.7), it never stops: it keeps coming on toward the viewer at one slow, steady
+   rate, about a quarter bigger by the time the show opens (at half that pace it read as stopped). (It used to head for 2.4x on an easing curve, and was far too big by
+   the way out; eased to a stop instead, it looked frozen.) */
+@keyframes piDrift { from { scale: .7; } to { scale: 1.5; } }
 .p-intro .pi-logo::before { content: ""; position: absolute; inset: 1.5%; border-radius: 23%; background: #0d0f15; }
 .p-intro .pi-logo svg { position: relative; width: 100%; height: 100%; display: block; filter: drop-shadow(0 18px 50px rgba(0,0,0,.6)); }
 .p-wait.gone .p-intro .pi-logo { animation: piClear 1.6s linear forwards; }
@@ -2267,7 +2276,7 @@ html.tv .p-wait .p-bar i::before { display: none; }
 }
 @keyframes piClear {
   0% { transform: scale(1) rotate(0deg); opacity: 1; animation-timing-function: cubic-bezier(.3, .12, .75, .55); }
-  25% { transform: scale(1.3) rotate(-3deg); opacity: 0.35; animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
+  25% { transform: scale(1.3) rotate(-3deg); opacity: 0.15; animation-timing-function: cubic-bezier(.35, .2, .8, .7); }
   50% { transform: scale(2.2) rotate(-6deg); opacity: 0; animation-timing-function: linear; }
   70% { transform: scale(4) rotate(-9deg); opacity: 0; animation-timing-function: linear; }
   85% { transform: scale(7.5) rotate(-11deg); opacity: 0; animation-timing-function: linear; }
@@ -2290,7 +2299,7 @@ html.tv .p-intro .pi-logo { animation-name: piArriveTv, piDrift; }
 }
 .p-intro.still .pi-glow { animation: none; opacity: 1; }
 .p-intro.still .pi-logo { animation: piFade .5s ease forwards; scale: none; transform: none; }
-@media (prefers-reduced-motion: reduce) { .p-wait.gone .mark::after { display: none; } }
+@media (prefers-reduced-motion: reduce) { html:not(.tv) .p-wait.gone .mark::after { display: none; } }
 /* The space box read from across the room: bigger words, a roomier list, and buttons in proportion to them. (Last in the
    file, so it outranks the TV's general .pin-box width and button size.) */
 html.tv .space-box { width: min(660px, 100%); padding: 34px; gap: 16px; }
@@ -2318,13 +2327,6 @@ html.tv .sp-none { font-size: 17px; }
 html.redraw #app *, html.redraw #app *::before, html.redraw #app *::after { animation: none !important; transition: none !important; }
 html.redraw #app .rise, html.redraw #app .reveal .tile.rise { opacity: 1 !important; transform: none !important; }
 
-/* A television's hand-over from the logo to the picture (revealWait): the layer, black and all, fades as one surface over
-   half a second, nothing inside it moving or fading on its own. */
-html.tv .p-wait.gone.tvfade { background: #000; opacity: 0; visibility: visible; transition: opacity .45s ease; will-change: opacity; }
-/* Everything in it holds still where it is (the way-out animations rest on their first, fully shown frame). */
-html.tv .p-wait.gone.tvfade *, html.tv .p-wait.gone.tvfade *::before { animation-play-state: paused !important; transition: none !important; }
-html.tv .p-wait.gone.tvfade .p-intro { opacity: 1; }
-html.tv .p-wait.gone.tvfade .mark::after { display: none; }
 
 /* ---------- 0.3.174 fixes ---------- */
 /* The account menu is the same glass as the PIN box and the other cards: the surface at two-thirds with the page blurred
@@ -2352,23 +2354,15 @@ html.tv .snav .pills .pill[aria-selected="true"]:focus { background-color: var(-
    YouTube's to crop away, so the picture simply fills the card, or the billboard, edge to edge. */
 .pv-stage > video.pv-vid { left: 0; top: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; background: transparent; }
 .hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; border: 0; }
-/* The light round a held poster, on a television: a plain bright ring and halo that brightens over the hold and breathes
-   while the trailer loads. The full version (a masked conic ring and comets) leans on mask compositing and color-mix,
-   and on the TV's WebView nothing of it was seen at all -- the hold looked like it did nothing. Box shadows and opacity
-   only, which every WebView draws. */
-html.tv .pv-glow > b { display: none; }
-html.tv .pv-glow > i::before, html.tv .pv-glow > i::after { display: none; }
-html.tv .pv-glow > i { inset: -5px; border-radius: calc(var(--radius) + 5px); border: 3px solid #fff;
-  box-shadow: 0 0 0 2px var(--accent), 0 0 22px 6px rgba(255, 92, 70, .75), 0 0 46px 12px rgba(255, 61, 110, .35); }
-html.tv .pv-glow > i { animation: pvChargeTv var(--pv-rest, 1.3s) ease-out forwards, pvBreathe 1.6s ease-in-out var(--pv-rest, 1.3s) infinite; }
-html.tv .pv-glow.pop > i { animation: pvPop .85s cubic-bezier(.2,.7,.3,1) forwards; }
-@keyframes pvChargeTv { 0% { opacity: .45; } 100% { opacity: 1; } }
-/* The same light as the poster's own box-shadow (pv-charge, set by lightGlow in app.js): what the TV's highlight is drawn
-   with, so it shows on every television. It brightens over the hold, then breathes while the trailer loads. */
-html.tv .tile.pv-charge .poster, html.tv .tile.pv-charge:focus .poster { transition: transform .18s var(--ease), box-shadow var(--pv-rest, 1.3s) ease-out;
-  box-shadow: 0 0 0 4px #fff, 0 0 0 7px var(--accent), 0 0 34px 12px rgba(255, 92, 70, .7); }
-html.tv .tile.pv-charged .poster, html.tv .tile.pv-charged:focus .poster { animation: pvRingTv 1.4s ease-in-out infinite; }
-@keyframes pvRingTv { 50% { box-shadow: 0 0 0 4px #fff, 0 0 0 7px var(--accent), 0 0 18px 4px rgba(255, 92, 70, .45); } }
+/* The light round a held poster, on a television: the same comets as a phone's, chasing round the edge, 8px wide. The
+   phone's ring is cut out of the spinning square with mask compositing, which a TV's WebView did not draw at all (the hold
+   looked like it did nothing), so on a TV the frame is cut with a clip-path polygon instead -- the outer edge, then the
+   inner edge the other way round, leaving a hole -- which every WebView draws. No drop-shadow filter: a filter over the
+   spinning square would repaint every frame, where the rotate alone is run by the GPU. The halo and the old static ring
+   (box shadows on the poster) are gone: the tracer is the sign that the hold is working. */
+html.tv .pv-glow > i { display: none; }
+html.tv .pv-glow > b { -webkit-mask: none; mask: none; filter: none; inset: -4px; padding: 0; border-radius: 0;
+  --w: 8px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, var(--w) var(--w), var(--w) calc(100% - var(--w)), calc(100% - var(--w)) calc(100% - var(--w)), calc(100% - var(--w)) var(--w), var(--w) var(--w)); }
 /* "Loading trailer…" (and "No trailer for this show"): the hint's pill, with a small spinner, shown on an opened card too. */
 .pv-hint.pv-load { display: inline-flex; align-items: center; gap: 8px; }
 .tile.pv-grow .pv-hint.pv-load { display: inline-flex; }
@@ -2379,7 +2373,7 @@ html.tv .pv-hint.pv-load { font-size: 17px; padding: 8px 16px; bottom: 16px; }
 .pv-hint.pv-load.no { white-space: normal; text-align: center; line-height: 1.25; width: max-content; }
 html.tv .pv-spin { width: 16px; height: 16px; border-width: 3px; }
 
-@media (prefers-reduced-motion: reduce) { .p-wait.gone .p-intro { background: #000; opacity: 0; transition: opacity .5s ease; } .p-wait.gone .p-intro .pi-logo, .p-wait.gone .p-intro .pi-win, .p-wait.gone .mark .mark-win, .p-wait.gone .mark .mark-lift { animation: none; } .p-wait.gone .p-intro .pi-win, .p-wait.gone .mark .mark-win { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { html:not(.tv) .p-wait.gone .p-intro { background: #000; opacity: 0; transition: opacity .5s ease; } html:not(.tv) .p-wait.gone .p-intro .pi-logo, html:not(.tv) .p-wait.gone .p-intro .pi-win, html:not(.tv) .p-wait.gone .mark .mark-win, html:not(.tv) .p-wait.gone .mark .mark-lift { animation: none; } html:not(.tv) .p-wait.gone .p-intro .pi-win, html:not(.tv) .p-wait.gone .mark .mark-win { opacity: 0; } }
 
 /* ---------- caption size (Profile -> Caption size; html[data-cue] is set by applyCueSize in app.js) ---------- */
 html[data-cue="s"] .player video::cue { font-size: .85em; }
@@ -2397,3 +2391,120 @@ html[data-cue="l"] .p-carcue { font-size: clamp(19px, 6.6vh, 34px); }
   text-shadow: 1.5px 0 0 rgba(0,0,0,.55), -1.5px 0 0 rgba(0,0,0,.55), 0 1.5px 0 rgba(0,0,0,.55), 0 -1.5px 0 rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.55); transition: font-size .2s ease; }
 html[data-cue="s"] .cue-sample span { font-size: 12px; }
 html[data-cue="l"] .cue-sample span { font-size: 20px; }
+
+/* ---------- "watch this while you wait" and "ready to watch" ----------
+   The first one sits on the download screen under the bar: a poster, which episode, and Play. The second is a card in the
+   bottom-right corner, wherever the viewer is, when an episode left downloading is whole. Both are the app's glass. */
+.p-mean, .ready-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; text-align: left;
+  padding: 12px 14px; border-radius: 16px; background-color: var(--glass-fill, rgba(20,22,30,.8)); background-image: var(--glass, none);
+  box-shadow: var(--glass-edge, 0 8px 26px rgba(0,0,0,.45)); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); color: #fff; }
+.p-mean { width: min(440px, 84vw); margin: 14px auto 0; justify-self: center; animation: noteIn .35s var(--ease-out) both; }
+.p-mean img, .ready-card img { width: 44px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; background: rgba(255,255,255,.08); }
+.p-mean small, .ready-card small { display: block; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--accent); text-transform: uppercase; }
+.p-mean b, .ready-card b { display: block; font-size: 15px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-mean span, .ready-card span { display: block; font-size: 13px; color: rgba(255,255,255,.75); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-mean .btn, .ready-card .btn { padding: 9px 16px; white-space: nowrap; }
+.ready-card { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 16px)); z-index: 70;
+  grid-template-columns: auto minmax(0, 1fr) auto auto; width: min(420px, calc(100vw - 32px));
+  opacity: 0; transform: translateY(16px); transition: opacity .3s ease, transform .35s var(--ease-out); }
+.ready-card.on { opacity: 1; transform: none; }
+/* Over a bright picture the glass read as a smudge: the corner card is nearly solid. */
+.ready-card { background-color: rgba(14,16,22,.9); }
+.ready-card .rc-x { width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(255,255,255,.12); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+html.tv .p-mean, html.tv .ready-card { width: min(520px, 60vw); padding: 14px 18px; }
+html.tv .p-mean img, html.tv .ready-card img { width: 56px; }
+html.tv .p-mean b, html.tv .ready-card b { font-size: 19px; } html.tv .p-mean span, html.tv .ready-card span { font-size: 16px; } html.tv .p-mean small, html.tv .ready-card small { font-size: 14px; }
+html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--tv-ring); transform: scale(1.06); }
+@media (prefers-reduced-motion: reduce) { .p-mean { animation: none; } .ready-card { transition: none; } }
+
+/* ---------- the first download, laid out once ----------
+   The trailer's window, the bar, what it is and how long, and under them the facts and "watch this while you wait" --
+   side by side on a wide screen, one over the other on an upright phone. Every one of those has its place from the moment
+   the screen shows, so what arrives later (the facts, the suggestion, the trailer) comes in where it stands and nothing
+   moves. The window takes whatever height the rest leaves, so the whole screen fits a television's 540-pixel-high page as
+   well as a laptop's. */
+.p-wait.first:has(> .mark) { --mk: 40px; --mk-top: clamp(6px, 2vh, 22px); --pad: 24px; padding-top: var(--pad); padding-bottom: var(--pad); }
+/* the logo: a little smaller and higher, and the space it takes is what the window is measured against, so it never sits
+   over the window's top edge */
+.p-wait.first:has(> .mark) > .mark { width: var(--mk); height: var(--mk); margin: var(--mk-top) 0 0; }
+.p-wait.first:has(> .mark) > .p-under {
+  --above: calc(2 * var(--pad) + var(--mk-top) + var(--mk) + 18px);
+  --fact-lines: 3; --fact-h: calc(28px + 18px + 8px + var(--fact-lines) * 1.5 * 14px);
+  --gap: 16px; --title-h: 46px;
+  --below: calc(17px + var(--title-h) + var(--gap) + var(--fact-h) + 8px);
+  width: min(1120px, 92vw, calc((100vh - var(--above) - var(--below)) * 21 / 9));
+  width: min(1120px, 92vw, calc((100dvh - var(--above) - var(--below)) * 21 / 9));
+  min-width: min(420px, 92vw);
+}
+/* The screen comes in as the opening's black clears and its logo glides up (introOff): the window first, everything under
+   it a beat later as one movement, then the cards. */
+.p-wait.first:has(> .mark) .p-frame { max-height: none; animation: firstIn .8s var(--ease-out) .3s backwards; }
+.p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-bar, .p-wait.first:has(> .mark) .p-eta { animation: firstUp .7s var(--ease-out) .5s backwards; }
+.p-wait.first:has(> .mark) .p-title { min-height: 0; }
+.p-wait.first:has(> .mark) #cnc, .p-wait.first:has(> .mark) .p-stats[hidden] { display: none; }
+@keyframes firstIn { from { opacity: 0; transform: scale(.975); } }
+@keyframes firstUp { from { opacity: 0; transform: translateY(8px); } }
+/* the row under the bar; a little wider than the window when that is narrow (a television's short page) */
+.p-extra { display: contents; }
+.p-wait.first:has(> .mark) .p-extra { --xw: max(100%, min(92vw, 780px)); display: grid; grid-row: 7; grid-column: 1 / -1; width: var(--xw); margin: var(--gap) calc((100% - var(--xw)) / 2) 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, clamp(270px, 38%, 380px)); grid-template-rows: var(--fact-h); gap: var(--gap); }
+.p-wait.first.nomean:has(> .mark) .p-extra { grid-template-columns: minmax(0, 720px); justify-content: center; }
+.p-wait.first.nomean:has(> .mark) .p-mslot { display: none; }
+.p-wait.first.nofacts:has(> .mark) .p-extra { grid-template-columns: minmax(0, 600px); justify-content: center; }
+.p-wait.first.nofacts.nomean:has(> .mark) .p-extra { display: none; }
+/* the facts: a glass card of a fixed height (the text turns over inside it without moving anything) */
+.p-wait.first:has(> .mark) .p-glass, .p-wait.first:has(> .mark) .p-glass[hidden] {
+  display: grid; grid-row: auto; grid-column: auto; width: 100%; height: 100%; box-sizing: border-box; margin: 0;
+  padding: 14px 18px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); column-gap: 14px; row-gap: 8px; align-content: start;
+  border: 0; border-radius: 16px; text-align: left; background-color: rgba(255,255,255,.06); background-image: linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.015));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.09), 0 18px 40px -22px rgba(0,0,0,.9); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  animation: firstUp .7s var(--ease-out) .7s backwards; }
+/* Arriving later, or before the screen was uncovered: the same entrance either way, as an animation runs from whichever
+   comes last (a transition would be skipped while the screen is still under the opening). */
+.p-wait.first:has(> .mark) .p-glass[hidden] { visibility: hidden; animation: none; }
+.p-wait.first.nofacts:has(> .mark) .p-glass { display: none; }
+.p-wait.first:has(> .mark) .p-glass b { grid-row: 1; grid-column: 1; align-self: center; font-size: 11px; line-height: 18px; }
+.p-wait.first:has(> .mark) .p-glass .p-hint { display: block; grid-row: 1; grid-column: 2; align-self: center; min-height: 0; padding: 0; border: 0; font-size: 11.5px; line-height: 18px; white-space: nowrap; }
+.p-wait.first:has(> .mark) .p-glass .p-hint::before { content: none; }
+.p-wait.first:has(> .mark) .p-glass p { grid-row: 2; grid-column: 1 / -1; font-size: 14px; line-height: 1.5; -webkit-line-clamp: var(--fact-lines); color: rgba(255,255,255,.84); }
+/* "watch this while you wait": its place beside the facts is kept empty until it comes. Beside them it is a tall card --
+   the poster down the side, what it is, and Play under that. */
+.p-mslot { display: none; }
+.p-wait.first:has(> .mark) .p-mslot { display: grid; min-width: 0; }
+.p-mslot .p-mean { margin: 0; width: 100%; height: 100%; box-sizing: border-box; padding: 10px 14px; column-gap: 14px; row-gap: 6px; overflow: hidden;
+  grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; align-items: center; animation: firstUp .7s var(--ease-out) .7s backwards; }
+.p-mslot .p-mean img { grid-row: 1 / -1; align-self: stretch; height: auto; width: calc((var(--fact-h) - 24px) * 2 / 3); aspect-ratio: auto; object-fit: cover; }
+.p-mslot .p-mean .pm-t { align-self: end; min-width: 0; }
+.p-mslot .p-mean .btn { justify-self: start; align-self: start; padding: 4px 12px; gap: 6px; font-size: 13px; border-radius: 999px; }
+.p-mslot .p-mean .btn svg { width: 13px; height: 13px; }
+html.tv .p-mslot .p-mean .btn:focus { transform: none; }
+.p-mslot .p-mean small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A short screen (a television's page, a phone on its side): a smaller logo and tighter gaps. */
+@media (max-height: 620px) {
+  .p-wait.first:has(> .mark) { --mk: 34px; --mk-top: 0px; --pad: 10px; }
+  .p-wait.first:has(> .mark) > .p-under { --above: calc(2 * var(--pad) + var(--mk-top) + var(--mk) + 16px); --gap: 10px; --title-h: 38px; --fact-h: calc(22px + 18px + 6px + 3 * 1.5 * 14px); }
+  .p-wait.first:has(> .mark) .p-glass, .p-wait.first:has(> .mark) .p-glass[hidden] { padding: 11px 16px; row-gap: 6px; }
+  .p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-eta { margin-top: 10px; }
+  .p-wait.first:has(> .mark) .p-title b { font-size: 19px; }
+  .p-mslot .p-mean { padding: 9px 12px; row-gap: 6px; }
+  html.tv .p-mslot .p-mean b { font-size: 15px; } html.tv .p-mslot .p-mean span { font-size: 13px; } html.tv .p-mslot .p-mean small { font-size: 10.5px; }
+}
+html.tv .p-mslot .p-mean { width: 100%; padding: 10px 12px; }
+html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
+/* An upright phone: the window is 16:9 and full width, the facts over the suggestion, which is a short card again. */
+@media (orientation: portrait), (max-width: 699px) {
+  .p-wait.first:has(> .mark) > .p-under { width: min(1120px, 92vw); min-width: 0; }
+  .p-wait.first:has(> .mark) .p-frame { aspect-ratio: 16 / 9; }
+  .p-wait.first:has(> .mark) .p-extra { --xw: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--fact-h) 72px; }
+  .p-mslot .p-mean { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: none; padding: 10px 14px; }
+  .p-mslot .p-mean img { grid-row: auto; align-self: center; width: 34px; aspect-ratio: 2 / 3; }
+  .p-mslot .p-mean .pm-t { align-self: center; }
+  .p-mslot .p-mean .btn { align-self: center; }
+}
+@media (prefers-reduced-motion: reduce) { .p-wait.first:has(> .mark) .p-glass, .p-mslot .p-mean { animation: none; } .p-wait.first:has(> .mark) .p-frame, .p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-bar, .p-wait.first:has(> .mark) .p-eta { animation: none; } }
+
+/* The trailer's own <video> (videoTrailer) is a picture, not a player: no media controls of the browser's, whatever it
+   would draw on a tap or before the first frame. */
+video.pv-vid { pointer-events: none; }
+video.pv-vid::-webkit-media-controls, video.pv-vid::-webkit-media-controls-enclosure, video.pv-vid::-webkit-media-controls-overlay-play-button,
+video.pv-vid::-webkit-media-controls-start-playback-button { display: none !important; -webkit-appearance: none; }

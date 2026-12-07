@@ -50,7 +50,7 @@ const BRIDGE = `(() => {
     load(url, start, play) { window.__reclaim = false; __calls.push(['load', url, start, play]); st = { pos: start, pwr: play, st: 2, seekDone: 0 }; setTimeout(() => { if (st) { st.st = 3; push() } }, 100) },
     play() { __calls.push(['play']); if (st) { st.pwr = true; push() } },
     pause() { __calls.push(['pause']); if (st) { st.pwr = false; push() } },
-    seek(t, id) { __calls.push(['seek', t, id]); if (st) { st.pos = t; st.seekDone = id; push() } },
+    seek(t, id) { __calls.push(['seek', t, id]); if (st) { st.pos = t; if (!window.__noSeekAck) st.seekDone = id; push() } },
     stop() { __calls.push(['stop']); st = null },
   }
   setInterval(() => { if (st && st.pwr && st.st === 3) { st.pos += 0.5; push() } }, 500)
@@ -147,6 +147,20 @@ test('an AC-3 episode in the TV app plays through the native player, under the s
     // Leaving the player lets the native player go and makes the page opaque again.
     await page.evaluate(() => { location.hash = '#/' })
     await page.waitForFunction(() => (window as any).__calls.some((c: any[]) => c[0] === 'stop') && !document.documentElement.classList.contains('native-video'), null, { timeout: 10_000 })
+  } finally { await page.close() }
+})
+
+test('a seek the native side never acknowledges does not pin the clock: the bar moves and the show is not reopened', { skip }, async () => {
+  const page = await open()
+  try {
+    await page.waitForFunction(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; return !v.paused && v.readyState >= 2 && v.currentTime > 0.4 }, null, { timeout: 15_000 })
+    // The acknowledgement goes missing; the native player seeks and plays on all the same.
+    await page.evaluate(() => { (window as any).__noSeekAck = true; (document.querySelector('#pl video') as HTMLVideoElement).currentTime = 300 })
+    assert.equal(await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).seeking), true)
+    // Within a few seconds the seek is taken as done, and the clock runs on from the native player's position.
+    await page.waitForFunction(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; return !v.seeking && v.currentTime > 300.4 }, null, { timeout: 6000 })
+    const loads = (await calls(page)).filter((c) => c[0] === 'load').length
+    assert.equal(loads, 1, 'the file is not opened again')
   } finally { await page.close() }
 })
 

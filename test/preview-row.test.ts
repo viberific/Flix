@@ -160,7 +160,7 @@ test('holding OK pops the card open in its own row to a 16:9 box as tall as the 
   const p = await page()
   try {
     assert.ok(await firstTile(p), 'a tile of the first row')
-    await p.waitForTimeout(900)
+    await p.waitForTimeout(300)
     assert.equal((await snap(p)).grown, false, 'nothing before the hold is up')
     const before = await snap(p)
     assert.equal(before.width, 168, 'a poster is 168 wide')
@@ -335,6 +335,24 @@ test('a player that never plays is put away after a while, opens the card on the
   } finally { await p.close() }
 })
 
+test('inside the TV app, a trailer of Flix\'s own that will not play never brings in YouTube\'s player (its grey pause mark)', { skip }, async () => {
+  // The app's WebView hands the page its FlixNative bridge; YouTube's player shows nothing but its pause mark there.
+  const p = await page(1, { init: `window.FlixNative = { caps: () => '{}' }` })
+  try {
+    diags.length = 0
+    await firstTile(p)
+    await p.waitForFunction(() => !!document.activeElement?.querySelector('.pv-stage'), null, { timeout: 8000 })
+    // Flix's own copy is refused (this server has none), and nothing else is tried: the card goes back to its poster.
+    await p.waitForFunction(() => !document.activeElement?.querySelector('.pv-stage'), null, { timeout: 20_000 })
+    await p.waitForTimeout(300)
+    const yt = await p.evaluate(() => ({ made: ((window as any).__ytPlayers ?? []).length, iframe: !!document.querySelector('#app iframe') }))
+    assert.equal(yt.made, 0, 'no YouTube player was made')
+    assert.equal(yt.iframe, false, 'and no YouTube frame is on the page')
+    assert.ok((await snap(p)).posterVisible, 'the poster is showing')
+    assert.ok(diags.some((d) => d?.ctx?.why === 'direct-fail'), 'the failure is in the log: ' + JSON.stringify(diags))
+  } finally { await p.close() }
+})
+
 test('a refused embed falls back to the artwork, and the refusal is recorded', { skip }, async () => {
   const p = await page(-1)
   try {
@@ -442,7 +460,7 @@ test('a trailer plays with its sound, swelling in from silence once the picture 
     assert.ok(early.vol > 0 && early.vol < 40, `still quiet a moment in (${early.vol})`)
     await p.waitForTimeout(1800)
     const later = await rowSound(p)
-    assert.equal(later.vol, 100, 'full sound once the swell is over')
+    assert.equal(later.vol, 70, 'the trailer volume (70%) once the swell is over')
     const vols = later.log.filter((x: any[]) => x[0] === 'vol').map((x: any[]) => x[1])
     assert.ok(vols.length >= 10, `a gradual rise, not a jump (${vols.length} steps)`)
     assert.ok(vols.every((v: number, i: number) => i === 0 || v >= vols[i - 1]), 'only ever rising')
@@ -484,7 +502,7 @@ test('a browser that will not have sound yet: the trailer goes on silently inste
   } finally { await p.close() }
 })
 
-test('opening pops over .7s and coming back snaps in .32s, for a Queue card too', { skip }, async () => {
+test('opening pops over .5s and coming back snaps in .32s, for a Queue card too', { skip }, async () => {
   const p = await page(1)
   try {
     const t = await p.evaluate(() => {
@@ -498,7 +516,7 @@ test('opening pops over .7s and coming back snaps in .32s, for a Queue card too'
       return { back, out: [card, tile].map((el) => getComputedStyle(el).transitionProperty + ' ' + getComputedStyle(el).transitionDuration) }
     })
     assert.deepEqual(t.back, ['width 0.32s', 'width 0.32s'], 'coming back')
-    assert.deepEqual(t.out, ['width 0.7s', 'width 0.7s'], 'opening out')
+    assert.deepEqual(t.out, ['width 0.5s', 'width 0.5s'], 'opening out')
   } finally { await p.close() }
 })
 
@@ -544,18 +562,17 @@ test('a television set to remove animations still shows the light round the post
   } finally { await p.close() }
 })
 
-test('a trailer that reaches its end starts again rather than closing: it plays until it is left', { skip }, async () => {
+test('a trailer that reaches its end shrinks back to the poster, the highlight still on it', { skip }, async () => {
   const p = await page(1)
   try {
     await firstTile(p)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
     await p.evaluate(() => (window as any).__ytFire(0))
-    await p.waitForTimeout(600)
+    await p.waitForTimeout(900)
     const s = await snap(p)
-    assert.equal(s.grown, true, 'still open')
-    // The sound's swell carries on logging volume steps after it, so it is the seek and the play that are looked for, in order.
-    const log = (await rowSound(p)).log.filter((x: any[]) => x[0] !== 'vol')
-    assert.deepEqual(log.slice(-2), [['seek', 0], ['play']], 'back to the start')
+    assert.equal(s.grown, false, 'back to a poster')
+    assert.equal(await p.evaluate(() => !!document.activeElement?.closest('#app .tile')), true, 'the highlight stays on the show')
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-load.no')), false, 'and nothing says it would not start')
   } finally { await p.close() }
 })
 
@@ -623,6 +640,22 @@ test('the app on a TV says when OK goes down: holding it plays the trailer, and 
     await p.evaluate(() => (window as any).__flixOk(false))
     await p.waitForTimeout(400)
     assert.match(await p.evaluate(() => location.hash), /series\/501/)
+  } finally { await p.close() }
+})
+
+test('the app on a TV: the WebView\'s keys for a hold, however late they come, do not open the show', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await focusFirst(p)
+    await p.evaluate(() => (window as any).__flixOk(true))
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.evaluate(() => (window as any).__flixOk(false))
+    // A busy page: the WebView's keydown and keyup for the press come a second and a half after it was let go.
+    await p.waitForTimeout(1500)
+    await lateOk(p)
+    await p.waitForTimeout(400)
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/, 'the trailer carries on')
+    assert.equal(await p.evaluate(() => !!document.activeElement?.classList.contains('pv-live')), true)
   } finally { await p.close() }
 })
 

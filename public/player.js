@@ -43,6 +43,9 @@ import {
   ytApi,
   ytIdentity,
   ytSettled,
+  videoTrailer,
+  readyWatch,
+  playHref,
   setLogPlayer,
   setCleanup,
 } from '/app.js'
@@ -324,8 +327,12 @@ function carPicture(getV) {
  * the box keeps it until the picture starts; one still to fetch drops it as soon as /api/watch says so, uncovering the
  * framed wait screen underneath. A television gets fewer streaks and no blending: its WebView has the decoder to start.
  */
+// A television's "remove animations" setting reports reduced motion, and the opening is wanted there all the same (it is
+// how the TV shows a show starting): only a phone or a computer asking for less motion gets the still logo.
+const calmIntro = () => rmq.matches && !isTv
+
 function warpIntro() {
-  if (rmq.matches) return `<div class="p-intro still" id="pintro" aria-hidden="true"><i class="pi-glow"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
+  if (calmIntro()) return `<div class="p-intro still" id="pintro" aria-hidden="true"><i class="pi-glow"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
   const warm = ['rgba(255,61,113,.9)', 'rgba(255,107,74,.9)', 'rgba(255,150,90,.85)', 'rgba(255,90,140,.85)', 'rgba(255,220,200,.9)']
   const n = isTv ? 56 : 140
   let fx = ''
@@ -382,7 +389,7 @@ export function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-extra"><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><div class="p-mslot" id="pmslot"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     // A wait past the sting and the logo gets the soft ambience (see waitAmbience); a quick start never hears it.
     let ambStop = null
@@ -448,24 +455,33 @@ export function playView(seriesId, season, label) {
       if (!x || x.classList.contains('off')) return
       // Still flying in: it lands first, then goes on to the wait screen (a morph from mid-flight would measure it wrong).
       const landing = 1700 - (Date.now() - introAt)
-      if (!now && landing > 0 && !rmq.matches) { setTimeout(() => { if (alive) introOff() }, landing); return }
+      if (!now && landing > 0 && !calmIntro()) { setTimeout(() => { if (alive) introOff() }, landing); return }
       x.classList.add('off')
-      const done = () => { w?.classList.remove('intro'); x.remove() }
+      const done = () => { w?.classList.remove('intro', 'handing'); x.remove() }
       const lg = $('.pi-logo', x), mk = w && [...w.children].find((c) => c.classList.contains('mark'))
-      if (now || !lg || !mk || rmq.matches) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => x.remove(), 650) } return }
-      const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect()
-      if (!a.width || !b.width) { done(); return }
-      const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
-      const sc0 = parseFloat(getComputedStyle(lg).scale) || 1; lg.style.scale = String(sc0); lg.style.animation = 'none'; lg.style.opacity = '1'
-      x.classList.add('morph')
-      requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(${dx / sc0}px, ${dy / sc0}px) scale(${b.width / a.width})` }))
-      // Landed: the wait screen's own logo takes over in the same spot (its glow fading up), and the rest of the screen
-      // comes in -- its entrances run from here, as nothing under the opening was drawn before.
-      setTimeout(() => {
+      if (now || !lg || !mk || calmIntro()) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => x.remove(), 650) } return }
+      // One continuous move: the logo is frozen exactly as it is drawn now (its arrival's transform and its drift's scale
+      // both kept -- dropping the animation alone snapped it back to its resting size), the rays and the glow fade from
+      // where they are, and the screen under it is uncovered as the black clears, so it comes in while the logo glides up
+      // into its place; only then does the screen's own logo take over, in the same spot.
+      const cs = getComputedStyle(lg), sc0 = parseFloat(cs.scale) || 1
+      lg.style.scale = String(sc0); lg.style.transform = cs.transform === 'none' ? 'none' : cs.transform; lg.style.opacity = '1'; lg.style.animation = 'none'
+      for (const el of x.querySelectorAll('.pi-glow, .pi-fx, .pi-flash')) {
+        try { el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], { duration: 600, easing: 'ease-out', fill: 'forwards' }) } catch { el.style.opacity = '0' }
+      }
+      w.classList.add('handing'); w.classList.remove('intro'); x.classList.add('morph')
+      requestAnimationFrame(() => {
         if (!x.isConnected) return
-        mk.classList.add('from-intro'); w.classList.remove('intro')
-        x.classList.add('landed'); setTimeout(() => x.remove(), 450)
-      }, 820)
+        const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect(), base = lg.offsetWidth
+        if (!a.width || !b.width || !base) { w.classList.remove('handing'); done(); return }
+        const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
+        requestAnimationFrame(() => { lg.style.transform = `translate(${dx / sc0}px, ${dy / sc0}px) scale(${b.width / (base * sc0)})` })
+        setTimeout(() => {
+          if (!x.isConnected) return
+          mk.classList.add('from-intro'); w.classList.remove('handing')
+          x.classList.add('landed'); setTimeout(() => x.remove(), 400)
+        }, 1000)
+      })
     }
     // An episode already on the box keeps the opening (the logo and its rays) until the picture starts, however long that
     // takes: the download screen is only for an episode that is really being fetched (see begin and showWaiting). An error
@@ -479,11 +495,11 @@ export function playView(seriesId, season, label) {
       const layer = $('#wait')
       // Already on its way out: a 'playing' or the watchdog asking again must not cut the window's flight short (they used
       // to settle the layer at once, the moment the show started after the hold). It is settled by the clock when done.
-      if (!isTv && layer.classList.contains('gone') && !layer.classList.contains('settled') && Date.now() - goneAt < EXIT_MS) return
+      if (layer.classList.contains('gone') && !layer.classList.contains('settled') && Date.now() - goneAt < EXIT_MS) return
       frameTr?.(settled || isTv)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
       goneAt = Date.now()
-      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, isTv ? 1300 : EXIT_MS)
+      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, EXIT_MS)
       // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
       // Measured from where the logo rests in the layout (offsetTop), not from its drawn box: a large screen draws it a
       // little bigger while it waits, and that box put the landing below the middle.
@@ -498,19 +514,14 @@ export function playView(seriesId, season, label) {
       const ix = $('#pintro'), ilg = ix && $('.pi-logo', ix)
       if (ilg && !layer.classList.contains('gone')) { const sc = getComputedStyle(ilg).scale; ilg.style.scale = sc; const iw = $('.pi-win', ix); if (iw) iw.style.scale = sc; $('.pi-fx', ix)?.style.setProperty('--sc', sc === 'none' ? '1' : sc) }
       layer.classList.add('gone')
-      // On a television the logo does not play its drop over the first second of the picture: that second is when the TV's
-      // chip is starting the video decoder, so an animation there stuttered and the mark hung over a show that was already
-      // playing. Nor is it cut away in one frame, which read as the picture simply replacing it. The whole layer -- the
-      // black and the logo on it, as one surface -- fades out over half a second (an opacity the compositor does alone,
-      // nothing redrawn), and is then settled; the clock below settles it as well should the fade never finish.
-      // A layer with no logo left (an error took it) simply goes.
-      if (isTv) { layer.classList.add('tvfade'); setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, 520) }
-      else if (settled) layer.classList.add('settled')
+      // A television gets the same way out as everything else (the logo clears to a window that flies at the camera): it
+      // had been cut to a plain half-second fade to spare the decoder's first second, and the opening was missed.
+      if (settled) layer.classList.add('settled')
       else if (!mk) layer.classList.add('settled')
       pl.classList.add('live') // the logo leaves the top bar with the wait screen
       // The fade-out hands the layer over to `visibility: hidden` by a delayed transition, and a TV's WebView sometimes never
       // finishes one -- the mark and the black were left up over the picture. So the layer is settled by the clock as well.
-      setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, isTv ? 1300 : EXIT_MS)
+      setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, EXIT_MS)
     }
     function restoreWait() {
       $('#wait').classList.remove('gone', 'settled', 'tvfade')
@@ -1212,6 +1223,8 @@ export function playView(seriesId, season, label) {
       // Where the viewer stopped, written now rather than at the next ten-second tick that will never come. Left in the
       // credits, the episode is finished, and the show moves on to the next one.
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
+      // Left while its file was still arriving: the download carries on, and the viewer is told wherever they are when it is ready.
+      if (fetching && !started && play?.torrentId != null && play.fileIndex != null) readyWatch({ torrentId: play.torrentId, fileIndex: play.fileIndex, seriesId: +seriesId, season: play.season ?? (season === 'x' ? null : +season), label: play.title ?? label, series: play.seriesName ?? '' })
       alive = false; ambEnd(0.4); clearInterval(mediaT); if (window.__flixMedia === onMedia) { window.__flixMedia = null; try { window.FlixMedia?.end?.() } catch { /* gone */ } } removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
@@ -1232,7 +1245,7 @@ export function playView(seriesId, season, label) {
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
       clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null; ambEnd()
-      $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
+      $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); $('#pmean')?.remove(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
       $('#msg').innerHTML = `<div style="max-width:34ch;line-height:1.5">${esc(said)}</div>${me?.is_admin && said.replace(/\.$/, '') !== String(msg).trim().replace(/\.$/, '') && !/^Something went wrong playing this\.( Go back and try again\.)?$/i.test(msg) ? `<div class="dim" style="font-size:12px;margin-top:8px;color:rgba(255,255,255,.55)">${esc(msg)}</div>` : ''}
         <div style="display:flex;gap:10px;justify-content:center;margin-top:18px">${status === 404 ? '' : '<button class="btn primary" id="again">Try again</button>'}<button class="btn${status === 404 ? ' primary' : ''}" id="fback">Back</button></div>`
@@ -1338,12 +1351,19 @@ export function playView(seriesId, season, label) {
       if (wyw || !$('#pwhile') || !play) return
       wyw = true
       $('#wait').classList.add('first')
-      api(`/api/series/${seriesId}/facts`).then((r) => { if (alive && !started && r?.facts?.length) showFacts(r) }).catch(() => {})
+      // The facts card's place is kept from the start (style.css, .p-wait.first), so it fades in where it stands; with no facts
+      // to show it is given up instead.
+      const none = () => { if (alive && !started) $('#wait')?.classList.add('nofacts') }
+      api(`/api/series/${seriesId}/facts`).then((r) => { if (!alive || started) return; if (r?.facts?.length) showFacts(r); else none() }).catch(none)
       if (previewsOn() && navigator.onLine) frameTrailer()
+      // Asked now, shown later (offerMeanwhile): with nothing to suggest, its place beside the facts is given up from the
+      // start, so the facts card has the width to itself rather than changing size later.
+      meanP = api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
+      meanP.then((r) => { if (alive && !started && !r?.item) $('#wait')?.classList.add('nomean') })
     }
     function frameTrailer() {
       const frame = $('#pframe'); if (!frame) return
-      let dead = false, player = null, sound = null, settling = null, last = -1, box = null, ok = [], n = 0
+      let dead = false, player = null, sound = null, settling = null, last = -1, box = null, ok = [], n = 0, events = null
       const fade = (on) => box?.classList.toggle('on', on)
       // now: a television takes it away at once, as it is about to start the episode's own decoder.
       frameTr = (now = false) => {
@@ -1353,18 +1373,25 @@ export function playView(seriesId, season, label) {
         const end = () => { sound?.cancel(); try { p?.destroy?.() } catch { /* already gone */ } b?.remove() }
         if (now || !sound) end(); else sound.down(TRAILER_SOUND_OUT_MS, end)
       }
-      const play1 = () => { last = -1; settling?.(); settling = null; fade(false); try { player.loadVideoById({ videoId: ok[n % ok.length] }) } catch { /* gone */ } }
+      // The TV plays Flix's own copy of each trailer in a plain <video> (YouTube's player never plays in its WebView), made
+      // afresh for each one; elsewhere YouTube's player is handed the next one.
+      const play1 = () => {
+        last = -1; settling?.(); settling = null; fade(false)
+        if (!isTv) { try { player.loadVideoById({ videoId: ok[n % ok.length] }) } catch { /* gone */ } return }
+        try { player?.destroy?.() } catch { /* gone */ }
+        sound?.cancel(); sound = null
+        const ph = document.createElement('div'); box.appendChild(ph)
+        player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(ok[n % ok.length])}`, events)
+      }
       ;(async () => {
         let ids; try { ids = await trailerIdsOf(seriesId) } catch { return }
         if (dead || !ids?.length) return
-        try { await ytApi() } catch { return }
+        if (!isTv) try { await ytApi() } catch { return }
         if (dead || !frame.isConnected) return
         ok = [...ids]
         box = document.createElement('div'); box.className = 'pf-tr'; box.innerHTML = '<div id="pftp"></div>'
         frame.appendChild(box)
-        player = new YT.Player('pftp', { videoId: ok[0], host: 'https://www.youtube-nocookie.com',
-          playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
-          events: {
+        events = {
             onReady: (e) => { if (dead) return; e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
             // Shown only once it has played for a moment, so YouTube's own play mark is never seen (see ytSettled).
             onStateChange: (e) => {
@@ -1376,7 +1403,11 @@ export function playView(seriesId, season, label) {
             },
             // Private, removed or not embeddable: dropped, and the next one tried; with none left the banner stays.
             onError: () => { if (dead) return; ok.splice(n % ok.length, 1); if (ok.length) play1(); else frameTr?.(true) },
-          } })
+        }
+        player = isTv ? null : new YT.Player('pftp', { videoId: ok[0], host: 'https://www.youtube-nocookie.com',
+          playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+          events })
+        if (isTv) { $('#pftp', box)?.remove(); play1() }
       })()
     }
     function showFacts(r) {
@@ -1398,11 +1429,14 @@ export function playView(seriesId, season, label) {
       }, 11000)
     }
     let fetching = false // the file has been seen short of complete on this opening
+    let shortSeen = 0 // how many answers in a row have said the file is not all here
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
       // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
       // screen with a full bar and "Ready — opening it now" over it.
-      if (frac >= 0.999 && !fetching) return
+      if (frac >= 0.999 && !fetching) { shortSeen = 0; return }
+      // One answer short of whole is not a download: two in a row (two seconds) are, for a first fetch.
+      if (!fetching && ++shortSeen < 2) return
       // Already on the box (the server says so: firstTime is false), the Flix splash stays until the picture starts. The
       // engine can report a finished file below 100% for a moment (a re-check after a restart), and that used to swap the
       // splash for the download screen over an episode that was already here. Only a wait that really goes on -- the file
@@ -1437,6 +1471,34 @@ export function playView(seriesId, season, label) {
       $('#pstats').textContent = stats.join(' · ')
       $('#pstats').hidden = !detOpen
       $('#cnc').hidden = waited < 20000
+      // A wait of more than a minute (or one that cannot say how long, twenty seconds in): offer something already here.
+      if (!meanwhileAsked && (left > 60 || (!left && frac < 0.999 && waited > 20000))) offerMeanwhile()
+    }
+    /**
+     * "Watch this while you wait": one episode already whole on the box, from another show (a show being watched first). Play
+     * leaves for it; the download carries on, and when it is done a card says so wherever the viewer is (readyWatch,
+     * registered as the player is left).
+     */
+    let meanwhileAsked = false, meanP = null
+    async function offerMeanwhile() {
+      meanwhileAsked = true
+      const r = await (meanP ?? api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null))
+      const x = r?.item
+      if (!x || !alive || started || $('#pmean')) return
+      const el = document.createElement('div')
+      el.className = 'p-mean'; el.id = 'pmean'
+      el.innerHTML = `<img alt="" src="/api/art/${x.seriesId}/poster"><div class="pm-t"><small>Watch this while you wait</small><b>${esc(x.series)}</b><span>${esc(epName(x.label))}${x.title ? ' · ' + esc(x.title) : ''}${x.left ? ` · ${x.left} min left` : ''}</span></div><button class="btn primary" type="button" id="pmgo">${I.play} Play</button>`
+      // Into its kept place under the facts (nothing moves), rising in there (style.css).
+      const slot = $('#pmslot'); if (slot) slot.appendChild(el); else $('#pnow')?.after(el)
+      $('#pmgo').onclick = () => { location.hash = playHref(x.seriesId, x) }
+      $('img', el).onerror = function () { this.style.visibility = 'hidden' }
+      // The remote lands on it, so OK plays it -- once it can take the highlight: the screen under the logo is still hidden
+      // while the logo hands over to it (introOff), and a hidden button cannot be focused.
+      if (isTv) {
+        let tries = 0
+        const land = () => { const b = $('#pmgo'); if (!b || !alive || started) return; if (b.offsetParent) b.focus({ preventScroll: true }); else if (++tries < 20) setTimeout(land, 200) }
+        land()
+      }
     }
     // Leaving while it downloads is allowed and is not a fault: the download carries on and the episode is here next time.
     $('#cnc').onclick = () => { clearInterval(timer); leavePlayer() }
@@ -1448,7 +1510,9 @@ export function playView(seriesId, season, label) {
         play = await api('/api/watch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label, avoid, play: true })
         clog('watch', {}, { ms: Date.now() - askedAt, position: Math.round(Number(play.position) || 0), playQuality: play.quality ?? null, next: play.next?.label ?? null, avoid })
         if (!alive) return
-        if (play.firstTime) introOff()
+        // Not dropped here for a first fetch: the server says "first time" whenever it could not confirm the file was whole at
+        // that moment (the download engine slow to answer, or re-checking a finished file), and dropping the splash at once
+        // put the download screen over an episode that was already here. The file's own progress decides (showWaiting).
         // A different episode: the position kept for the last one says nothing about this one.
         held = 0
         // What the server holds for this file, read fresh as the episode is opened: the resume condition that outranks
@@ -1925,6 +1989,10 @@ export function playView(seriesId, season, label) {
       let stuckWaits = 0
       const stuckCheck = () => {
         if (!alive || started || stuckRetried || !v || haveFrac < 1) return
+        // A picture that is plainly playing is not stuck, whatever the first-frame bookkeeping missed (a 'playing' that never
+        // came, a clock that did not move across a look): opening it again restarted a show half a minute in. It counts as
+        // started now, which is what the missed 'playing' would have done.
+        if (isPlaying(v)) { clog('stucknot', {}, { t: Math.round(v.currentTime) }); v.dispatchEvent(new Event('playing')); return }
         const b = buildNow
         if (b && b.running && Date.now() - b.at < 12_000 && stuckWaits < 2) {
           stuckWaits++
