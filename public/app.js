@@ -1030,7 +1030,9 @@ function ytSettled(player, lastState, done, needS = 0.8) {
  * (TRAILER_SOUND_OUT_MS). A browser that will not let this page make sound yet (nothing on it has been touched or
  * clicked) pauses the video the moment it is unmuted: then it is muted again and carries on silently, never stopped.
  * The TV app lets a page play sound without a press. */
-const TRAILER_SOUND_IN_MS = 1800, TRAILER_SOUND_OUT_MS = 420, TRAILER_VOLUME = 100
+// 70%, the billboard's and a row's alike: at full volume a trailer starting under a quiet home screen was jarring. (The
+// TV's trailers are also levelled to one loudness when the box keeps them: see keepTrailer in ytdirect.ts.)
+const TRAILER_SOUND_IN_MS = 1800, TRAILER_SOUND_OUT_MS = 420, TRAILER_VOLUME = 70
 /** Ease a YouTube player's volume from where it is to `to` (0-100) over `ms`. Rising, it starts slowly (the ear hears the
     first steps most); falling, it slows into silence and mutes. Returns a function that stops it where it is. */
 function ytVolume(player, to, ms, done) {

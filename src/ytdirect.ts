@@ -188,6 +188,19 @@ export function trailerBytes(videoId: string, a: number, b: number, first: Buffe
   })())
 }
 
+/** `src`'s sound levelled to -20 LUFS (EBU R128, one pass) into `dst`, the picture copied; true when it worked. */
+function levelled(src: string, dst: string): Promise<boolean> {
+  return new Promise((done) => {
+    const p = spawn('nice', ['-n', '19', 'ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy',
+      '-af', 'loudnorm=I=-20:TP=-2:LRA=11', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-movflags', '+faststart', '-f', 'mp4', dst], { stdio: ['ignore', 'ignore', 'pipe'] })
+    let err = ''
+    p.stderr.on('data', (d) => { if (err.length < 2000) err += d })
+    const kill = setTimeout(() => p.kill('SIGKILL'), 120_000)
+    p.on('error', () => { clearTimeout(kill); done(false) })
+    p.on('close', (code) => { clearTimeout(kill); if (code !== 0) console.warn(`[trailer] could not level the sound: ${err.trim().split('\n').pop()?.slice(0, 200)}`); done(code === 0) })
+  })
+}
+
 const saving = new Map<string, Promise<void>>()
 let saveChain: Promise<unknown> = Promise.resolve()
 /** Fetch a trailer whole onto the box, in the background, one at a time; at most KEEP are kept (the oldest go). */
@@ -210,7 +223,11 @@ export function keepTrailer(videoId: string): Promise<void> {
         pos += buf.length
       }
       await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())))
-      renameSync(part, fileOf(videoId))
+      // One trailer is mixed far louder than the next. Kept, its sound is levelled to one loudness (the picture is copied
+      // as it is); should ffmpeg fail, the trailer is kept as it came.
+      const level = fileOf(videoId) + '.level.mp4'
+      if (await levelled(part, level)) { renameSync(level, fileOf(videoId)); rmSync(part, { force: true }) }
+      else { rmSync(level, { force: true }); renameSync(part, fileOf(videoId)) }
       const all = readdirSync(TRAILER_DIR).filter((f) => f.endsWith('.mp4')).map((f) => ({ f, t: statSync(join(TRAILER_DIR, f)).mtimeMs })).sort((x, y) => y.t - x.t)
       for (const { f } of all.slice(KEEP)) rmSync(join(TRAILER_DIR, f), { force: true })
     } catch (e: any) {
