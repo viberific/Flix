@@ -1084,7 +1084,7 @@ html.tv .rm-btn:focus, html.tv .fg-toggle:focus { box-shadow: var(--tv-ring); ou
   100% { opacity: 0; transform: scale(1.16); filter: brightness(1.7) blur(12px); }
 }
 #msg:empty { display: none; }
-@media (prefers-reduced-motion: reduce) { .mark svg { animation: markFade .5s forwards; } .mark svg g { animation: none; opacity: 1; } .mark .ripple, .mark .sweep { display: none; } .mark .aura, .mark .aura::before, .mark .aura::after { animation: none; opacity: 1; } .p-wait.gone .mark { animation: none; opacity: 0; transition: opacity .4s ease; } @keyframes markFade { to { opacity: 1; } } }
+@media (prefers-reduced-motion: reduce) { html:not(.tv) .mark svg { animation: markFade .5s forwards; } html:not(.tv) .mark svg g { animation: none; opacity: 1; } html:not(.tv) .mark .ripple, html:not(.tv) .mark .sweep { display: none; } html:not(.tv) .mark .aura, html:not(.tv) .mark .aura::before, html:not(.tv) .mark .aura::after { animation: none; opacity: 1; } html:not(.tv) .p-wait.gone .mark { animation: none; opacity: 0; transition: opacity .4s ease; } @keyframes markFade { to { opacity: 1; } } }
 
 /* ---------- downloads ---------- */
 .eside { display: flex; align-items: center; gap: 10px; }
@@ -2291,7 +2291,7 @@ html.tv .p-intro .pi-logo { animation-name: piArriveTv, piDrift; }
 }
 .p-intro.still .pi-glow { animation: none; opacity: 1; }
 .p-intro.still .pi-logo { animation: piFade .5s ease forwards; scale: none; transform: none; }
-@media (prefers-reduced-motion: reduce) { .p-wait.gone .mark::after { display: none; } }
+@media (prefers-reduced-motion: reduce) { html:not(.tv) .p-wait.gone .mark::after { display: none; } }
 /* The space box read from across the room: bigger words, a roomier list, and buttons in proportion to them. (Last in the
    file, so it outranks the TV's general .pin-box width and button size.) */
 html.tv .space-box { width: min(660px, 100%); padding: 34px; gap: 16px; }
@@ -2319,13 +2319,6 @@ html.tv .sp-none { font-size: 17px; }
 html.redraw #app *, html.redraw #app *::before, html.redraw #app *::after { animation: none !important; transition: none !important; }
 html.redraw #app .rise, html.redraw #app .reveal .tile.rise { opacity: 1 !important; transform: none !important; }
 
-/* A television's hand-over from the logo to the picture (revealWait): the layer, black and all, fades as one surface over
-   half a second, nothing inside it moving or fading on its own. */
-html.tv .p-wait.gone.tvfade { background: #000; opacity: 0; visibility: visible; transition: opacity .45s ease; will-change: opacity; }
-/* Everything in it holds still where it is (the way-out animations rest on their first, fully shown frame). */
-html.tv .p-wait.gone.tvfade *, html.tv .p-wait.gone.tvfade *::before { animation-play-state: paused !important; transition: none !important; }
-html.tv .p-wait.gone.tvfade .p-intro { opacity: 1; }
-html.tv .p-wait.gone.tvfade .mark::after { display: none; }
 
 /* ---------- 0.3.174 fixes ---------- */
 /* The account menu is the same glass as the PIN box and the other cards: the surface at two-thirds with the page blurred
@@ -2353,23 +2346,15 @@ html.tv .snav .pills .pill[aria-selected="true"]:focus { background-color: var(-
    YouTube's to crop away, so the picture simply fills the card, or the billboard, edge to edge. */
 .pv-stage > video.pv-vid { left: 0; top: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; background: transparent; }
 .hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; border: 0; }
-/* The light round a held poster, on a television: a plain bright ring and halo that brightens over the hold and breathes
-   while the trailer loads. The full version (a masked conic ring and comets) leans on mask compositing and color-mix,
-   and on the TV's WebView nothing of it was seen at all -- the hold looked like it did nothing. Box shadows and opacity
-   only, which every WebView draws. */
-html.tv .pv-glow > b { display: none; }
-html.tv .pv-glow > i::before, html.tv .pv-glow > i::after { display: none; }
-html.tv .pv-glow > i { inset: -5px; border-radius: calc(var(--radius) + 5px); border: 3px solid #fff;
-  box-shadow: 0 0 0 2px var(--accent), 0 0 22px 6px rgba(255, 92, 70, .75), 0 0 46px 12px rgba(255, 61, 110, .35); }
-html.tv .pv-glow > i { animation: pvChargeTv var(--pv-rest, 1.3s) ease-out forwards, pvBreathe 1.6s ease-in-out var(--pv-rest, 1.3s) infinite; }
-html.tv .pv-glow.pop > i { animation: pvPop .85s cubic-bezier(.2,.7,.3,1) forwards; }
-@keyframes pvChargeTv { 0% { opacity: .45; } 100% { opacity: 1; } }
-/* The same light as the poster's own box-shadow (pv-charge, set by lightGlow in app.js): what the TV's highlight is drawn
-   with, so it shows on every television. It brightens over the hold, then breathes while the trailer loads. */
-html.tv .tile.pv-charge .poster, html.tv .tile.pv-charge:focus .poster { transition: transform .18s var(--ease), box-shadow var(--pv-rest, 1.3s) ease-out;
-  box-shadow: 0 0 0 4px #fff, 0 0 0 7px var(--accent), 0 0 34px 12px rgba(255, 92, 70, .7); }
-html.tv .tile.pv-charged .poster, html.tv .tile.pv-charged:focus .poster { animation: pvRingTv 1.4s ease-in-out infinite; }
-@keyframes pvRingTv { 50% { box-shadow: 0 0 0 4px #fff, 0 0 0 7px var(--accent), 0 0 18px 4px rgba(255, 92, 70, .45); } }
+/* The light round a held poster, on a television: the same comets as a phone's, chasing round the edge, 16px wide. The
+   phone's ring is cut out of the spinning square with mask compositing, which a TV's WebView did not draw at all (the hold
+   looked like it did nothing), so on a TV the frame is cut with a clip-path polygon instead -- the outer edge, then the
+   inner edge the other way round, leaving a hole -- which every WebView draws. No drop-shadow filter: a filter over the
+   spinning square would repaint every frame, where the rotate alone is run by the GPU. The halo and the old static ring
+   (box shadows on the poster) are gone: the tracer is the sign that the hold is working. */
+html.tv .pv-glow > i { display: none; }
+html.tv .pv-glow > b { -webkit-mask: none; mask: none; filter: none; inset: -6px; padding: 0; border-radius: 0;
+  --w: 16px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, var(--w) var(--w), var(--w) calc(100% - var(--w)), calc(100% - var(--w)) calc(100% - var(--w)), calc(100% - var(--w)) var(--w), var(--w) var(--w)); }
 /* "Loading trailer…" (and "No trailer for this show"): the hint's pill, with a small spinner, shown on an opened card too. */
 .pv-hint.pv-load { display: inline-flex; align-items: center; gap: 8px; }
 .tile.pv-grow .pv-hint.pv-load { display: inline-flex; }
@@ -2380,7 +2365,7 @@ html.tv .pv-hint.pv-load { font-size: 17px; padding: 8px 16px; bottom: 16px; }
 .pv-hint.pv-load.no { white-space: normal; text-align: center; line-height: 1.25; width: max-content; }
 html.tv .pv-spin { width: 16px; height: 16px; border-width: 3px; }
 
-@media (prefers-reduced-motion: reduce) { .p-wait.gone .p-intro { background: #000; opacity: 0; transition: opacity .5s ease; } .p-wait.gone .p-intro .pi-logo, .p-wait.gone .p-intro .pi-win, .p-wait.gone .mark .mark-win, .p-wait.gone .mark .mark-lift { animation: none; } .p-wait.gone .p-intro .pi-win, .p-wait.gone .mark .mark-win { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { html:not(.tv) .p-wait.gone .p-intro { background: #000; opacity: 0; transition: opacity .5s ease; } html:not(.tv) .p-wait.gone .p-intro .pi-logo, html:not(.tv) .p-wait.gone .p-intro .pi-win, html:not(.tv) .p-wait.gone .mark .mark-win, html:not(.tv) .p-wait.gone .mark .mark-lift { animation: none; } html:not(.tv) .p-wait.gone .p-intro .pi-win, html:not(.tv) .p-wait.gone .mark .mark-win { opacity: 0; } }
 
 /* ---------- caption size (Profile -> Caption size; html[data-cue] is set by applyCueSize in app.js) ---------- */
 html[data-cue="s"] .player video::cue { font-size: .85em; }

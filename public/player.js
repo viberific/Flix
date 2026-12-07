@@ -324,8 +324,12 @@ function carPicture(getV) {
  * the box keeps it until the picture starts; one still to fetch drops it as soon as /api/watch says so, uncovering the
  * framed wait screen underneath. A television gets fewer streaks and no blending: its WebView has the decoder to start.
  */
+// A television's "remove animations" setting reports reduced motion, and the opening is wanted there all the same (it is
+// how the TV shows a show starting): only a phone or a computer asking for less motion gets the still logo.
+const calmIntro = () => rmq.matches && !isTv
+
 function warpIntro() {
-  if (rmq.matches) return `<div class="p-intro still" id="pintro" aria-hidden="true"><i class="pi-glow"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
+  if (calmIntro()) return `<div class="p-intro still" id="pintro" aria-hidden="true"><i class="pi-glow"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
   const warm = ['rgba(255,61,113,.9)', 'rgba(255,107,74,.9)', 'rgba(255,150,90,.85)', 'rgba(255,90,140,.85)', 'rgba(255,220,200,.9)']
   const n = isTv ? 56 : 140
   let fx = ''
@@ -448,11 +452,11 @@ export function playView(seriesId, season, label) {
       if (!x || x.classList.contains('off')) return
       // Still flying in: it lands first, then goes on to the wait screen (a morph from mid-flight would measure it wrong).
       const landing = 1700 - (Date.now() - introAt)
-      if (!now && landing > 0 && !rmq.matches) { setTimeout(() => { if (alive) introOff() }, landing); return }
+      if (!now && landing > 0 && !calmIntro()) { setTimeout(() => { if (alive) introOff() }, landing); return }
       x.classList.add('off')
       const done = () => { w?.classList.remove('intro'); x.remove() }
       const lg = $('.pi-logo', x), mk = w && [...w.children].find((c) => c.classList.contains('mark'))
-      if (now || !lg || !mk || rmq.matches) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => x.remove(), 650) } return }
+      if (now || !lg || !mk || calmIntro()) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => x.remove(), 650) } return }
       const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect()
       if (!a.width || !b.width) { done(); return }
       const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
@@ -479,11 +483,11 @@ export function playView(seriesId, season, label) {
       const layer = $('#wait')
       // Already on its way out: a 'playing' or the watchdog asking again must not cut the window's flight short (they used
       // to settle the layer at once, the moment the show started after the hold). It is settled by the clock when done.
-      if (!isTv && layer.classList.contains('gone') && !layer.classList.contains('settled') && Date.now() - goneAt < EXIT_MS) return
+      if (layer.classList.contains('gone') && !layer.classList.contains('settled') && Date.now() - goneAt < EXIT_MS) return
       frameTr?.(settled || isTv)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
       goneAt = Date.now()
-      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, isTv ? 1300 : EXIT_MS)
+      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, EXIT_MS)
       // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
       // Measured from where the logo rests in the layout (offsetTop), not from its drawn box: a large screen draws it a
       // little bigger while it waits, and that box put the landing below the middle.
@@ -498,19 +502,14 @@ export function playView(seriesId, season, label) {
       const ix = $('#pintro'), ilg = ix && $('.pi-logo', ix)
       if (ilg && !layer.classList.contains('gone')) { const sc = getComputedStyle(ilg).scale; ilg.style.scale = sc; const iw = $('.pi-win', ix); if (iw) iw.style.scale = sc; $('.pi-fx', ix)?.style.setProperty('--sc', sc === 'none' ? '1' : sc) }
       layer.classList.add('gone')
-      // On a television the logo does not play its drop over the first second of the picture: that second is when the TV's
-      // chip is starting the video decoder, so an animation there stuttered and the mark hung over a show that was already
-      // playing. Nor is it cut away in one frame, which read as the picture simply replacing it. The whole layer -- the
-      // black and the logo on it, as one surface -- fades out over half a second (an opacity the compositor does alone,
-      // nothing redrawn), and is then settled; the clock below settles it as well should the fade never finish.
-      // A layer with no logo left (an error took it) simply goes.
-      if (isTv) { layer.classList.add('tvfade'); setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, 520) }
-      else if (settled) layer.classList.add('settled')
+      // A television gets the same way out as everything else (the logo clears to a window that flies at the camera): it
+      // had been cut to a plain half-second fade to spare the decoder's first second, and the opening was missed.
+      if (settled) layer.classList.add('settled')
       else if (!mk) layer.classList.add('settled')
       pl.classList.add('live') // the logo leaves the top bar with the wait screen
       // The fade-out hands the layer over to `visibility: hidden` by a delayed transition, and a TV's WebView sometimes never
       // finishes one -- the mark and the black were left up over the picture. So the layer is settled by the clock as well.
-      setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, isTv ? 1300 : EXIT_MS)
+      setTimeout(() => { if (alive && layer.classList.contains('gone')) layer.classList.add('settled') }, EXIT_MS)
     }
     function restoreWait() {
       $('#wait').classList.remove('gone', 'settled', 'tvfade')
@@ -1925,6 +1924,10 @@ export function playView(seriesId, season, label) {
       let stuckWaits = 0
       const stuckCheck = () => {
         if (!alive || started || stuckRetried || !v || haveFrac < 1) return
+        // A picture that is plainly playing is not stuck, whatever the first-frame bookkeeping missed (a 'playing' that never
+        // came, a clock that did not move across a look): opening it again restarted a show half a minute in. It counts as
+        // started now, which is what the missed 'playing' would have done.
+        if (isPlaying(v)) { clog('stucknot', {}, { t: Math.round(v.currentTime) }); v.dispatchEvent(new Event('playing')); return }
         const b = buildNow
         if (b && b.running && Date.now() - b.at < 12_000 && stuckWaits < 2) {
           stuckWaits++

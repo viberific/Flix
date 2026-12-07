@@ -1353,8 +1353,8 @@ function tilePreviews() {
     glow.style.setProperty('--pv-rest', ms + 'ms')
     glow.innerHTML = '<i></i><b></b>'
     poster.append(glow)
-    // On a television the ring is also the poster's own box-shadow -- the same thing its highlight is drawn with, which
-    // every TV WebView shows -- because the layered ring above was not seen on the TV at all.
+    // pv-charge / pv-charged mark the tile as held and as held for the full time (no longer drawn on a TV: the tracer,
+    // cut with a clip-path there, is the light round the poster everywhere).
     glow._t = t; t.classList.remove('pv-charged'); t.classList.add('pv-charge')
     clearTimeout(t._pvCharged); t._pvCharged = setTimeout(() => { if (t.classList.contains('pv-charge')) t.classList.add('pv-charged') }, ms)
   }

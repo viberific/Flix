@@ -67,7 +67,7 @@ export function makeNative(el) {
   if (!b || el.__native) return false
   current?.el.__unnative?.()
   const s = { src: '', pos: 0, at: performance.now(), dur: NaN, buf: 0, playing: false, pwr: !!el.autoplay, st: 1, w: 0, h: 0, err: null,
-    seeking: false, seekTo: 0, seekId: 0, ended: false, metaSaid: false, dataSaid: false, ready: false, vol: 1, muted: false, lastPwr: undefined }
+    seeking: false, seekTo: 0, seekId: 0, seekAt: 0, ended: false, metaSaid: false, dataSaid: false, ready: false, vol: 1, muted: false, lastPwr: undefined }
   const fire = (type) => el.dispatchEvent(new Event(type))
   /** When this source was last reopened after a transient error (see TRANSIENT_NATIVE). A new source starts afresh. */
   let restarts = []
@@ -95,7 +95,7 @@ export function makeNative(el) {
   def('srcObject', () => null, () => {})
   def('currentTime', clock, (t) => {
     const at = Math.max(0, Number(t) || 0)
-    s.seekTo = at; s.seeking = true; s.seekId++; s.ended = false
+    s.seekTo = at; s.seeking = true; s.seekId++; s.seekAt = performance.now(); s.ended = false
     fire('seeking')
     b.seek(at, s.seekId)
   })
@@ -184,7 +184,11 @@ export function makeNative(el) {
     if ((was.w !== s.w || was.h !== s.h) && s.w) fire('resize')
     if (s.st === 3 && !s.dataSaid) { s.dataSaid = true; s.ready = true; fire('loadeddata') }
     if (s.st === 3 && was.st !== 3) { fire('canplay'); fire('canplaythrough') }
-    if (s.seeking && Number(n.seekDone) >= s.seekId && s.st === 3) { s.seeking = false; fire('seeked'); fire('timeupdate') }
+    // A seek is over when the native side says so -- or when, two seconds after it was asked, the native player is plainly
+    // playing: it cannot be playing with a seek still pending. Waiting on the acknowledgement alone, one that never matched
+    // left the clock pinned at the seek's target (the bar at 0:00 under a show that was playing, no timeupdate at all), and
+    // half a minute later the player took the episode for stuck and opened it again from the start.
+    if (s.seeking && s.st === 3 && (Number(n.seekDone) >= s.seekId || (s.playing && performance.now() - s.seekAt > 2000))) { s.seeking = false; fire('seeked'); fire('timeupdate') }
     if (s.st === 2 && was.st === 3 && s.pwr) fire('waiting')
     if (s.playing && !was.playing) fire('playing')
     // Play/pause is the page's to say, and a snapshot can be older than the page's last word (it was in flight, or a listener
