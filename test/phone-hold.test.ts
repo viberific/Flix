@@ -169,6 +169,52 @@ test('a finger that moves is a swipe, not a hold', { skip }, async () => {
   } finally { await p.context().close() }
 })
 
+test('a finger that barely moves while the row scrolls under it is a swipe, not a hold', { skip }, async () => {
+  const p = await page()
+  try {
+    const at = await spot(p)
+    const cdp = await p.context().newCDPSession(p)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await p.waitForTimeout(150)
+    // The row (or the page) scrolls while the finger is down: whatever its own movement says, that is a swipe.
+    await p.evaluate(() => { document.querySelector('#app .row-scroll')!.scrollLeft += 40 })
+    await p.waitForTimeout(1400)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await p.waitForTimeout(400)
+    const s = await state(p)
+    assert.equal(s.players, 0, 'no trailer for a swipe: ' + JSON.stringify(s))
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-glow')), false, 'no light left on the poster')
+  } finally { await p.context().close() }
+})
+
+test('a finger put down on a poster while the rows are still gliding from a flick catches the scroll, it is not a hold', { skip }, async () => {
+  const p = await page()
+  try {
+    const at = await spot(p)
+    await p.evaluate(() => { document.querySelector('#app .row-scroll')!.scrollLeft += 30 })
+    const cdp = await p.context().newCDPSession(p)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await p.waitForTimeout(1400)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await p.waitForTimeout(400)
+    assert.equal((await state(p)).players, 0, 'no trailer')
+  } finally { await p.context().close() }
+})
+
+test('nothing lights for the first quarter second of a press, then the light gathers', { skip }, async () => {
+  const p = await page()
+  try {
+    const at = await spot(p)
+    const cdp = await p.context().newCDPSession(p)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await p.waitForTimeout(120)
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-glow')), false, 'not lit yet')
+    await p.waitForTimeout(300)
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-glow')), true, 'lit by now')
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } finally { await p.context().close() }
+})
+
 test('on a phone the rows glide under a flick instead of snapping at each poster', { skip }, async () => {
   const p = await page()
   try {
@@ -225,6 +271,39 @@ test('a quick tap is a tap: the show opens, no trailer', { skip }, async () => {
     assert.match(s.hash, /series\/501/, 'opened: ' + s.hash)
     assert.ok(!s.lifted && !s.live && !s.grown, 'no trailer')
     assert.equal(await p.evaluate(() => !!document.querySelector('.pv-float, .pv-stage')), false, 'nothing left behind')
+  } finally { await p.context().close() }
+})
+
+test('a slower tap opens the show even when the phone makes no click for it (its own long-press)', { skip }, async () => {
+  const p = await page()
+  try {
+    // A real phone sends no click for a finger held past its long-press time; stand in for that by dropping the browser's own.
+    await p.evaluate(() => addEventListener('click', (e) => { if (e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation() } }, true))
+    await finger(p, await spot(p), 450)
+    await p.waitForTimeout(300)
+    const s = await state(p)
+    assert.match(s.hash, /series\/501/, 'opened: ' + JSON.stringify(s))
+    assert.ok(!s.lifted && !s.live, 'no trailer')
+  } finally { await p.context().close() }
+})
+
+test('a tap opens the show once, not twice', { skip }, async () => {
+  const p = await page()
+  try {
+    // Every click that reaches a show's tile, whichever tile is drawn at the time.
+    await p.evaluate(() => document.addEventListener('click', (e) => { if ((e.target as Element).closest?.('#app .tile')) (window as any).__clicks++ }))
+    for (const ms of [60, 200, 450]) {
+      if (ms !== 60) {
+        await p.evaluate(() => { location.hash = '#/' })
+        await p.waitForFunction(() => !!document.querySelector('#app .row-scroll .tile'), null, { timeout: 10_000 })
+        await p.waitForTimeout(500)
+      }
+      await p.evaluate(() => { (window as any).__clicks = 0 })
+      await finger(p, await spot(p), ms)
+      const s = await state(p)
+      assert.match(s.hash, /series\/501/, `a ${ms} ms tap opened the show: ` + s.hash)
+      assert.equal(await p.evaluate(() => (window as any).__clicks), 1, `a ${ms} ms tap is one click`)
+    }
   } finally { await p.context().close() }
 })
 

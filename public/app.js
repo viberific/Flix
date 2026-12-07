@@ -1227,6 +1227,10 @@ function heroTrailer(hero, seriesId) {
 /** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen about a
     second after the press began (a 1 s hold and a .7 s open read as two seconds). */
 const PREVIEW_HOLD_MS = 500
+/** A quiet beat at the start of a press before anything shows (no sink, no tracer): a finger that is really starting a
+    swipe has moved, or the row has scrolled, by then, so a swipe never lights a poster. The whole hold is this plus
+    PREVIEW_HOLD_MS. */
+const PREVIEW_WAIT_MS = 250
 /** A press held this long is a hold, not a tap: let go after it (and before PREVIEW_HOLD_MS) and the trailer still plays,
     rather than the show opening because the button came up a moment too soon. A tap is far quicker than this. */
 const PREVIEW_INTENT_MS = 350
@@ -1271,7 +1275,7 @@ const trailerIdsOf = (id) => {
   return trailerIds.get(id)
 }
 function tilePreviews() {
-  let timer = null, pre = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null, showT = null, endWatch = null, sound = null
+  let timer = null, pre = null, lead = null, tile = null, stage = null, player = null, seq = 0, giveUp = null, playing = false, settling = null, glow = null, showT = null, endWatch = null, sound = null
   /** Whether the billboard has been asked to step aside (PREVIEW_EVENT): from the moment a hold begins until it is put away,
       so on a television its player has let go of the video decoder before this one is made. */
   let asideAsked = false
@@ -1310,6 +1314,7 @@ function tilePreviews() {
   const close = () => {
     clearTimeout(timer); timer = null
     clearTimeout(pre); pre = null
+    clearTimeout(lead); lead = null
     clearTimeout(giveUp); giveUp = null
     clearTimeout(showT); showT = null
     clearInterval(endWatch); endWatch = null
@@ -1428,12 +1433,17 @@ function tilePreviews() {
     warm(t)
     tile = t; scrollAt = scrollY
     const id = idOf(t), mine = ++seq
-    stepAside(true)
-    sink(t)
-    lightGlow(t, PREVIEW_HOLD_MS)
+    // Nothing shows for the first moment (PREVIEW_WAIT_MS): a swipe that began on this poster is called off before then.
+    lead = setTimeout(() => {
+      lead = null
+      if (mine !== seq) return
+      stepAside(true)
+      sink(t)
+      lightGlow(t, PREVIEW_HOLD_MS)
+    }, PREVIEW_WAIT_MS)
     // Once it is clearly a hold and not a tap, the trailer starts loading, unseen, under the poster. A show with no trailer
     // puts its light out early, and letting go then is an ordinary press.
-    pre = setTimeout(() => { pre = null; prepare(t, id, mine) }, PREVIEW_PREP_MS)
+    pre = setTimeout(() => { pre = null; prepare(t, id, mine) }, PREVIEW_WAIT_MS + PREVIEW_PREP_MS)
     timer = setTimeout(() => {
       timer = null
       if (mine !== seq) return
@@ -1443,7 +1453,7 @@ function tilePreviews() {
       commit?.()
       arm?.() // not ready yet: prepare arms itself when it is, since `opened` is set
       if (mine === seq && !playing) showLoading(t)
-    }, PREVIEW_HOLD_MS)
+    }, PREVIEW_WAIT_MS + PREVIEW_HOLD_MS)
     return true
   }
   /* -- "Loading trailer…": from the moment a hold completes until the picture is moving, a pill at the foot of the poster (or
@@ -1684,7 +1694,7 @@ function tilePreviews() {
    */
   const letGo = () => {
     if (!press) return true
-    if (opened || press.released || Date.now() - press.at < PREVIEW_INTENT_MS) { abandon(); return true }
+    if (opened || press.released || Date.now() - press.at < PREVIEW_WAIT_MS + PREVIEW_INTENT_MS) { abandon(); return true }
     press.released = true
     if (press.via !== 'key') { const t = press.t; held = t; setTimeout(() => { if (held === t) held = null }, 600) }
     return false
@@ -1696,15 +1706,31 @@ function tilePreviews() {
     if (!charge(t, () => { if (via !== 'key' && !press?.released) held = t; endPress() })) press = null
   }
   const moved = (x, y) => { if (press && press.via !== 'key' && !press.released && Math.hypot(x - press.x, y - press.y) > 10) abandon() }
+  /** When the page or a row last scrolled. A swipe is a scroll, up and down or side to side: any scroll while a finger or the
+      mouse is holding a show calls the hold off (the finger's own movement can be too little, or come too late, to tell), and a
+      finger put down on a poster while the rows are still gliding from a flick is catching the scroll, not holding a show. */
+  let scrolledAt = 0
+  document.addEventListener('scroll', () => {
+    scrolledAt = Date.now()
+    if (press && press.via !== 'key' && !press.released && !opened) abandon()
+  }, { capture: true, passive: true })
 
   // A finger.
   document.addEventListener('touchstart', (e) => {
-    const t = e.touches.length === 1 ? tileOf(e) : null
+    const t = e.touches.length === 1 && Date.now() - scrolledAt > 120 ? tileOf(e) : null
     if (t) { const { clientX: x, clientY: y } = e.touches[0]; startPress(t, x, y, 'touch') }
     else { abandon(); held = null; if (opened && !onOpened(e.target)) close() }
   }, { passive: true })
   document.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (p) moved(p.clientX, p.clientY) }, { passive: true })
-  document.addEventListener('touchend', () => { if (press?.via === 'touch' && !press.released) letGo() }, { passive: true })
+  // A tap opens the show from here rather than waiting for the browser's click: a phone makes no click for a finger held
+  // past its own long-press time (Android's is about 400-500 ms), so a slower tap -- let go before it had become a hold --
+  // did nothing at all, neither the show nor its trailer, and had to be tapped again. The browser's own click is cancelled,
+  // so the show is opened once.
+  document.addEventListener('touchend', (e) => {
+    if (press?.via !== 'touch' || press.released) return
+    const t = press.t
+    if (letGo() && e.cancelable && t.isConnected) { e.preventDefault(); t.click() }
+  })
   // A real phone takes a held finger over for its own long-press (Android's is 400 ms) and cancels the touch: a finger that
   // has not moved and has been down that long is a hold, so it carries on to the trailer. A cancel that early in a touch is
   // something else (a second finger, the system) and is not a hold.
