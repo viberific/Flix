@@ -1206,9 +1206,9 @@ function heroTrailer(hero, seriesId) {
  * One player at a time, made only once a hold has completed. Trailers come from YouTube (the privacy-friendly nocookie host),
  * so it is the Profile page's "Play trailer previews" switch that turns them off; never in a hidden tab.
  */
-/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen 1.7
-    seconds after the press began. */
-const PREVIEW_HOLD_MS = 1000
+/** How long a show is held before its card springs open. With the open (PREVIEW_GROW_MS) the trailer is on screen about a
+    second after the press began (a 1 s hold and a .7 s open read as two seconds). */
+const PREVIEW_HOLD_MS = 500
 /** A press held this long is a hold, not a tap: let go after it (and before PREVIEW_HOLD_MS) and the trailer still plays,
     rather than the show opening because the button came up a moment too soon. A tap is far quicker than this. */
 const PREVIEW_INTENT_MS = 350
@@ -1219,8 +1219,8 @@ const PREVIEW_PREP_MS = 200
 const PREVIEW_HINT_MS = 3000
 /** A player that has shown no moving picture by now is not going to: the card puts its light out and stays a poster. */
 const PREVIEW_GIVE_UP_MS = 10000
-/** How long the card takes to spring open to 16:9 (the width transition in style.css, .7s): the picture is shown once it has. */
-const PREVIEW_GROW_MS = 700
+/** How long the card takes to spring open to 16:9 (the width transition in style.css, .5s): the picture is shown once it has. */
+const PREVIEW_GROW_MS = 500
 /** The trailer goes back to its start this close to its end, before YouTube can draw its replay mark or end screen over it. */
 const PREVIEW_END_TRIM_S = 1.2
 /** Puts away a trailer a hold opened, if there is one (Android's Back, see pageBack); true when it did. Set by tilePreviews. */

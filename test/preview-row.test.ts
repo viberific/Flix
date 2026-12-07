@@ -160,7 +160,7 @@ test('holding OK pops the card open in its own row to a 16:9 box as tall as the 
   const p = await page()
   try {
     assert.ok(await firstTile(p), 'a tile of the first row')
-    await p.waitForTimeout(900)
+    await p.waitForTimeout(300)
     assert.equal((await snap(p)).grown, false, 'nothing before the hold is up')
     const before = await snap(p)
     assert.equal(before.width, 168, 'a poster is 168 wide')
@@ -484,7 +484,7 @@ test('a browser that will not have sound yet: the trailer goes on silently inste
   } finally { await p.close() }
 })
 
-test('opening pops over .7s and coming back snaps in .32s, for a Queue card too', { skip }, async () => {
+test('opening pops over .5s and coming back snaps in .32s, for a Queue card too', { skip }, async () => {
   const p = await page(1)
   try {
     const t = await p.evaluate(() => {
@@ -498,7 +498,7 @@ test('opening pops over .7s and coming back snaps in .32s, for a Queue card too'
       return { back, out: [card, tile].map((el) => getComputedStyle(el).transitionProperty + ' ' + getComputedStyle(el).transitionDuration) }
     })
     assert.deepEqual(t.back, ['width 0.32s', 'width 0.32s'], 'coming back')
-    assert.deepEqual(t.out, ['width 0.7s', 'width 0.7s'], 'opening out')
+    assert.deepEqual(t.out, ['width 0.5s', 'width 0.5s'], 'opening out')
   } finally { await p.close() }
 })
 
