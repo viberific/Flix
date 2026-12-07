@@ -544,18 +544,17 @@ test('a television set to remove animations still shows the light round the post
   } finally { await p.close() }
 })
 
-test('a trailer that reaches its end starts again rather than closing: it plays until it is left', { skip }, async () => {
+test('a trailer that reaches its end shrinks back to the poster, the highlight still on it', { skip }, async () => {
   const p = await page(1)
   try {
     await firstTile(p)
     await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
     await p.evaluate(() => (window as any).__ytFire(0))
-    await p.waitForTimeout(600)
+    await p.waitForTimeout(900)
     const s = await snap(p)
-    assert.equal(s.grown, true, 'still open')
-    // The sound's swell carries on logging volume steps after it, so it is the seek and the play that are looked for, in order.
-    const log = (await rowSound(p)).log.filter((x: any[]) => x[0] !== 'vol')
-    assert.deepEqual(log.slice(-2), [['seek', 0], ['play']], 'back to the start')
+    assert.equal(s.grown, false, 'back to a poster')
+    assert.equal(await p.evaluate(() => !!document.activeElement?.closest('#app .tile')), true, 'the highlight stays on the show')
+    assert.equal(await p.evaluate(() => !!document.querySelector('.pv-load.no')), false, 'and nothing says it would not start')
   } finally { await p.close() }
 })
 
@@ -623,6 +622,22 @@ test('the app on a TV says when OK goes down: holding it plays the trailer, and 
     await p.evaluate(() => (window as any).__flixOk(false))
     await p.waitForTimeout(400)
     assert.match(await p.evaluate(() => location.hash), /series\/501/)
+  } finally { await p.close() }
+})
+
+test('the app on a TV: the WebView\'s keys for a hold, however late they come, do not open the show', { skip }, async () => {
+  const p = await page(1)
+  try {
+    await focusFirst(p)
+    await p.evaluate(() => (window as any).__flixOk(true))
+    await p.waitForFunction(() => !!document.activeElement?.classList.contains('pv-live'), null, { timeout: 12_000 })
+    await p.evaluate(() => (window as any).__flixOk(false))
+    // A busy page: the WebView's keydown and keyup for the press come a second and a half after it was let go.
+    await p.waitForTimeout(1500)
+    await lateOk(p)
+    await p.waitForTimeout(400)
+    assert.doesNotMatch(await p.evaluate(() => location.hash), /series/, 'the trailer carries on')
+    assert.equal(await p.evaluate(() => !!document.activeElement?.classList.contains('pv-live')), true)
   } finally { await p.close() }
 })
 

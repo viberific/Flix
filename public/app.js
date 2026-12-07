@@ -1479,7 +1479,9 @@ function tilePreviews() {
   async function prepare(t, id, mine) {
     /** Still being held, or opened: the person is waiting on this trailer, so a failure is said rather than shown as nothing. */
     const waiting = () => opened === t || press?.t === t
-    const quit = (why) => { if (mine !== seq) return; if (why && waiting()) sorry(t, why); close() }
+    // A trailer that was playing and then stopped (its stream broke off near the end) just shrinks back: "wouldn't start"
+    // over a trailer that plainly did was the confusing part.
+    const quit = (why) => { if (mine !== seq) return; if (why && waiting() && !playing) sorry(t, why); close() }
     if (!t.isConnected || !allowed(id)) return quit()
     let ids
     // The box may still be looking this show up (a show nobody has opened yet): asked again every couple of seconds while
@@ -1550,8 +1552,8 @@ function tilePreviews() {
     const next = () => { if (++n < ids.length) { cur = ids[n]; said = false; try { player.loadVideoById({ videoId: ids[n] }) } catch { close() } } else quit('The trailer wouldn’t start') }
     /** One line per attempt, on the error YouTube reported or when the wait runs out with no picture (see trailerDiag). */
     const say = (code) => { if (said) return; said = true; trailerDiag('preview', cur, code, pstate()) }
-    /** It plays until it is pressed or left: near its end it goes back to the start rather than stopping. */
-    const again = () => { try { player?.seekTo?.(0, true); player?.playVideo?.() } catch { close() } }
+    /** At its end the card shrinks back to the poster, the highlight still on it, rather than playing the trailer again. */
+    const again = () => { if (mine === seq) close() }
     /** Shown once it has played for a moment AND the card has finished opening out, so the picture fades into a still box. */
     const live = () => { settling = null; ready = true; reveal() }
     const reveal = () => {
@@ -1571,7 +1573,7 @@ function tilePreviews() {
           const ask = (f) => { try { return player[f]?.() ?? null } catch { return null } }
           previewNote('playing', id, { video: String(cur).slice(0, 24), state: pstate(), quality: ask('getPlaybackQuality'), time: ask('getCurrentTime'), duration: ask('getDuration'), loaded: ask('getVideoLoadedFraction'), ua: navigator.userAgent.slice(0, 200) })
         }, 3000)
-        // Back to the start a moment before the end, so the last thing seen is the trailer and not YouTube's replay mark.
+        // Put away a moment before the end, so the last thing seen is the trailer and not YouTube's replay mark.
         endWatch = setInterval(() => {
           try { const d = player?.getDuration?.(), c = player?.getCurrentTime?.(); if (d > 0 && c > 0 && d - c < PREVIEW_END_TRIM_S) again() } catch { /* not ready */ }
         }, 250)
@@ -1582,7 +1584,8 @@ function tilePreviews() {
     const commitNow = () => {
       if (mine !== seq || committed) return
       committed = true; arm = null
-      giveUp = setTimeout(() => { if (mine === seq && !playing) { say(null); quit('The trailer wouldn’t start') } }, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
+      // A picture that is moving by then has started, however its settling went: it is shown, not given up on.
+      giveUp = setTimeout(() => { if (mine === seq && !playing) { if (moving) { settling?.(); live(); return } say(null); quit('The trailer wouldn’t start') } }, isTv ? PREVIEW_GIVE_UP_MS * 2.5 : PREVIEW_GIVE_UP_MS)
       if (float) { leap(); if (loadPill && loadPill.parentNode !== myStage) { loadPill.remove(); loadPill = null; showLoading(t) } }
       growNow(); reveal()
     }
@@ -1597,11 +1600,11 @@ function tilePreviews() {
         last = e.data
         if (mine !== seq) return
         if (e.data === 2 && sound?.refused()) return // the browser would not have sound yet: carry on silently
-        if (e.data === 1) { moving = true; clearTimeout(directWait); if (viaDirect) previewNote('direct-ok', id); growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live) }
+        if (e.data === 1) { moving = true; clearTimeout(directWait); if (viaDirect) previewNote('direct-ok', id); growNow(); reveal(); if (!playing && !ready) settling ??= ytSettled(player, () => last, live, viaDirect ? 0.2 : 0.8) }
         else if (e.data === 0) { if (playing) again(); else close() }
         else if (e.data === 2 && playing) close()
       },
-      onError: (e) => { if (viaDirect) return toYouTube(String(e?.data ?? 'error')); say(e?.data); next() },
+      onError: (e) => { if (playing) { say(e?.data); return close() } if (viaDirect) return toYouTube(String(e?.data ?? 'error')); say(e?.data); next() },
     }
     const youTube = () => {
       player = new YT.Player('pvt', { videoId: cur, host: 'https://www.youtube-nocookie.com',
@@ -1709,6 +1712,8 @@ function tilePreviews() {
    * under an opened trailer nor press whatever the show's page has focused by the time they arrive.
    */
   let nativeOk = null
+  /** The press `m` is over on both sides: OK is the WebView's again, after a moment for a click that trails its keyup. */
+  const doneOk = (m) => setTimeout(() => { if (nativeOk === m) nativeOk = null }, 150)
   const focusedTile = () => { const a = document.activeElement, t = a?.closest?.('#app .tile'); return t && a === t ? t : null }
   window.__flixOk = (down) => {
     if (down) {
@@ -1726,9 +1731,13 @@ function tilePreviews() {
     }
     const mine = nativeOk
     if (!mine) return false
-    // The WebView's own keyup may still be on its way: swallow it for a moment more, then OK is the WebView's again.
+    // The WebView's own keydown, click and keyup for this press may still be on their way -- on a Google TV they only come
+    // when OK is let go, and while the page is busy (the first trailer of a visit, still loading) they came over a second
+    // late: past the 0.8 s this used to wait, they landed as a press of the open trailer and opened the show. So they are
+    // swallowed until the WebView's own keyup for the press has come through (doneOk), or four seconds at the most.
     mine.up = true
-    setTimeout(() => { if (nativeOk === mine) nativeOk = null }, 800)
+    if (mine.webUp) doneOk(mine)
+    else setTimeout(() => { if (nativeOk === mine) nativeOk = null }, 4000)
     if (press?.via === 'key' && !press.released) { const t = press.t; if (letGo() && t.isConnected) t.click() } // let go before the hold completed
     return true
   }
@@ -1747,7 +1756,12 @@ function tilePreviews() {
     if (opened || glow || stage) close()
   }, true)
   document.addEventListener('keyup', (e) => {
-    if (nativeOk && isOk(e)) { e.preventDefault(); e.stopImmediatePropagation(); return }
+    if (nativeOk && isOk(e)) {
+      e.preventDefault(); e.stopImmediatePropagation()
+      // The WebView's last word on this press. Before the app's own "let go" (it can overtake it), that is waited for too.
+      const m = nativeOk; m.webUp = true; if (m.up) doneOk(m)
+      return
+    }
     if (!isOk(e) || press?.via !== 'key' || press.released) return
     const t = press.t
     e.preventDefault()

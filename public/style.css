@@ -1676,8 +1676,8 @@ html.tv .snav::before { background: linear-gradient(to bottom, var(--bg) 58%, tr
    A --pv-t angle animation repaints the whole ring every frame, which a television's WebView cannot keep up with (it
    stutters or drops it outright); a rotate() on its own layer is composited by the GPU and runs at the panel's rate.
    The ring is drawn far larger than the poster and rotated about its own centre, so the bright band sweeps the edge.
-   The band is 16px wide (6px outside the poster, 10px over its edge): at 4px it read as a hairline. */
-.pv-glow > b { position: absolute; inset: -6px; border-radius: calc(var(--radius) + 6px); padding: 16px; pointer-events: none; overflow: hidden;
+   The band is 8px wide (4px outside the poster, 4px over its edge): at 4px it read as a hairline, at 16px as too heavy. */
+.pv-glow > b { position: absolute; inset: -4px; border-radius: calc(var(--radius) + 4px); padding: 8px; pointer-events: none; overflow: hidden;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   filter: drop-shadow(0 0 8px var(--accent)) drop-shadow(0 0 18px var(--accent-2));
   animation: pvTrace var(--pv-rest, 2s) cubic-bezier(.45,.05,.55,.95) forwards; will-change: opacity; }
@@ -2346,15 +2346,15 @@ html.tv .snav .pills .pill[aria-selected="true"]:focus { background-color: var(-
    YouTube's to crop away, so the picture simply fills the card, or the billboard, edge to edge. */
 .pv-stage > video.pv-vid { left: 0; top: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; background: transparent; }
 .hero-tr video.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; border: 0; }
-/* The light round a held poster, on a television: the same comets as a phone's, chasing round the edge, 16px wide. The
+/* The light round a held poster, on a television: the same comets as a phone's, chasing round the edge, 8px wide. The
    phone's ring is cut out of the spinning square with mask compositing, which a TV's WebView did not draw at all (the hold
    looked like it did nothing), so on a TV the frame is cut with a clip-path polygon instead -- the outer edge, then the
    inner edge the other way round, leaving a hole -- which every WebView draws. No drop-shadow filter: a filter over the
    spinning square would repaint every frame, where the rotate alone is run by the GPU. The halo and the old static ring
    (box shadows on the poster) are gone: the tracer is the sign that the hold is working. */
 html.tv .pv-glow > i { display: none; }
-html.tv .pv-glow > b { -webkit-mask: none; mask: none; filter: none; inset: -6px; padding: 0; border-radius: 0;
-  --w: 16px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, var(--w) var(--w), var(--w) calc(100% - var(--w)), calc(100% - var(--w)) calc(100% - var(--w)), calc(100% - var(--w)) var(--w), var(--w) var(--w)); }
+html.tv .pv-glow > b { -webkit-mask: none; mask: none; filter: none; inset: -4px; padding: 0; border-radius: 0;
+  --w: 8px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, var(--w) var(--w), var(--w) calc(100% - var(--w)), calc(100% - var(--w)) calc(100% - var(--w)), calc(100% - var(--w)) var(--w), var(--w) var(--w)); }
 /* "Loading trailer…" (and "No trailer for this show"): the hint's pill, with a small spinner, shown on an opened card too. */
 .pv-hint.pv-load { display: inline-flex; align-items: center; gap: 8px; }
 .tile.pv-grow .pv-hint.pv-load { display: inline-flex; }
