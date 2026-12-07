@@ -2051,16 +2051,20 @@ function trimLogo(img, again) {
   } catch { return false } // a picture the page may not read (another site's): shown as it is
 }
 
+/**
+ * Every show's title logo the same visual size: the same area of lettering (after trimLogo has cut its empty margin away),
+ * in one box at most 30% of a 16:9 screen wide and 7.5% of it tall. A one-line wordmark is then long and low and a stacked
+ * one short and tall, but neither looks bigger than the other -- which a height falling only a little as the logo widened
+ * did not manage: square, stacked logos came out far bigger than the rest.
+ */
 function logoSize(img) {
   const r = img.naturalWidth / img.naturalHeight
   if (!(r > 0) || !isFinite(r)) return
   const u = Math.min(innerWidth, innerHeight * 16 / 9) / 100 // one percent of a 16:9 screen, whatever the window's shape
-  // Height falls a little faster than the shape widens (r^-0.55, between keeping the height and keeping the area): equal
-  // area alone made the widest logos look thin and small beside the rest.
-  let h = 13.2 * Math.pow(r, -0.55) * u, w = h * r
-  const k = Math.min(1, (Math.min(innerWidth * .32, 560)) / w, (innerHeight * .17) / h)
-  w *= k; h *= k
-  img.style.width = Math.round(w) + 'px'; img.style.height = Math.round(h) + 'px'
+  const area = 150 // in u²: a 4:1 logo is 24.5 x 6.1
+  let w = Math.sqrt(area * r), h = w / r
+  const k = Math.min(1, 30 / w, 7.5 / h)
+  img.style.width = Math.round(w * k * u) + 'px'; img.style.height = Math.round(h * k * u) + 'px'
 }
 
 /**
@@ -2116,7 +2120,7 @@ function artSlideshow(items, opts = {}) {
   const preload = (s) => {
     if (warm.has(s.id)) return
     const im = new Image()
-    im.src = `/api/art/${s.id}/banner` // the wide picture is what is shown
+    im.src = `/api/art/${s.id}/clean` // the wide picture is what is shown: one with no writing on it, where there is one
     // The title logo too, so the next slide's name is ready when it fades in (a show without one answers 404 and gets its name in text).
     const lg = new Image(); lg.src = `/api/art/${s.id}/logo`; im._logo = lg
     warm.set(s.id, im)
@@ -2124,7 +2128,9 @@ function artSlideshow(items, opts = {}) {
   }
   const draw = () => {
     const s = show[n], back = 1 - front, el = lay[back], img = $('img', el)
-    const wide = `/api/art/${s.id}/banner`
+    // A picture with no writing on it: the show's name is set at the bottom left in its own lettering (the logo), and a
+    // backdrop with the title printed across it said it twice, in two places.
+    const wide = `/api/art/${s.id}/clean`
     $('.arts-bg', el).style.backgroundImage = `url("/api/art/${s.id}/poster")`
     const info = $('.arts-info', el), logo = $('.arts-logo', el)
     $('.arts-t', el).textContent = s.name || ''
@@ -2140,7 +2146,7 @@ function artSlideshow(items, opts = {}) {
     logo._trimmed = false; logo._for = s.id
     // A name in text: a long one is set smaller rather than running to three or four lines.
     const nm = s.name || '', longest = Math.max(nm.length * .62, ...nm.split(/\s+/).map((w) => w.length))
-    $('.arts-t', el).style.fontSize = longest > 13 ? `max(26px, calc(${(13 / longest).toFixed(3)} * clamp(34px, 4.4vw, 84px)))` : ''
+    $('.arts-t', el).style.fontSize = longest > 13 ? `max(24px, calc(${(13 / longest).toFixed(3)} * var(--arts-t)))` : ''
     logo.onerror = () => info.classList.add('no-logo')
     logo.alt = s.name || ''
     logo.src = `/api/art/${s.id}/logo`

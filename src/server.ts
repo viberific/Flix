@@ -741,7 +741,7 @@ app.get('/api/series/:id/facts', auth, async (req) => {
 app.get('/api/art/:id/:kind', auth, async (req, reply) => {
   const { id, kind } = req.params as any
   if (!canViewSeries(req.user, Number(id))) return reply.code(404).send({ error: 'no artwork' })
-  if (kind !== 'poster' && kind !== 'banner' && kind !== 'trailer' && kind !== 'logo') return reply.code(404).send({ error: 'unknown artwork' })
+  if (kind !== 'poster' && kind !== 'banner' && kind !== 'trailer' && kind !== 'logo' && kind !== 'clean') return reply.code(404).send({ error: 'unknown artwork' })
   // ?w= asks for a poster or banner cut down to one of the known widths (a television's tiles); anything else gets the original.
   const w = Number((req.query as any)?.w)
   const cut = (kind === 'poster' && (POSTER_WIDTHS as readonly number[]).includes(w)) || (kind === 'banner' && (BANNER_WIDTHS as readonly number[]).includes(w))

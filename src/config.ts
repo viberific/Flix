@@ -50,7 +50,12 @@ export const config = {
   // Set TVMAZE_URL to an empty string to turn TVmaze off.
   // Where "did you know" facts for the first-download screen come from (Wikipedia's article on the show). Set WIKI_URL to an empty string to switch it off.
   wikiUrl: (env.WIKI_URL ?? 'https://en.wikipedia.org').replace(/\/$/, ''),
-  art: { tmdbImages: (env.TMDB_IMAGE_URL ?? 'https://image.tmdb.org/t/p').replace(/\/$/, ''), tvmazeUrl: (env.TVMAZE_URL ?? 'https://api.tvmaze.com').replace(/\/$/, ''), youtubeImages: (env.YOUTUBE_IMAGE_URL ?? 'https://i.ytimg.com/vi').replace(/\/$/, ''),
+  art: {
+    // More places a show's title logo is looked for when TMDB has none: fanart.tv (needs a free personal key, FANART_API_KEY)
+    // and Wikidata's "logo image" (no key). Set WIKIDATA_URL to an empty string to switch Wikidata off (tests do).
+    fanartKey: env.FANART_API_KEY ?? '', fanartUrl: (env.FANART_URL ?? 'https://webservice.fanart.tv/v3').replace(/\/$/, ''),
+    wikidataUrl: (env.WIKIDATA_URL ?? 'https://www.wikidata.org').replace(/\/$/, ''), commonsUrl: (env.COMMONS_URL ?? 'https://commons.wikimedia.org').replace(/\/$/, ''),
+    tmdbImages: (env.TMDB_IMAGE_URL ?? 'https://image.tmdb.org/t/p').replace(/\/$/, ''), tvmazeUrl: (env.TVMAZE_URL ?? 'https://api.tvmaze.com').replace(/\/$/, ''), youtubeImages: (env.YOUTUBE_IMAGE_URL ?? 'https://i.ytimg.com/vi').replace(/\/$/, ''),
     // Where trailers are searched for and checked. Set YOUTUBE_SEARCH_URL to an empty string to switch the search off (tests do, so they never leave the machine).
     youtubeSearch: (env.YOUTUBE_SEARCH_URL ?? 'https://www.youtube.com/results').replace(/\/$/, ''), youtubeOembed: (env.YOUTUBE_OEMBED_URL ?? 'https://www.youtube.com/oembed').replace(/\/$/, ''),
     // Only for tests that serve artwork from localhost. Leave unset in production (blocks fetching internal addresses).
