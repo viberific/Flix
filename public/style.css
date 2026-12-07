@@ -2423,8 +2423,12 @@ html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--t
    the screen shows, so what arrives later (the facts, the suggestion, the trailer) comes in where it stands and nothing
    moves. The window takes whatever height the rest leaves, so the whole screen fits a television's 540-pixel-high page as
    well as a laptop's. */
+.p-wait.first:has(> .mark) { --mk: 40px; --mk-top: clamp(6px, 2vh, 22px); --pad: 24px; padding-top: var(--pad); padding-bottom: var(--pad); }
+/* the logo: a little smaller and higher, and the space it takes is what the window is measured against, so it never sits
+   over the window's top edge */
+.p-wait.first:has(> .mark) > .mark { width: var(--mk); height: var(--mk); margin: var(--mk-top) 0 0; }
 .p-wait.first:has(> .mark) > .p-under {
-  --above: calc(48px + 54px + clamp(10px, 3.2vh, 34px) + 12px);
+  --above: calc(2 * var(--pad) + var(--mk-top) + var(--mk) + 18px);
   --fact-lines: 3; --fact-h: calc(28px + 18px + 8px + var(--fact-lines) * 1.5 * 14px);
   --gap: 16px; --title-h: 46px;
   --below: calc(17px + var(--title-h) + var(--gap) + var(--fact-h) + 8px);
@@ -2468,19 +2472,21 @@ html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--t
 .p-mslot { display: none; }
 .p-wait.first:has(> .mark) .p-mslot { display: grid; min-width: 0; }
 .p-mslot .p-mean { margin: 0; width: 100%; height: 100%; box-sizing: border-box; padding: 10px 14px; column-gap: 14px; row-gap: 6px; overflow: hidden;
-  grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; align-items: center; animation: firstUp .7s var(--ease-out) 1.1s backwards; }
+  grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; align-items: center; animation: firstUp .7s var(--ease-out) 1.1s backwards; }
 .p-mslot .p-mean img { grid-row: 1 / -1; align-self: stretch; height: auto; width: calc((var(--fact-h) - 24px) * 2 / 3); aspect-ratio: auto; object-fit: cover; }
 .p-mslot .p-mean .pm-t { align-self: end; min-width: 0; }
 .p-mslot .p-mean .btn { justify-self: start; align-self: start; padding: 7px 16px; }
 .p-mslot .p-mean small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A short screen (a television's page, a phone on its side): a smaller logo and tighter gaps. */
 @media (max-height: 620px) {
-  .p-wait.first:has(> .mark) > .p-under { --above: calc(24px + 36px + 6px + 20px); --gap: 10px; --title-h: 38px; --fact-h: calc(22px + 18px + 6px + 3 * 1.5 * 14px); }
+  .p-wait.first:has(> .mark) { --mk: 34px; --mk-top: 0px; --pad: 10px; }
+  .p-wait.first:has(> .mark) > .p-under { --above: calc(2 * var(--pad) + var(--mk-top) + var(--mk) + 16px); --gap: 10px; --title-h: 38px; --fact-h: calc(22px + 18px + 6px + 3 * 1.5 * 14px); }
   .p-wait.first:has(> .mark) .p-glass, .p-wait.first:has(> .mark) .p-glass[hidden] { padding: 11px 16px; row-gap: 6px; }
   .p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-eta { margin-top: 10px; }
   .p-wait.first:has(> .mark) .p-title b { font-size: 19px; }
   .p-mslot .p-mean { padding: 9px 12px; row-gap: 6px; }
-  html.tv .p-mslot .p-mean b { font-size: 16px; } html.tv .p-mslot .p-mean span { font-size: 13.5px; } html.tv .p-mslot .p-mean small { font-size: 11.5px; }
+  html.tv .p-mslot .p-mean b { font-size: 15px; } html.tv .p-mslot .p-mean span { font-size: 13px; } html.tv .p-mslot .p-mean small { font-size: 10.5px; }
+  .p-mslot .p-mean .btn { padding: 5px 14px; font-size: 14px; }
 }
 html.tv .p-mslot .p-mean { width: 100%; padding: 10px 12px; }
 html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
