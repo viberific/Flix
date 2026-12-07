@@ -2741,8 +2741,13 @@ function downloadsPanel(data, root) {
         const finished = (x.left ?? 0) === 0 && !!x.seedMet
         const state = finished ? 'Finished seeding' : (x.left ?? 0) > 0 ? 'Still downloading' : 'Still seeding'
         const cls = finished ? 'ok' : (x.left ?? 0) > 0 ? 'info' : 'warn'
+        // Still downloading says how much is still to come, never "100%" (a pack a few pieces short rounded up to it) and
+        // nothing about the seeding goal: seeding starts once it is all here, so a goal "met" before then (the share ratio
+        // can climb from uploading while it downloads) read as a contradiction.
+        const pctOf = (p) => { const v = p * 100; return v >= 99.5 ? Math.min(99.9, Math.floor(v * 10) / 10).toFixed(1) : String(Math.round(v)) }
+        const toGo = (n) => n >= GIB ? gb(n) : `${Math.max(1, Math.round(n / 2 ** 20))} MB`
         const left = (x.left ?? 0) > 0
-          ? `${x.progress != null ? Math.round(x.progress * 100) + '% downloaded' : 'still downloading'}${x.seedMet ? ' · seeding goal already met' : ''}`
+          ? `${x.progress != null ? pctOf(x.progress) + '% downloaded' : 'still downloading'} · ${toGo(x.left)} to go${!x.dlspeed ? ' · not moving right now' : ''}`
           : finished ? `${x.seedNote || 'Seeding goal met'}${x.notWatched?.length ? ` · not watched yet by ${esc(x.notWatched.join(', '))}` : ''}${x.leaving_at ? ' · leaving soon' : ''}`
           : (x.seedNote || `${Math.max(0, req.minHours - x.seedHours).toFixed(0)} h more seeding, or ratio ${x.ratio.toFixed(2)} of ${req.minRatio}:1`)
         return `<li class="trow tgrp"><div class="tgrp-body">${tposter(x.series_id)}<span class="tgrp-txt"><b>${esc(x.series)}</b>
