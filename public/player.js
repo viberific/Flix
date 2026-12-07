@@ -389,7 +389,7 @@ export function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><div class="p-mslot" id="pmslot"></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-extra"><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><div class="p-mslot" id="pmslot"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     // A wait past the sting and the logo gets the soft ambience (see waitAmbience); a quick start never hears it.
     let ambStop = null
@@ -457,22 +457,31 @@ export function playView(seriesId, season, label) {
       const landing = 1700 - (Date.now() - introAt)
       if (!now && landing > 0 && !calmIntro()) { setTimeout(() => { if (alive) introOff() }, landing); return }
       x.classList.add('off')
-      const done = () => { w?.classList.remove('intro'); x.remove() }
+      const done = () => { w?.classList.remove('intro', 'handing'); x.remove() }
       const lg = $('.pi-logo', x), mk = w && [...w.children].find((c) => c.classList.contains('mark'))
       if (now || !lg || !mk || calmIntro()) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => x.remove(), 650) } return }
-      const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect()
-      if (!a.width || !b.width) { done(); return }
-      const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
-      const sc0 = parseFloat(getComputedStyle(lg).scale) || 1; lg.style.scale = String(sc0); lg.style.animation = 'none'; lg.style.opacity = '1'
-      x.classList.add('morph')
-      requestAnimationFrame(() => requestAnimationFrame(() => { lg.style.transform = `translate(${dx / sc0}px, ${dy / sc0}px) scale(${b.width / a.width})` }))
-      // Landed: the wait screen's own logo takes over in the same spot (its glow fading up), and the rest of the screen
-      // comes in -- its entrances run from here, as nothing under the opening was drawn before.
-      setTimeout(() => {
+      // One continuous move: the logo is frozen exactly as it is drawn now (its arrival's transform and its drift's scale
+      // both kept -- dropping the animation alone snapped it back to its resting size), the rays and the glow fade from
+      // where they are, and the screen under it is uncovered as the black clears, so it comes in while the logo glides up
+      // into its place; only then does the screen's own logo take over, in the same spot.
+      const cs = getComputedStyle(lg), sc0 = parseFloat(cs.scale) || 1
+      lg.style.scale = String(sc0); lg.style.transform = cs.transform === 'none' ? 'none' : cs.transform; lg.style.opacity = '1'; lg.style.animation = 'none'
+      for (const el of x.querySelectorAll('.pi-glow, .pi-fx, .pi-flash')) {
+        try { el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], { duration: 600, easing: 'ease-out', fill: 'forwards' }) } catch { el.style.opacity = '0' }
+      }
+      w.classList.add('handing'); w.classList.remove('intro'); x.classList.add('morph')
+      requestAnimationFrame(() => {
         if (!x.isConnected) return
-        mk.classList.add('from-intro'); w.classList.remove('intro')
-        x.classList.add('landed'); setTimeout(() => x.remove(), 450)
-      }, 820)
+        const a = lg.getBoundingClientRect(), b = mk.getBoundingClientRect(), base = lg.offsetWidth
+        if (!a.width || !b.width || !base) { w.classList.remove('handing'); done(); return }
+        const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2)
+        requestAnimationFrame(() => { lg.style.transform = `translate(${dx / sc0}px, ${dy / sc0}px) scale(${b.width / (base * sc0)})` })
+        setTimeout(() => {
+          if (!x.isConnected) return
+          mk.classList.add('from-intro'); w.classList.remove('handing')
+          x.classList.add('landed'); setTimeout(() => x.remove(), 400)
+        }, 1000)
+      })
     }
     // An episode already on the box keeps the opening (the logo and its rays) until the picture starts, however long that
     // takes: the download screen is only for an episode that is really being fetched (see begin and showWaiting). An error
@@ -1347,6 +1356,10 @@ export function playView(seriesId, season, label) {
       const none = () => { if (alive && !started) $('#wait')?.classList.add('nofacts') }
       api(`/api/series/${seriesId}/facts`).then((r) => { if (!alive || started) return; if (r?.facts?.length) showFacts(r); else none() }).catch(none)
       if (previewsOn() && navigator.onLine) frameTrailer()
+      // Asked now, shown later (offerMeanwhile): with nothing to suggest, its place beside the facts is given up from the
+      // start, so the facts card has the width to itself rather than changing size later.
+      meanP = api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
+      meanP.then((r) => { if (alive && !started && !r?.item) $('#wait')?.classList.add('nomean') })
     }
     function frameTrailer() {
       const frame = $('#pframe'); if (!frame) return
@@ -1466,10 +1479,10 @@ export function playView(seriesId, season, label) {
      * leaves for it; the download carries on, and when it is done a card says so wherever the viewer is (readyWatch,
      * registered as the player is left).
      */
-    let meanwhileAsked = false
+    let meanwhileAsked = false, meanP = null
     async function offerMeanwhile() {
       meanwhileAsked = true
-      const r = await api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
+      const r = await (meanP ?? api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null))
       const x = r?.item
       if (!x || !alive || started || $('#pmean')) return
       const el = document.createElement('div')

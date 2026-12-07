@@ -2199,10 +2199,13 @@ html.tv .p-wait .p-bar i::before { display: none; }
 .p-wait.intro > .p-under, .p-wait.intro > .p-art { display: none; }
 .p-wait.intro > .mark { visibility: hidden; }
 /* The hand-over: the streaks and the glow die away, the black thins to the wait screen's, and the logo flies to its place. */
-.p-intro.morph { background: transparent; transition: background .9s ease; pointer-events: none; }
-.p-intro.morph .pi-fx, .p-intro.morph .pi-glow, .p-intro.morph .pi-flash { opacity: 0 !important; transition: opacity .55s ease; animation-play-state: paused; }
-.p-intro.morph .pi-logo { transition: transform .8s cubic-bezier(.65,0,.25,1); }
-.p-intro.landed .pi-logo { opacity: 0 !important; transition: opacity .4s ease .05s; }
+.p-intro.morph { background: transparent; transition: background .8s ease .15s; pointer-events: none; }
+.p-intro.morph .pi-logo { transition: transform 1s cubic-bezier(.55,0,.15,1); }
+.p-wait.handing > .mark { visibility: hidden; }
+/* the screen's logo picks up its float from the start, so it is exactly where the opening's logo came to rest */
+.mark.from-intro .mark-lift { animation-name: markFloatB; }
+@keyframes markFloatB { 0%, 100% { transform: none; } 50% { transform: translateY(-5px); } }
+.p-intro.landed .pi-logo { opacity: 0 !important; transition: opacity .3s ease .05s; }
 .mark.from-intro { animation: piFade .45s ease both; }
 /* The picture is ready. The rays and the glow fade first, and the black stays. Then the logo clears -- its glass and its
    mark fade -- leaving a window of its exact shape cut in the black with the show playing in it, and that window flies at
@@ -2415,33 +2418,43 @@ html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--t
 @media (prefers-reduced-motion: reduce) { .p-mean { animation: none; } .ready-card { transition: none; } }
 
 /* ---------- the first download, laid out once ----------
-   Top to bottom: the trailer's window, the bar, what it is and how long, the facts card, and "watch this while you wait".
-   Every one of those has its place from the moment the screen shows, so what arrives later (the facts, the suggestion, the
-   trailer) fades in where it stands and nothing under it moves. The window takes whatever height the rest leaves, so the
-   whole screen fits a television's 540-pixel-high page as well as a laptop's. */
+   The trailer's window, the bar, what it is and how long, and under them the facts and "watch this while you wait" --
+   side by side on a wide screen, one over the other on an upright phone. Every one of those has its place from the moment
+   the screen shows, so what arrives later (the facts, the suggestion, the trailer) comes in where it stands and nothing
+   moves. The window takes whatever height the rest leaves, so the whole screen fits a television's 540-pixel-high page as
+   well as a laptop's. */
 .p-wait.first:has(> .mark) > .p-under {
   --above: calc(48px + 54px + clamp(10px, 3.2vh, 34px) + 12px);
   --fact-lines: 3; --fact-h: calc(28px + 18px + 8px + var(--fact-lines) * 1.5 * 14px);
-  --mean-h: 72px; --gap: 16px;
-  --below: calc(17px + 46px + var(--gap) + var(--fact-h) + var(--gap) + var(--mean-h) + 6px);
+  --gap: 16px; --title-h: 46px;
+  --below: calc(17px + var(--title-h) + var(--gap) + var(--fact-h) + 8px);
   width: min(1120px, 92vw, calc((100vh - var(--above) - var(--below)) * 21 / 9));
   width: min(1120px, 92vw, calc((100dvh - var(--above) - var(--below)) * 21 / 9));
   min-width: min(420px, 92vw);
 }
-.p-wait.first:has(> .mark) .p-frame { max-height: none; animation: firstIn .7s var(--ease-out) .05s backwards; }
-/* everything under the window comes in together, a beat after it -- one movement, not a row of separate ones */
-.p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-bar, .p-wait.first:has(> .mark) .p-eta { animation: firstUp .6s var(--ease-out) .22s backwards; }
+/* The screen comes in as the opening's black clears and its logo glides up (introOff): the window first, everything under
+   it a beat later as one movement, then the cards. */
+.p-wait.first:has(> .mark) .p-frame { max-height: none; animation: firstIn .8s var(--ease-out) .3s backwards; }
+.p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-bar, .p-wait.first:has(> .mark) .p-eta { animation: firstUp .7s var(--ease-out) .5s backwards; }
 .p-wait.first:has(> .mark) .p-title { min-height: 0; }
 .p-wait.first:has(> .mark) #cnc, .p-wait.first:has(> .mark) .p-stats[hidden] { display: none; }
 @keyframes firstIn { from { opacity: 0; transform: scale(.975); } }
 @keyframes firstUp { from { opacity: 0; transform: translateY(8px); } }
-/* the facts: a centred glass card of a fixed height (the text turns over inside it without moving anything) */
+/* the row under the bar; a little wider than the window when that is narrow (a television's short page) */
+.p-extra { display: contents; }
+.p-wait.first:has(> .mark) .p-extra { --xw: max(100%, min(92vw, 780px)); display: grid; grid-row: 7; grid-column: 1 / -1; width: var(--xw); margin: var(--gap) calc((100% - var(--xw)) / 2) 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, clamp(270px, 38%, 380px)); grid-template-rows: var(--fact-h); gap: var(--gap); }
+.p-wait.first.nomean:has(> .mark) .p-extra { grid-template-columns: minmax(0, 720px); justify-content: center; }
+.p-wait.first.nomean:has(> .mark) .p-mslot { display: none; }
+.p-wait.first.nofacts:has(> .mark) .p-extra { grid-template-columns: minmax(0, 600px); justify-content: center; }
+.p-wait.first.nofacts.nomean:has(> .mark) .p-extra { display: none; }
+/* the facts: a glass card of a fixed height (the text turns over inside it without moving anything) */
 .p-wait.first:has(> .mark) .p-glass, .p-wait.first:has(> .mark) .p-glass[hidden] {
-  display: grid; grid-row: 7; grid-column: 1 / -1; justify-self: center; width: min(600px, 100%); height: var(--fact-h); box-sizing: border-box;
-  margin-top: var(--gap); padding: 14px 18px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); column-gap: 14px; row-gap: 8px; align-content: start;
+  display: grid; grid-row: auto; grid-column: auto; width: 100%; height: 100%; box-sizing: border-box; margin: 0;
+  padding: 14px 18px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); column-gap: 14px; row-gap: 8px; align-content: start;
   border: 0; border-radius: 16px; text-align: left; background-color: rgba(255,255,255,.06); background-image: linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.015));
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.09), 0 18px 40px -22px rgba(0,0,0,.9); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
-  animation: firstUp .7s var(--ease-out) .42s backwards; }
+  animation: firstUp .7s var(--ease-out) .7s backwards; }
 /* Arriving later, or before the screen was uncovered: the same entrance either way, as an animation runs from whichever
    comes last (a transition would be skipped while the screen is still under the opening). */
 .p-wait.first:has(> .mark) .p-glass[hidden] { visibility: hidden; animation: none; }
@@ -2450,29 +2463,35 @@ html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--t
 .p-wait.first:has(> .mark) .p-glass .p-hint { display: block; grid-row: 1; grid-column: 2; align-self: center; min-height: 0; padding: 0; border: 0; font-size: 11.5px; line-height: 18px; white-space: nowrap; }
 .p-wait.first:has(> .mark) .p-glass .p-hint::before { content: none; }
 .p-wait.first:has(> .mark) .p-glass p { grid-row: 2; grid-column: 1 / -1; font-size: 14px; line-height: 1.5; -webkit-line-clamp: var(--fact-lines); color: rgba(255,255,255,.84); }
-/* "watch this while you wait": its place under the facts is kept empty until it comes */
-.p-wait.first:has(> .mark) .p-mslot { display: grid; grid-row: 8; grid-column: 1 / -1; justify-items: center; align-items: start; height: var(--mean-h); margin-top: var(--gap); }
+/* "watch this while you wait": its place beside the facts is kept empty until it comes. Beside them it is a tall card --
+   the poster down the side, what it is, and Play under that. */
 .p-mslot { display: none; }
-.p-mslot .p-mean { margin: 0; width: min(600px, 100%); height: 100%; box-sizing: border-box; padding: 10px 14px; animation: firstUp .7s var(--ease-out) .6s backwards; }
-.p-mslot .p-mean img { width: 34px; }
+.p-wait.first:has(> .mark) .p-mslot { display: grid; min-width: 0; }
+.p-mslot .p-mean { margin: 0; width: 100%; height: 100%; box-sizing: border-box; padding: 10px 14px; column-gap: 14px; row-gap: 6px; overflow: hidden;
+  grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; align-items: center; animation: firstUp .7s var(--ease-out) .85s backwards; }
+.p-mslot .p-mean img { grid-row: 1 / -1; align-self: stretch; height: auto; width: calc((var(--fact-h) - 24px) * 2 / 3); aspect-ratio: auto; object-fit: cover; }
+.p-mslot .p-mean .pm-t { align-self: end; min-width: 0; }
+.p-mslot .p-mean .btn { justify-self: start; align-self: start; padding: 7px 16px; }
 .p-mslot .p-mean small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* A short screen (a television's page, a phone on its side): a smaller logo, two lines of facts, tighter gaps. */
+/* A short screen (a television's page, a phone on its side): a smaller logo and tighter gaps. */
 @media (max-height: 620px) {
-  .p-wait.first:has(> .mark) > .p-under { --above: calc(24px + 36px + 6px + 20px); --fact-lines: 2; --gap: 10px; --fact-h: calc(22px + 18px + 6px + 2 * 1.5 * 14px); --mean-h: 58px;
-    --below: calc(17px + 38px + var(--gap) + var(--fact-h) + var(--gap) + var(--mean-h) + 10px); }
+  .p-wait.first:has(> .mark) > .p-under { --above: calc(24px + 36px + 6px + 20px); --gap: 10px; --title-h: 38px; --fact-h: calc(22px + 18px + 6px + 3 * 1.5 * 14px); }
   .p-wait.first:has(> .mark) .p-glass, .p-wait.first:has(> .mark) .p-glass[hidden] { padding: 11px 16px; row-gap: 6px; }
   .p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-eta { margin-top: 10px; }
   .p-wait.first:has(> .mark) .p-title b { font-size: 19px; }
-  .p-mslot .p-mean { padding: 8px 12px; }
-  .p-mslot .p-mean img { width: 30px; }
+  .p-mslot .p-mean { padding: 9px 12px; row-gap: 6px; }
+  html.tv .p-mslot .p-mean b { font-size: 16px; } html.tv .p-mslot .p-mean span { font-size: 13.5px; } html.tv .p-mslot .p-mean small { font-size: 11.5px; }
 }
-/* the television's own sizes, read from across the room */
-html.tv .p-mslot .p-mean { width: min(600px, 100%); }
-html.tv .p-mslot .p-mean img { width: 34px; }
-@media (max-height: 620px) { html.tv .p-mslot .p-mean b { font-size: 16px; } html.tv .p-mslot .p-mean span { font-size: 13.5px; } html.tv .p-mslot .p-mean small { font-size: 11.5px; } html.tv .p-mslot .p-mean { padding: 6px 12px; } html.tv .p-mslot .p-mean .btn { padding: 7px 16px; } }
-/* An upright phone: the window is 16:9 and full width; the height takes care of itself. */
-@media (orientation: portrait) {
+html.tv .p-mslot .p-mean { width: 100%; padding: 10px 12px; }
+html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
+/* An upright phone: the window is 16:9 and full width, the facts over the suggestion, which is a short card again. */
+@media (orientation: portrait), (max-width: 699px) {
   .p-wait.first:has(> .mark) > .p-under { width: min(1120px, 92vw); min-width: 0; }
   .p-wait.first:has(> .mark) .p-frame { aspect-ratio: 16 / 9; }
+  .p-wait.first:has(> .mark) .p-extra { --xw: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--fact-h) 72px; }
+  .p-mslot .p-mean { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: none; padding: 10px 14px; }
+  .p-mslot .p-mean img { grid-row: auto; align-self: center; width: 34px; aspect-ratio: 2 / 3; }
+  .p-mslot .p-mean .pm-t { align-self: center; }
+  .p-mslot .p-mean .btn { align-self: center; }
 }
 @media (prefers-reduced-motion: reduce) { .p-wait.first:has(> .mark) .p-glass, .p-mslot .p-mean { animation: none; } .p-wait.first:has(> .mark) .p-frame, .p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-bar, .p-wait.first:has(> .mark) .p-eta { animation: none; } }
