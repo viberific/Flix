@@ -96,15 +96,17 @@ async function api(path, body, method, timeoutMs) {
   let p
   if (get && ahead.has(path)) { p = ahead.get(path); ahead.delete(path) } else p = apiFetch(path, body, method, timeoutMs)
   const data = await p
-  if (get && cacheable(path)) {
-    const k = cacheKey(path), text = JSON.stringify(data)
-    if (pageCache.get(k) !== text) {
-      pageChanged.add(path)
-      pageCache.delete(k); pageCache.set(k, text)
-      if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value)
-    }
-  }
+  if (get && cacheable(path)) keepPage(path, data)
   return data
+}
+/** Keep an answer as the one a page is next drawn from; true when it differs from the one kept before. */
+function keepPage(path, data) {
+  const k = cacheKey(path), text = JSON.stringify(data)
+  if (pageCache.get(k) === text) return false
+  pageChanged.add(path)
+  pageCache.delete(k); pageCache.set(k, text)
+  if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value)
+  return true
 }
 async function apiFetch(path, body, method, timeoutMs) {
   const apiT0 = Date.now()
@@ -2130,7 +2132,8 @@ async function seriesView(id) {
   // Straight from the player, its last position may still be on its way: give it a moment to land (see saveProgress).
   // Not when drawing the page from its last visit: nothing is asked of the server then.
   if (!fromCache) await progressSettled(3000)
-  const { series, episodes, leavesAt, current: told } = await api('/api/series/' + id)
+  const kept = fromCache
+  const { series, episodes, leavesAt, current: told, filling } = await api('/api/series/' + id)
   const current = freshCurrent(id, told)
   const seasons = new Map()
   for (const e of episodes) { const k = e.season ?? 'x'; if (!seasons.has(k)) seasons.set(k, []); seasons.get(k).push(e) }
@@ -2297,6 +2300,22 @@ async function seriesView(id) {
     let alive = true
     addEventListener('flix-dl', onDl)
     cleanup = () => { alive = false; clearInterval(pollT); removeEventListener('flix-dl', onDl) }
+    // The server drew this before its lookups were done (episode titles and pictures, the trailer, the cast: `filling`),
+    // rather than holding the page for them. Ask once more, waiting for them this time, and redraw the page where it stands.
+    const fillIn = async () => {
+      const token = navToken, here = location.hash
+      let d
+      try { d = await apiFetch(`/api/series/${id}?wait=1`) } catch { return }
+      if (!alive || token !== navToken || location.hash !== here) return
+      const was = pageCache.get(cacheKey('/api/series/' + id))
+      if (!keepPage('/api/series/' + id, d)) return
+      try { const { filling: _, ...w } = JSON.parse(was ?? 'null') ?? {}; if (JSON.stringify(w) === JSON.stringify(d)) return } catch { /* draw it */ } // the lookups found nothing new
+      let render
+      fromCache = true
+      try { render = await seriesView(id) } catch { return } finally { fromCache = false }
+      if (alive && token === navToken && location.hash === here) quietRedraw(render)
+    }
+    if (filling && !kept) fillIn()
     if (episodes.some(goingOf)) pollServer() // something is already arriving: keep its ring filling
     app.querySelectorAll('.pill').forEach((p) => p.onclick = () => {
       cur = p.dataset.k === 'x' ? 'x' : +p.dataset.k

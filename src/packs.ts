@@ -8,6 +8,8 @@ import { candidatesFor } from './candidates.ts'
 
 export interface PackFile { idx: number; path: string; size: number; season: number; episode: number; episode_end: number }
 const inflight = new Map<number, Promise<void>>()
+/** When reading a pack's .torrent last failed (see ensurePackFiles' retryAfterMs). */
+const listFailedAt = new Map<number, number>()
 
 /** Read a pack's .torrent once and remember which episode each video is. */
 async function list(torrentId: number, season: number) {
@@ -37,14 +39,24 @@ export function packFor(seriesId: number, season: number, avoid?: Set<number>): 
 }
 
 /** Make sure every pack-sourced season of this show has its episode list. A pack that can't be read keeps showing as one "Season N" entry. */
-export async function ensurePackFiles(seriesId: number, avoid?: Set<number>): Promise<void> {
+/** `retryAfterMs`: a pack whose .torrent could not be read that recently is not asked for again (the show page passes it, so a
+ *  pack BTN will not hand over does not hold every visit to that show for seconds). */
+export async function ensurePackFiles(seriesId: number, avoid?: Set<number>, retryAfterMs?: number): Promise<void> {
   const seasons = seasonsOf(seriesId)
   if (!seasons) return
   await Promise.all([...seasons].filter(([, src]) => src === 'pack').map(async ([season]) => {
     const id = packFor(seriesId, season, avoid)
     if (id === undefined) return
     let p = inflight.get(id)
-    if (!p) { p = list(id, season).catch((e) => console.warn(`[packs] could not list torrent ${id}: ${e.message}`)).finally(() => inflight.delete(id)); inflight.set(id, p) }
+    if (!p && retryAfterMs && (listFailedAt.get(id) ?? 0) > Date.now() - retryAfterMs) return
+    if (!p) {
+      p = list(id, season).then(() => { listFailedAt.delete(id) }, (e) => {
+        listFailedAt.set(id, Date.now())
+        if (listFailedAt.size > 500) listFailedAt.delete(listFailedAt.keys().next().value!)
+        console.warn(`[packs] could not list torrent ${id}: ${e.message}`)
+      }).finally(() => inflight.delete(id))
+      inflight.set(id, p)
+    }
     await p
   }))
 }

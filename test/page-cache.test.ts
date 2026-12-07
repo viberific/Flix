@@ -16,6 +16,8 @@ const tile = (id: number, name: string) => ({ id, name, poster: null, latest: 0,
 let showName = 'First Name'
 /** How long the show page and the sign-in check take to answer. */
 let seriesDelay = 0, meDelay = 0
+/** Whether show 9's lookups have finished on the server. */
+let nineLooked = false
 const hits: string[] = []
 
 let server: Server | null = null, base = '', browser: Browser | null = null
@@ -35,6 +37,13 @@ before(async () => {
       if (p === '/api/leaving') return json({ items: [] })
       if (p === '/api/series/7') return json({ series: { name: showName, rating: 'TV-14', genres: [], cast: [], vote: 0, inList: false }, current: null, leavesAt: null,
         episodes: [{ label: 'S01E01', season: 1, episode: 1, available: true, watched: false, position: 0, duration: 0, still: null, title: 'Pilot' }] }, seriesDelay)
+      // A show opened for the first time: the server answers before its lookups are done (`filling`), and ?wait=1 brings them.
+      if (p === '/api/series/9') {
+        const wait = url.searchParams.get('wait') === '1', done = wait || nineLooked
+        if (wait) setTimeout(() => { nineLooked = true }, 800)
+        return json({ ...(done ? {} : { filling: true }), series: { name: 'Nine', rating: 'TV-14', genres: [], cast: [], vote: 0, inList: false, overview: done ? 'Looked up at last.' : null }, current: null, leavesAt: null,
+          episodes: [{ label: 'S01E01', season: 1, episode: 1, available: true, watched: false, position: 0, duration: 0, still: null, title: done ? 'Pilot' : null }] }, wait ? 800 : 0)
+      }
       return json({})
     }
     const files: Record<string, [string, string]> = {
@@ -111,4 +120,28 @@ test('Home comes back at once and does not ask for Continue watching on its own'
     await page.waitForTimeout(1400)
     assert.equal(hits.includes('/api/continue'), false, 'the rows to resume came with /api/home')
   } finally { await page.close(); meDelay = 0 }
+})
+
+test('a show whose lookups are still running is drawn at once, then filled in place when they are done', { skip }, async () => {
+  meDelay = 0
+  const page = await home()
+  try {
+    hits.length = 0
+    await page.evaluate(() => { location.hash = '#/series/9' })
+    await page.waitForFunction(() => document.querySelector('.s-meta h1')?.textContent === 'Nine', null, { timeout: 5000 })
+    assert.equal(await page.evaluate(() => !!document.querySelector('.summary')), false, 'no summary yet')
+    await page.evaluate(() => (document.querySelector('#hp') as HTMLElement)?.focus())
+    await page.waitForFunction(() => document.querySelector('.summary')?.textContent === 'Looked up at last.', null, { timeout: 5000 })
+    assert.match(await page.evaluate(() => document.querySelector('#eps')?.textContent ?? ''), /Pilot/, 'the episode titles arrive too')
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'hp', 'the highlight stays where it was')
+    assert.equal(hits.filter((h) => h === '/api/series/9').length, 2, 'asked once, then once more for the lookups')
+    // Back to it later: drawn from the filled-in answer, and the follow-up is not asked for again.
+    await page.evaluate(() => { location.hash = '#/' })
+    await page.waitForSelector('#app .tile', { timeout: 10_000 })
+    hits.length = 0
+    await page.evaluate(() => { location.hash = '#/series/9' })
+    await page.waitForTimeout(1500)
+    assert.equal(await page.evaluate(() => document.querySelector('.summary')?.textContent), 'Looked up at last.')
+    assert.equal(hits.filter((h) => h === '/api/series/9').length, 1, 'only the usual refresh')
+  } finally { await page.close() }
 })
