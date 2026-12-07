@@ -11,12 +11,16 @@ import { db, now } from './db.ts'
  * that does not read as a TV show) gets no facts at all and the screen falls back to the episode's own summary.
  */
 export interface Fact { tag: string; text: string }
-export interface Facts { facts: Fact[]; source: { name: string; url: string } | null }
+export interface Facts { facts: Fact[]; source: { name: string; url: string } | null; v?: number }
+/** Bumped when what is picked out changes (2: the cast), so facts kept from before are read again. */
+const FACTS_V = 2
 
 /** Which section headings are worth reading, the label each gets, and the order the labels are shown in. */
 const KINDS: [RegExp, string][] = [
   [/controvers|criticism|backlash|dispute|lawsuit|censorship/i, 'Controversy'],
-  [/production|development|conception|filming|casting|writing|design|music|cinematograph|visual effects|origin|premise/i, 'Behind the scenes'],
+  // The people in it: a cast section's long lines ("Adam Scott as Mark Scout, a Lumon employee who...") and how they were cast.
+  [/^cast\b|cast and characters|^characters|starring|casting/i, 'The cast'],
+  [/production|development|conception|filming|writing|design|music|cinematograph|visual effects|origin|premise/i, 'Behind the scenes'],
   [/reception|critical|viewership|ratings|audience|response|fan|popularity/i, 'How it landed'],
   [/accolade|award|nomination|recognition/i, 'Awards'],
   [/legacy|cultural|influence|merchandis|in popular culture|spin-?off|remake/i, 'Beyond the show'],
@@ -91,12 +95,12 @@ export async function factsFor(seriesId: number): Promise<Facts> {
   const row = db.prepare('SELECT json, fetched_at FROM show_facts WHERE series_id = ?').get(seriesId) as { json: string; fetched_at: number } | undefined
   if (row) {
     const f = JSON.parse(row.json) as Facts
-    if (now() - row.fetched_at < (f.facts.length ? 30 * DAY : 3 * DAY)) return f
+    if (f.v === FACTS_V && now() - row.fetched_at < (f.facts.length ? 30 * DAY : 3 * DAY)) return f
   }
   const name = (db.prepare('SELECT series FROM releases WHERE series_id = ? LIMIT 1').get(seriesId) as { series: string } | undefined)?.series
-  let out: Facts = { facts: [], source: null }
+  let out: Facts = { facts: [], source: null, v: FACTS_V }
   if (name) {
-    try { out = (await fromWikipedia(name)) ?? out } catch { return row ? (JSON.parse(row.json) as Facts) : out } // unreachable right now: try again next time, keep what there was
+    try { const w = await fromWikipedia(name); if (w) out = { ...w, v: FACTS_V } } catch { return row ? (JSON.parse(row.json) as Facts) : out } // unreachable right now: try again next time, keep what there was
   }
   db.prepare('INSERT INTO show_facts (series_id, json, fetched_at) VALUES (?,?,?) ON CONFLICT(series_id) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at').run(seriesId, JSON.stringify(out), now())
   return out

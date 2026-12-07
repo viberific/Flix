@@ -389,7 +389,7 @@ export function playView(seriesId, season, label) {
               <div class="p-sub"><button class="p-btn sub" id="psubm" aria-label="Subtitles a quarter of a second earlier" hidden>−</button><div class="p-menu"><button class="p-btn cc" id="pcc" aria-label="Subtitles" aria-pressed="false" hidden>CC</button><b class="p-subv" id="psubv" hidden aria-live="polite"></b></div><button class="p-btn sub" id="psubp" aria-label="Subtitles a quarter of a second later" hidden>+</button></div>
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
-      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+      <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><div class="p-mslot" id="pmslot"></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
     flixSting()
     // A wait past the sting and the logo gets the soft ambience (see waitAmbience); a quick start never hears it.
     let ambStop = null
@@ -1236,7 +1236,7 @@ export function playView(seriesId, season, label) {
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
       clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null; ambEnd()
-      $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
+      $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); $('#pmean')?.remove(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
       $('#msg').innerHTML = `<div style="max-width:34ch;line-height:1.5">${esc(said)}</div>${me?.is_admin && said.replace(/\.$/, '') !== String(msg).trim().replace(/\.$/, '') && !/^Something went wrong playing this\.( Go back and try again\.)?$/i.test(msg) ? `<div class="dim" style="font-size:12px;margin-top:8px;color:rgba(255,255,255,.55)">${esc(msg)}</div>` : ''}
         <div style="display:flex;gap:10px;justify-content:center;margin-top:18px">${status === 404 ? '' : '<button class="btn primary" id="again">Try again</button>'}<button class="btn${status === 404 ? ' primary' : ''}" id="fback">Back</button></div>`
@@ -1342,7 +1342,10 @@ export function playView(seriesId, season, label) {
       if (wyw || !$('#pwhile') || !play) return
       wyw = true
       $('#wait').classList.add('first')
-      api(`/api/series/${seriesId}/facts`).then((r) => { if (alive && !started && r?.facts?.length) showFacts(r) }).catch(() => {})
+      // The facts card's place is kept from the start (style.css, .p-wait.first), so it fades in where it stands; with no facts
+      // to show it is given up instead.
+      const none = () => { if (alive && !started) $('#wait')?.classList.add('nofacts') }
+      api(`/api/series/${seriesId}/facts`).then((r) => { if (!alive || started) return; if (r?.facts?.length) showFacts(r); else none() }).catch(none)
       if (previewsOn() && navigator.onLine) frameTrailer()
     }
     function frameTrailer() {
@@ -1472,7 +1475,8 @@ export function playView(seriesId, season, label) {
       const el = document.createElement('div')
       el.className = 'p-mean'; el.id = 'pmean'
       el.innerHTML = `<img alt="" src="/api/art/${x.seriesId}/poster"><div class="pm-t"><small>Watch this while you wait</small><b>${esc(x.series)}</b><span>${esc(epName(x.label))}${x.title ? ' · ' + esc(x.title) : ''}${x.left ? ` · ${x.left} min left` : ''}</span></div><button class="btn primary" type="button" id="pmgo">${I.play} Play</button>`
-      $('#pnow')?.after(el)
+      // Into its kept place under the facts (nothing moves), rising in there (style.css).
+      const slot = $('#pmslot'); if (slot) slot.appendChild(el); else $('#pnow')?.after(el)
       $('#pmgo').onclick = () => { location.hash = playHref(x.seriesId, x) }
       $('img', el).onerror = function () { this.style.visibility = 'hidden' }
       // The remote lands on it, so OK plays it -- once it can take the highlight: the screen under the logo is still hidden

@@ -25,6 +25,9 @@ Critics praised the writing and Oldman's performance, with the first season hold
 == Controversy ==
 A scene in the second season drew complaints from viewers who said it misrepresented how intelligence services work, prompting a public statement from the production.
 
+== Cast and characters ==
+Gary Oldman as Jackson Lamb, the slovenly, flatulent and brilliant head of Slough House, who protects his agents in his own way.
+
 == Cast ==
 Short.
 
@@ -39,7 +42,8 @@ test('facts come from the sections worth reading, each labelled, with citations 
   assert.ok(facts.every((f) => !/\[\d+\]/.test(f.text)), 'citation marks are gone')
   assert.ok(facts.every((f) => f.text.length >= 60 && f.text.length <= 340), 'each fact is a readable length')
   assert.ok(!facts.some((f) => f.text.startsWith('|')), 'table rows are not facts')
-  assert.ok(!tags.includes('Cast') , 'sections that are not about the show\'s story are left out')
+  assert.ok(tags.includes('The cast'), 'the cast, from a long line of its cast section')
+  assert.ok(!facts.some((f) => f.text === 'Short.'), 'a cast section with nothing to say gives nothing')
 })
 
 test('kinds are mixed rather than read out in a block, and the list is capped', () => {
