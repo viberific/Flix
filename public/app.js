@@ -1012,10 +1012,12 @@ function videoTrailer(host, src, { onReady, onStateChange, onError } = {}) {
   queueMicrotask(() => { if (!dead) onReady?.({ target: api }) })
   return api
 }
-/** Inside the Flix app on a television (its WebView, which hands the page the FlixNative bridge), YouTube's player never
- *  plays a picture at all: what it left over a poster or the billboard was its grey pause mark. There, Flix's own copy of a
- *  trailer is the only one tried. (A TV's browser with no bridge -- and the tests' stand-in for one -- may still use it.) */
-const noYouTube = () => isTv && !!window.FlixNative
+/** Inside the Flix app on a television (its WebView, which hands the page the FlixNative bridge). There every one of the
+ *  show's trailers is tried as Flix's own copy first; YouTube's player is the last resort, after all of them. (It was taken
+ *  away there altogether in 0.3.178, on the belief that it never plays in the WebView -- it does, and with it gone, a box
+ *  that could not get its own copies said "No trailer for this show" for every show.) Nothing of YouTube's player is shown
+ *  until its picture is moving (ytSettled), so a refusal leaves the poster or the still, not its pause mark. */
+const tvApp = () => isTv && !!window.FlixNative
 
 /**
  * Calls `done` once the player has really been playing for most of a second. Even with controls=0, YouTube draws its big
@@ -1165,12 +1167,9 @@ function heroTrailer(hero, seriesId) {
       player = null
       if (!box?.isConnected) return
       const ph = document.createElement('div'); ph.id = 'htp'; box.prepend(ph)
-      // Never YouTube's player on the television: it cannot play there, and sat over the billboard as a grey pause mark.
-      // The show's next trailer, Flix's own copy again, or the still stays.
-      if (noYouTube()) {
-        if (++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events) } else gone()
-        return
-      }
+      // In the TV app the show's next trailer is tried as Flix's own copy first; with none left, YouTube's player, from the first.
+      if (tvApp() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events); return }
+      if (tvApp()) { n = 0; cur = ids[0] }
       viaDirect = false
       try { await ytApi() } catch { return gone() }
       if (!dead && box?.isConnected) youTube()
@@ -1529,9 +1528,8 @@ function tilePreviews() {
     if (!ids?.length) { if (ids) noTrailer.add(id); previewNote('none', id); return quit('No trailer for this show') }
     // The television plays Flix's own copy of the trailer (videoTrailer), never YouTube's player, so YouTube's script is
     // not waited for there.
-    // The television never uses YouTube's player (see toYouTube): with no copy of Flix's own to be had, no trailer.
-    if (noYouTube() && directRefusedNow()) { previewNote('none', id); return quit('No trailer for this show') }
-    const direct = isTv && (!directRefusedNow() || noYouTube())
+    // When the box has refused its own copies three times in a row this visit, YouTube's player straight away (see toYouTube).
+    const direct = isTv && !directRefusedNow()
     if (!direct) { try { await ytApi() } catch { previewNote('script', id); return quit('Couldn’t load the trailer') } }
     if (mine !== seq || !t.isConnected) return
     const poster = $('.poster', t)
@@ -1659,13 +1657,11 @@ function tilePreviews() {
       player = null; last = null; moving = false
       if (!myStage.isConnected) return
       const ph = document.createElement('span'); ph.id = 'pvt'; myStage.prepend(ph)
-      // Never YouTube's player on the television: it cannot play inside the TV's WebView, and what it left on the poster
-      // was its grey pause mark. The show's next trailer (Flix's own copy again), or the card goes back to the poster.
-      if (noYouTube()) {
-        if (playing) return close()
-        if (!directRefusedNow() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), 15000); return }
-        return quit('The trailer wouldn’t start')
-      }
+      if (playing && tvApp()) return close() // it was playing and broke off: the card simply closes
+      // In the TV app the show's next trailer is tried as Flix's own copy first; with none left (or the box refusing them all),
+      // YouTube's player, from the first. It shows nothing until its picture is moving.
+      if (tvApp() && !directRefusedNow() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${id}/video?v=${encodeURIComponent(cur)}`, events); directWait = setTimeout(() => toYouTube('slow'), 15000); return }
+      if (tvApp()) { n = 0; cur = ids[0] }
       viaDirect = false
       try { await ytApi() } catch { previewNote('script', id); return quit() }
       if (mine === seq && myStage.isConnected) youTube()
