@@ -548,7 +548,8 @@ function downloadSheet({ seriesId, name, season }) {
         const out = space && need > 0 && need > space.room
         const tight = space && need > 0 && !out && need > space.room * 0.6
         $('#dwarn', m).innerHTML = !space || !need ? '' : out
-          ? (space.room <= 0 ? 'The server is out of storage right now, so nothing new can download until some is freed.' : `This needs about ${size(need)} but the server only has about ${size(space.room)} to spare. Choose less.`)
+          ? (space.room <= 0 ? `The server has ${size(space.free)} free, but keeps ${size(space.floor)} of the disk empty as a safety margin, so nothing new can download until some is freed.`
+            : `This needs about ${size(need)}. The server has ${size(space.free)} free, but keeps ${size(space.floor)} of that empty as a safety margin, so only about ${size(space.room)} is left for downloads. Choose less.`)
           : tight ? `That is most of the room left: about ${size(space.room - need)} will be free afterwards.` : ''
         $('#dwarn', m).className = 'dl-warn' + (out ? ' bad' : tight ? ' warn' : '')
         $('#dwarn', m).hidden = !(out || tight)
@@ -2909,7 +2910,10 @@ function downloadsPanel(data, root) {
   const shortName = (x) => esc(x.group_name.includes(' - ') ? x.group_name.slice(x.group_name.lastIndexOf(' - ') + 3) : x.group_name)
   const storage = (d, h) => {
     const disk = d.disk, pct = disk ? Math.round((disk.free / disk.total) * 100) : 100
-    const state = !disk ? '' : disk.free < Math.max(d.minFreeGb * GIB, (d.minFreePct / 100) * disk.total) ? ['bad', 'Almost full'] : pct < d.warnFreePct ? ['warn', 'Getting low'] : ['ok', 'Healthy']
+    // The safety margin new downloads never eat into (MIN_FREE_GB / MIN_FREE_PCT, the larger): "free" and the room a
+    // download gets are not the same number, so both are shown and the state follows the room, not the raw free space.
+    const floor = disk ? Math.max(d.minFreeGb * GIB, (d.minFreePct / 100) * disk.total) : 0, room = disk ? Math.max(0, disk.free - floor) : 0
+    const state = !disk ? '' : disk.free < floor ? ['bad', 'Almost full'] : pct < d.warnFreePct || room < 50 * GIB ? ['warn', 'Getting low'] : ['ok', 'Healthy']
     const issues = (h?.issues ?? []).map((i) => `<li class="iss ${i.level}"><b>${esc(i.title)}</b><span>${esc(i.detail)}</span>${i.link ? `<a href="${esc(i.link)}">Fix</a>` : ''}</li>`).join('')
     // Everything finished on disk, biggest first. Torrents still short of their seeding goal are listed but cannot be
     // removed (BTN's rule), and are never in the grouped view below either.
@@ -2976,8 +2980,16 @@ function downloadsPanel(data, root) {
       const key = x.series_id != null ? 'id:' + x.series_id : 'n:' + x.series
       const g = shows.get(key) ?? shows.set(key, { key, seriesId: x.series_id ?? null, name: x.series, items: [], n: { both: 0, packEp: 0, wnotS: 0, snotW: 0, other: 0 }, size: { both: 0, packEp: 0, wnotS: 0, snotW: 0, other: 0 } }).get(key)
       const c = catOf(x), held = x.held ?? x.size ?? 0
-      g.items.push({ x, c, held }); g.n[c]++; g.size[c] += held
+      // A season pack is counted as the episodes in it, not as one: a 23-episode pack nobody has started is 23 not watched,
+      // and an episode of it somebody watched is its own row that can go on its own.
+      const live = (x.is_pack ? x.pack?.list ?? [] : []).filter((e) => e.status !== 'trimmed')
+      if (!live.length || c === 'both') { const k = live.length || 1; g.items.push({ x, c, held, k }); g.n[c] += k; g.size[c] += held; continue }
       for (const f of x.packWatched ?? []) { g.items.push({ x, c: 'packEp', held: f.bytes, pk: f }); g.n.packEp++; g.size.packEp += f.bytes }
+      const done = (x.left ?? 0) === 0 && x.seedMet
+      const some = done ? live.filter((e) => e.status === 'some') : []
+      for (const e of some) { g.items.push({ x, c: 'snotW', held: e.bytes, pk: e, anyway: true }); g.n.snotW++; g.size.snotW += e.bytes }
+      const rest = live.filter((e) => e.status !== 'ready' && !some.includes(e))
+      g.items.push({ x, c, held, k: rest.length }); g.n[c] += rest.length; g.size[c] += rest.reduce((n, e) => n + e.bytes, 0)
     }
     const all = [...shows.values()]
     const total = (c) => all.reduce((n, g) => n + g.n[c], 0), totalSize = (c) => all.reduce((n, g) => n + g.size[c], 0)
@@ -2994,11 +3006,16 @@ function downloadsPanel(data, root) {
       const p = x.pack
       if (!p) return ''
       const lines = [`${p.watched} of ${p.episodes || '?'} episodes watched${p.trimmed.length ? ` · already removed: ${p.trimmed.join(', ')}` : ''}`]
-      if (p.skipped.length) lines.push(`Kept for now: ${p.skipped.slice(0, 4).map((k) => `${k.label} (${k.why})`).join(', ')}${p.skipped.length > 4 ? ` and ${p.skipped.length - 4} more` : ''}`)
+      const kept = (p.list ?? []).filter((e) => e.status === 'kept')
+      if (p.list) { if (kept.length) lines.push(`Kept for now: ${kept.slice(0, 4).map((k) => `${k.label} (${k.why})`).join(', ')}${kept.length > 4 ? ` and ${kept.length - 4} more` : ''}`) }
+      else if (p.skipped.length) lines.push(`Kept for now: ${p.skipped.slice(0, 4).map((k) => `${k.label} (${k.why})`).join(', ')}${p.skipped.length > 4 ? ` and ${p.skipped.length - 4} more` : ''}`)
       else if (p.why && p.watched > p.trimmed.length) lines.push(`Watched episodes can’t be removed yet: ${p.why}`)
       return lines.map((l) => `<span class="dim sm">${esc(l)}</span>`).join('')
     }
-    const rowOf = ({ x, c, held, pk }) => {
+    const rowOf = ({ x, c, held, pk, anyway }) => {
+      if (pk && anyway) return `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(pk.label)}</b><span class="dim sm">Watched by ${esc(pk.watchedBy.join(', '))} · not watched yet by ${esc(pk.waiting.join(', '))} · part of the ${esc(epLabel(x).replace(' (whole season)', ''))} pack, which finished seeding</span></span>
+        <span class="badge ${CATS.snotW.cls}">${CATS.snotW.badge}</span><span class="fg-size">${gb(held)}</span>
+        <button class="rm-btn icon" data-trim="${x.torrent_id}" data-idx="${pk.index}" data-anyway="1" data-waiting="${esc(pk.waiting.join(', '))}" data-label="${esc(pk.label)}" data-size="${gb(held)}" title="Remove anyway ${esc(pk.label)}" aria-label="Remove anyway ${esc(pk.label)} from the season pack">${trash}</button></li>`
       if (pk) return `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(pk.label)}</b><span class="dim sm">Watched · part of the ${esc(epLabel(x).replace(' (whole season)', ''))} pack, which finished seeding</span></span>
         <span class="badge ok">${CATS.packEp.badge}</span><span class="fg-size">${gb(held)}</span>
         <button class="rm-btn icon" data-trim="${x.torrent_id}" data-idx="${pk.index}" data-label="${esc(pk.label)}" data-size="${gb(held)}" title="Remove ${esc(pk.label)} from the pack" aria-label="Remove ${esc(pk.label)} from the season pack">${trash}</button></li>`
@@ -3013,11 +3030,14 @@ function downloadsPanel(data, root) {
         when there is something unwatched left to take. Two trash icons side by side said nothing about which was which. */
     const delMenu = (g) => {
       const own = g.items.filter((i) => !i.pk), done = own.filter((i) => (i.x.left ?? 0) === 0 && i.x.seedMet), total = own.reduce((n, i) => n + i.held, 0)
-      const watched = g.n.both + g.n.packEp, unwatched = own.length - done.length
+      // In episodes: a pack is every episode still in it, not one.
+      const epsIn = (i) => Math.max(1, (i.x.pack?.list ?? []).filter((e) => e.status !== 'trimmed').length)
+      const sum = (l) => l.reduce((n, i) => n + epsIn(i), 0)
+      const watched = g.n.both + g.n.packEp, unwatched = sum(own) - sum(done)
       return `<span class="trash" data-tm="${g.seriesId}"><button class="rm-btn icon" data-tmb="${g.seriesId}" aria-haspopup="menu" aria-expanded="false" title="Remove episodes of ${esc(g.name)}" aria-label="Remove episodes of ${esc(g.name)}">${trash}</button>
         <span class="menu tmenu" role="menu" hidden>
           ${watched ? `<button role="menuitem" data-gdel="${g.seriesId}" data-season="" data-count="${watched}" data-packs="${g.n.packEp}" data-size="${gb(g.size.both + g.size.packEp)}" title="Remove watched: ${eps(watched)}">${tick}Remove watched <span class="dim">${watched}</span></button>` : ''}
-          ${`<button role="menuitem" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${done.length}" data-still="${unwatched}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${done.filter((i) => i.c !== 'both').length}" title="Delete all of ${esc(g.name)}, watched or not">${trash}Delete all <span class="dim">${own.length}</span></button>`}
+          ${`<button role="menuitem" data-gall="${g.seriesId}" data-name="${esc(g.name)}" data-count="${sum(done)}" data-still="${unwatched}" data-size="${gb(done.reduce((n, i) => n + i.held, 0) || total)}" data-unwatched="${sum(done.filter((i) => i.c !== 'both'))}" title="Delete all of ${esc(g.name)}, watched or not">${trash}Delete all <span class="dim">${sum(own)}</span></button>`}
         </span></span>`
     }
     const stRow = (g) => {
@@ -3043,7 +3063,8 @@ function downloadsPanel(data, root) {
       ${list.length ? `<ul class="fg">${list.map(stRow).join('')}</ul>` : `<p class="dim sm">${empty}</p>`}`
     wire($('#tstatus'))
     const space = ''
-    $('#tmeter').innerHTML = disk ? `<div class="meter wide ${state[0] === 'ok' ? 'met' : ''}"><span><b>${gb(disk.free)}</b> free of ${gb(disk.total)} (${pct}%) <em class="state ${state[0]}">${state[1]}</em></span><div class="m"><i style="width:${100 - pct}%"></i></div></div>` : ''    // What is using the disk, biggest first, and where each one stands against BTN's seeding goal: the five biggest were
+    $('#tmeter').innerHTML = disk ? `<div class="meter wide ${state[0] === 'ok' ? 'met' : ''}"><span><b>${gb(disk.free)}</b> free of ${gb(disk.total)} (${pct}%) <em class="state ${state[0]}">${state[1]}</em></span><div class="m"><i style="width:${100 - pct}%"></i></div></div>
+      <p class="dim sm" style="margin:6px 0 0">${gb(floor)} is kept empty as a safety margin, so <b>${gb(room)}</b> is left for new downloads.</p>` : ''    // What is using the disk, biggest first, and where each one stands against BTN's seeding goal: the five biggest were
     // listed with no state at all, so the one holding 30 GB could be finished seeding (and safe to remove) or hours short of
     // it with nothing saying which. A finished one gets the same Remove action as the lists above; a still-seeding one says
     // what is left and gets no button, because the app never offers a removal that would break BTN's rule.
@@ -3140,7 +3161,12 @@ function downloadsPanel(data, root) {
   }
   /** One watched episode of a season pack. Its torrent stops seeding when it goes, so a dialog says so first. */
   async function onTrim(b) {
-    const ok = await askConfirm({
+    const anyway = b.dataset.anyway === '1'
+    const ok = await askConfirm(anyway ? {
+      title: `Remove ${b.dataset.label} anyway?`,
+      body: `<p>${esc(b.dataset.label)} (${esc(b.dataset.size)}) has been watched, but <b>not yet by ${esc(b.dataset.waiting)}</b>. Removing it deletes the episode and <b>stops the season pack seeding</b> from here on. BTN's seeding goal for it has already been met.</p><p class="dim">If ${esc(b.dataset.waiting)} plays it later, it is downloaded again.</p>`,
+      confirm: 'Remove anyway',
+    } : {
       title: `Remove ${b.dataset.label}?`,
       body: `<p>${esc(b.dataset.label)} (${esc(b.dataset.size)}) is part of a season pack. Removing it deletes the watched episode and <b>stops the pack seeding</b> from here on. BTN's seeding goal for it has already been met.</p><p class="dim">Episodes of the pack nobody has watched yet stay on the server. Playing a removed episode again downloads it again.</p>`,
       confirm: 'Remove and stop seeding',
@@ -3148,7 +3174,7 @@ function downloadsPanel(data, root) {
     if (!ok) { b.focus({ preventScroll: true }); return }
     busy(b, true)
     try {
-      const r = await api(`/api/admin/downloads/${b.dataset.trim}/trim`, { files: [Number(b.dataset.idx)] })
+      const r = await api(`/api/admin/downloads/${b.dataset.trim}/trim`, { files: [Number(b.dataset.idx)], anyway })
       flashNote(`Removed ${r.labels.join(', ')} (${gb(r.freed)}); the season pack no longer seeds`)
       draw(await api('/api/admin/downloads')); loadChart()
     } catch (e) { busy(b, false); flashNote(e.message) }

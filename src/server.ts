@@ -949,7 +949,7 @@ app.post('/api/series/:id/download-all', { preHandler: requireAdmin }, async (re
   if (sp && plan.bytes > 0 && plan.bytes > sp.room)
     throw Object.assign(new Error(sp.room <= 0
       ? 'The server is out of storage right now, so this can’t start. Ask the person who runs Flix to free up some space.'
-      : `Not enough room: this needs about ${niceGb(plan.bytes)} and the server has about ${niceGb(sp.room)} to spare. Choose less, or ask the person who runs Flix to free up some space.`), { statusCode: 507, space: true, need: plan.bytes })
+      : `Not enough room: this needs about ${niceGb(plan.bytes)}. The server has ${niceGb(sp.free)} free but keeps ${niceGb(sp.floor)} of it empty as a safety margin, so about ${niceGb(sp.room)} is left for downloads. Choose less, or ask the person who runs Flix to free up some space.`), { statusCode: 507, space: true, need: plan.bytes })
   const { todo, episodes } = plan
   void (async () => {
     for (const [torrentId, e] of todo) {
@@ -1513,7 +1513,11 @@ app.get('/api/admin/downloads', admin, async () => {
   // the rule about what may be deleted live in one place that the tests can reach.
   const rows = db.prepare(`SELECT d.torrent_id, d.info_hash, d.state, d.added_at, d.removed_at, d.remove_reason, d.origin, d.leaving_at, d.remove_when_seeded,
       r.series, r.series_id, r.season, r.episode, r.episode_end, r.label, r.group_name, r.resolution, r.is_pack, r.series_poster AS poster
-    FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id ORDER BY d.added_at DESC LIMIT 200`).all() as any[]
+    FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id
+    WHERE d.state = 'active' OR d.torrent_id IN (SELECT torrent_id FROM downloads WHERE state != 'active' ORDER BY COALESCE(removed_at, added_at) DESC LIMIT 100)
+    ORDER BY d.added_at DESC`).all() as any[]
+  // Every download still on the server is listed, however old: a flat "newest 200" counted removed ones too, so once enough
+  // single episodes had come and gone an older show that was still on disk (and fully watched) dropped off this page.
   // One torrent at a time made this the slowest call behind a menu: up to 200 round-trips to the engine, each waiting for the
   // one before it, and Settings (and its 15-second refresh) waits for all of them. A few at once, order kept.
   const one = async (d: any) => {
@@ -1531,8 +1535,8 @@ app.get('/api/admin/downloads', admin, async () => {
   // A season pack: which of its watched episodes can go now, which cannot and why, and which already went (packtrim.ts).
   const packState = async (d: any, t: any) => {
     if (!d.is_pack) return { packWatched: [] }
-    const p = await trimPlan(d.torrent_id, t).catch((e: any) => ({ ok: false, why: e?.message ?? String(e), files: [], skipped: [], trimmed: [], episodes: 0, watched: 0 }))
-    return { packWatched: p.files, pack: { episodes: p.episodes, watched: p.watched, trimmed: p.trimmed, skipped: p.skipped, why: p.ok ? '' : p.why } }
+    const p = await trimPlan(d.torrent_id, t).catch((e: any) => ({ ok: false, why: e?.message ?? String(e), files: [], skipped: [], trimmed: [], episodes: 0, watched: 0, list: [], anyway: [] }))
+    return { packWatched: p.files, pack: { episodes: p.episodes, watched: p.watched, trimmed: p.trimmed, skipped: p.skipped, why: p.ok ? '' : p.why, list: p.list } }
   }
   const out: any[] = new Array(rows.length)
   let next = 0
@@ -1645,7 +1649,8 @@ app.post('/api/admin/downloads/:id/trim', admin, async (req) => {
   const files = ((req.body as any)?.files ?? []) as unknown[]
   if (!Array.isArray(files) || !files.length || !files.every((n) => Number.isInteger(n))) throw Object.assign(new Error('Which episodes? None were given'), { statusCode: 400 })
   try {
-    const r = await trimPack(id, files as number[], 'removed by admin: watched episodes of a season pack')
+    const anyway = (req.body as any)?.anyway === true
+    const r = await trimPack(id, files as number[], anyway ? 'removed by admin: watched episodes of a season pack, not by everyone' : 'removed by admin: watched episodes of a season pack', { anyway })
     return { ok: true, removed: r.trimmed.length, freed: r.freed, labels: r.trimmed.map((f) => f.label) }
   } catch (e: any) { throw Object.assign(new Error(e?.message ?? String(e)), { statusCode: 409 }) }
 })

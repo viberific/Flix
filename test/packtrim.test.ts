@@ -128,6 +128,30 @@ test('pack: with a second person, only episodes both have watched (or let go of)
   assert.match(p.skipped.find((k) => k.label === 'S01E03')!.why, /half hour/)
 })
 
+test('pack: every episode is listed with where it stands, so the page counts episodes and not one pack', async () => {
+  const p = await trimPlan(T, engine)
+  assert.equal(p.list.length, 6)
+  const st = Object.fromEntries(p.list.map((e) => [e.label, e.status]))
+  assert.deepEqual(st, { S01E01: 'ready', S01E02: 'some', S01E03: 'kept', S01E04: 'unwatched', S01E05: 'unwatched', S01E06: 'unwatched' })
+  const e2 = p.list.find((e) => e.label === 'S01E02')!
+  assert.deepEqual(e2.watchedBy, ['me']); assert.deepEqual(e2.waiting, ['kid'])
+  assert.deepEqual(p.anyway.map((f) => f.label), ['S01E02'])
+})
+
+test('pack: Remove anyway takes an episode only somebody watched, and still never one nobody watched or one just played', async () => {
+  const p = await trimPlan(T, engine, { anyway: true })
+  assert.equal(p.ok, true, p.why)
+  assert.deepEqual(p.files.map((f) => f.label), ['S01E01', 'S01E02'])
+})
+
+test('pack: a pack that cannot be trimmed yet still lists its episodes', async () => {
+  const p = await trimPlan(T, { ...engine, uploaded: 0, seeding_time: 10 * 3600 })
+  assert.equal(p.ok, false)
+  assert.equal(p.list.length, 6)
+  assert.equal(p.list.filter((e) => e.status === 'unwatched').length, 3)
+  assert.match(p.list.find((e) => e.label === 'S01E01')!.why, /seeding goal/)
+})
+
 // ---- an engine that cannot answer, and a re-indexed pack ----------------------------------------------------------------
 test('pack: an engine that cannot be asked says so, not "does not list this file"', async () => {
   const before = (qb as any).files
