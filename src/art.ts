@@ -74,7 +74,7 @@ async function limited<T>(fn: () => Promise<T>): Promise<T> {
 const inflight = new Map<string, Promise<{ path: string; type: string } | null>>()
 const failed = new Map<string, number>()
 
-export type ArtKind = 'poster' | 'banner' | 'trailer' | 'still' | 'logo'
+export type ArtKind = 'poster' | 'banner' | 'trailer' | 'still' | 'logo' | 'clean'
 
 // ---- backup artwork -------------------------------------------------------------------------------------
 // BTN's own poster/banner come first. When they are missing, or BTN's image host refuses us, the lookup below finds
@@ -83,6 +83,10 @@ export type ArtKind = 'poster' | 'banner' | 'trailer' | 'still' | 'logo'
 db.exec(`CREATE TABLE IF NOT EXISTS art_fallback (series_id INTEGER PRIMARY KEY, poster TEXT, banner TEXT, fetched_at INTEGER NOT NULL)`)
 // The show's title as artwork (TMDB's "logo", a transparent PNG in the show's own lettering): '' once looked up and there is none.
 try { db.exec('ALTER TABLE art_fallback ADD COLUMN logo TEXT') } catch { /* already there */ }
+// Every title logo found, best first (a JSON list; NULL: not looked up with every source yet), and every backdrop with no
+// writing on it (TMDB's language-less ones, fanart.tv's), for the screensaver.
+try { db.exec('ALTER TABLE art_fallback ADD COLUMN logos TEXT') } catch { /* already there */ }
+try { db.exec('ALTER TABLE art_fallback ADD COLUMN clean TEXT') } catch { /* already there */ }
 
 async function getJson(url: string): Promise<any> {
   const res = await fetch(url, { headers: { 'user-agent': 'Flix/0.1', accept: 'application/json' }, signal: AbortSignal.timeout(15_000) })
@@ -90,48 +94,103 @@ async function getJson(url: string): Promise<any> {
   return res.json()
 }
 
-type Fallback = { poster: string | null; banner: string | null; logo: string | null }
+type Fallback = { poster: string | null; banner: string | null; logo: string | null; logos: string[]; clean: string[] }
+const isPng = (l: any) => /\.png$/i.test(String(l?.file_path ?? ''))
+const isSvg = (l: any) => /\.svg$/i.test(String(l?.file_path ?? ''))
+const byVotes = (a: any, b: any) => (b.vote_average ?? 0) - (a.vote_average ?? 0) || (b.vote_count ?? 0) - (a.vote_count ?? 0)
+
+/** The show on TMDB: by its TVDB id, else its IMDb id, else its name (only an exact match of the name). */
+async function tmdbShow(t: { series: string; tvdb_id: number | null; imdb_id: string | null }): Promise<any | null> {
+  const { apiKey, apiUrl } = config.tmdb
+  const key = `api_key=${encodeURIComponent(apiKey)}`
+  if (t.tvdb_id) { const f = await getJson(`${apiUrl}/find/${t.tvdb_id}?external_source=tvdb_id&${key}`).catch(() => null); if (f?.tv_results?.[0]) return f.tv_results[0] }
+  if (/^tt\d+$/.test(t.imdb_id ?? '')) { const f = await getJson(`${apiUrl}/find/${t.imdb_id}?external_source=imdb_id&${key}`).catch(() => null); if (f?.tv_results?.[0]) return f.tv_results[0] }
+  const norm = (x: string) => String(x ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '')
+  const q = await getJson(`${apiUrl}/search/tv?query=${encodeURIComponent(t.series)}&${key}`).catch(() => null)
+  return ((q?.results ?? []) as any[]).find((r) => norm(r.name) === norm(t.series) || norm(r.original_name) === norm(t.series)) ?? null
+}
+
+/** The show's logo on Wikidata ("logo image", P154: a file on Wikimedia Commons), found by its IMDb or TVDB id, as a PNG. */
+async function wikidataLogos(t: { tvdb_id: number | null; imdb_id: string | null }): Promise<string[]> {
+  const base = config.art.wikidataUrl
+  if (!base) return []
+  const ask = (q: string) => getJson(`${base}/w/api.php?action=query&list=search&srlimit=1&format=json&srsearch=${encodeURIComponent(q)}`).then((r) => r?.query?.search?.[0]?.title as string | undefined).catch(() => undefined)
+  const item = (/^tt\d+$/.test(t.imdb_id ?? '') ? await ask(`haswbstatement:P345=${t.imdb_id}`) : undefined) ?? (t.tvdb_id ? await ask(`haswbstatement:P4835=${t.tvdb_id}`) : undefined)
+  if (!item || !/^Q\d+$/.test(item)) return []
+  const e = await getJson(`${base}/w/api.php?action=wbgetentities&props=claims&format=json&ids=${item}`).catch(() => null)
+  const files = ((e?.entities?.[item]?.claims?.P154 ?? []) as any[])
+    .sort((a, b) => (b.rank === 'preferred' ? 1 : 0) - (a.rank === 'preferred' ? 1 : 0))
+    .map((c) => c?.mainsnak?.datavalue?.value).filter((f) => typeof f === 'string' && f.length < 300)
+  // Commons draws an SVG out as a PNG at the width asked for.
+  return files.map((f) => `${config.art.commonsUrl}/wiki/Special:FilePath/${encodeURIComponent(f.replace(/ /g, '_'))}?width=800`)
+}
+
 async function lookupFallback(seriesId: number): Promise<Fallback> {
   const t = db.prepare('SELECT series, tvdb_id, imdb_id FROM releases WHERE series_id = ? ORDER BY tvdb_id IS NULL LIMIT 1').get(seriesId) as any
-  let poster: string | null = null, banner: string | null = null, logo: string | null = null
-  if (!t) return { poster, banner, logo }
+  let poster: string | null = null, banner: string | null = null
+  const logos: string[] = [], clean: string[] = []
+  if (!t) return { poster, banner, logo: null, logos, clean }
   const { apiKey, apiUrl } = config.tmdb
-  if (apiKey && t.tvdb_id) {
+  if (apiKey) {
     try {
-      const f = await getJson(`${apiUrl}/find/${t.tvdb_id}?external_source=tvdb_id&api_key=${encodeURIComponent(apiKey)}`)
-      const hit = f.tv_results?.[0]
+      const hit = await tmdbShow(t)
       if (hit?.poster_path) poster = `${config.art.tmdbImages}/w780${hit.poster_path}`
       if (hit?.backdrop_path) banner = `${config.art.tmdbImages}/w1280${hit.backdrop_path}` // sharp enough for a hero at 1440px
       if (hit?.id) {
-        // The English logo (or one with no language) with the most votes; PNG only, since SVG is never served.
         const im = await getJson(`${apiUrl}/tv/${hit.id}/images?include_image_language=en,null&api_key=${encodeURIComponent(apiKey)}`).catch(() => null)
-        const best = ((im?.logos ?? []) as any[]).filter((l) => /\.png$/i.test(String(l?.file_path ?? '')))
-          .sort((a, b) => (a.iso_639_1 === 'en' ? 0 : 1) - (b.iso_639_1 === 'en' ? 0 : 1) || (b.vote_average ?? 0) - (a.vote_average ?? 0))[0]
-        logo = best ? `${config.art.tmdbImages}/w500${best.file_path}` : ''
+        // Title logos: English first, then ones with no language, most votes first; PNGs, then the SVGs, which TMDB's image
+        // server also hands out drawn as a PNG (the same path ending .png) -- many shows' only logo is an SVG, and those
+        // shows used to get their name in plain text.
+        const all = ((im?.logos ?? []) as any[]).sort((a, b) => (a.iso_639_1 === 'en' ? 0 : 1) - (b.iso_639_1 === 'en' ? 0 : 1) || byVotes(a, b))
+        for (const l of all.filter(isPng)) logos.push(`${config.art.tmdbImages}/w500${l.file_path}`)
+        for (const l of all.filter(isSvg)) logos.push(`${config.art.tmdbImages}/w500${String(l.file_path).replace(/\.svg$/i, '.png')}`)
+        // Backdrops with no writing on them: TMDB marks those with no language.
+        for (const b of ((im?.backdrops ?? []) as any[]).filter((b) => !b.iso_639_1 && (b.width ?? 1920) >= 1280).sort(byVotes).slice(0, 3)) clean.push(`${config.art.tmdbImages}/w1280${b.file_path}`)
       }
     } catch (e: any) { console.warn(`[art] TMDB lookup for series ${seriesId}: ${e.message}`) }
   }
-  if ((!poster || !banner) && config.art.tvmazeUrl) {
+  // fanart.tv, with a key: its HD logos and clear logos (English first), and its show backgrounds, which never carry text.
+  if (config.art.fanartKey && t.tvdb_id) {
+    try {
+      const f = await getJson(`${config.art.fanartUrl}/tv/${t.tvdb_id}?api_key=${encodeURIComponent(config.art.fanartKey)}`)
+      const pick = (xs: any[]) => (xs ?? []).filter((x) => !x.lang || x.lang === 'en' || x.lang === '00').sort((a, b) => (a.lang === 'en' ? 0 : 1) - (b.lang === 'en' ? 0 : 1) || Number(b.likes ?? 0) - Number(a.likes ?? 0))
+      for (const l of [...pick(f?.hdtvlogo), ...pick(f?.clearlogo)]) if (typeof l.url === 'string') logos.push(l.url)
+      for (const b of ((f?.showbackground ?? []) as any[]).slice(0, 2)) if (typeof b.url === 'string') clean.push(b.url)
+    } catch (e: any) { if (!/HTTP 404/.test(e.message)) console.warn(`[art] fanart.tv lookup for series ${seriesId}: ${e.message}`) }
+  }
+  // Wikidata's own logo for the show, needing no key: asked only when nothing above had one.
+  if (!logos.length) logos.push(...await wikidataLogos(t).catch(() => []))
+  // TVmaze, needing no key: a poster when nothing above had one, and its "background" pictures, which carry no writing --
+  // the screensaver's picture for a show that TMDB and fanart.tv had none for (or that Flix has no key for).
+  if ((!poster || !banner || clean.length < 2) && config.art.tvmazeUrl) {
     try {
       const q = t.tvdb_id ? `lookup/shows?thetvdb=${t.tvdb_id}` : /^tt\d+$/.test(t.imdb_id ?? '') ? `lookup/shows?imdb=${t.imdb_id}` : `singlesearch/shows?q=${encodeURIComponent(t.series)}`
       let show = await tvmazeGet(`/${q}`).catch(() => null)
-      if (!show?.image && t.tvdb_id) show = await tvmazeGet(`/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null)
+      if (!show?.image && t.tvdb_id) show = (await tvmazeGet(`/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null)) ?? show
       const img = show?.image?.original ?? show?.image?.medium
-      if (!poster && typeof img === 'string') poster = img.replace(/^http:\/\/static\.tvmaze\.com/, 'https://static.tvmaze.com')
+      const https = (u: string) => u.replace(/^http:\/\/static\.tvmaze\.com/, 'https://static.tvmaze.com')
+      if (!poster && typeof img === 'string') poster = https(img)
+      if (clean.length < 2 && Number.isInteger(show?.id)) {
+        const all = await tvmazeGet(`/shows/${show.id}/images`).catch(() => []) as any[]
+        const bg = (Array.isArray(all) ? all : []).filter((i) => i?.type === 'background' && typeof i?.resolutions?.original?.url === 'string' && (i.resolutions.original.width ?? 1920) >= 1280)
+          .sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0))
+        for (const i of bg.slice(0, 3 - clean.length)) clean.push(https(i.resolutions.original.url))
+      }
     } catch (e: any) { console.warn(`[art] TVmaze lookup for series ${seriesId}: ${e.message}`) }
   }
-  return { poster, banner, logo }
+  return { poster, banner, logo: logos[0] ?? '', logos: logos.slice(0, 6), clean }
 }
 
 const lookups = new Map<number, Promise<Fallback>>()
 
 async function fallbackFor(seriesId: number) {
-  const have = db.prepare('SELECT poster, banner, logo, fetched_at FROM art_fallback WHERE series_id = ?').get(seriesId) as any
-  // A row from before logos were looked up is read again (with a TMDB key; without one there is no logo to find).
-  if (have && have.fetched_at > now() - 86400 && (have.logo !== null || !config.tmdb.apiKey)) return have as Fallback
+  const have = db.prepare('SELECT poster, banner, logo, logos, clean, fetched_at FROM art_fallback WHERE series_id = ?').get(seriesId) as any
+  const list = (x: string | null) => { try { const v = JSON.parse(x ?? '[]'); return Array.isArray(v) ? v.filter((u) => typeof u === 'string') : [] } catch { return [] } }
+  // A row from before every logo source was asked (logos is NULL) is read again.
+  if (have && have.fetched_at > now() - 86400 && have.logos !== null) return { ...have, logos: list(have.logos), clean: list(have.clean) } as Fallback
   let p = lookups.get(seriesId)
   if (!p) {
-    p = lookupFallback(seriesId).then((r) => { db.prepare('INSERT OR REPLACE INTO art_fallback (series_id, poster, banner, fetched_at, logo) VALUES (?,?,?,?,?)').run(seriesId, r.poster, r.banner, now(), r.logo); return r }).finally(() => lookups.delete(seriesId))
+    p = lookupFallback(seriesId).then((r) => { db.prepare('INSERT OR REPLACE INTO art_fallback (series_id, poster, banner, fetched_at, logo, logos, clean) VALUES (?,?,?,?,?,?,?)').run(seriesId, r.poster, r.banner, now(), r.logo, JSON.stringify(r.logos), JSON.stringify(r.clean)); return r }).finally(() => lookups.delete(seriesId))
     lookups.set(seriesId, p)
   }
   return p
@@ -157,7 +216,15 @@ async function* sources(seriesId: number, kind: Exclude<ArtKind, 'still'>): Asyn
     if (id) { yield `${config.art.youtubeImages}/${id}/maxresdefault.jpg`; yield `${config.art.youtubeImages}/${id}/hqdefault.jpg` }
     return
   }
-  if (kind === 'logo') { const fb = await fallbackFor(seriesId).catch(() => null); if (fb?.logo) yield fb.logo; return }
+  // Each logo found, best first: one that will not download (or is not a picture) gives way to the next.
+  if (kind === 'logo') { const fb = await fallbackFor(seriesId).catch(() => null); for (const u of fb?.logos?.length ? fb.logos : fb?.logo ? [fb.logo] : []) yield u; return }
+  // The screensaver's picture: only one with no writing on it (the show's name is set over it, in its own logo). A show
+  // with none has no answer here and the screensaver passes it by: its usual wide picture often has the title printed on it.
+  if (kind === 'clean') {
+    const fb = await fallbackFor(seriesId).catch(() => null)
+    for (const u of fb?.clean ?? []) yield u
+    return
+  }
   const own = btnUrl(seriesId, kind)
   if (own) yield own
   const fb = await fallbackFor(seriesId).catch(() => null)
@@ -270,7 +337,7 @@ export async function getArt(seriesId: number, kind: Exclude<ArtKind, 'still'>) 
   for await (const url of sources(seriesId, kind)) {
     const got = await fetchCached(url, seriesId, kind)
     if (!got) continue
-    if (kind === 'banner' && !(await usableAsBackdrop(got.path))) continue
+    if ((kind === 'banner' || kind === 'clean') && !(await usableAsBackdrop(got.path))) continue
     if (kind === 'trailer' && !(await usableAsTrailerThumb(got.path))) continue
     return got
   }

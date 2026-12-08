@@ -34,6 +34,18 @@ real devices.
       but the 15-second countdown only starts with 15 seconds of file left. A show that keeps playing under its credits
       should play them out; Play now still moves on at once.
 
+## Trailer card and TV trailers (check on the Sony Bravia)
+
+- [ ] **The card opens smoothly**: holding OK on a home poster, the card should open out to 16:9 in one smooth movement
+      (about half a second): the poster stays where it is and fades, the trailer's still slides out to its right, the
+      posters beside it glide aside, and a card at the end of a row brings the row round with it rather than jumping
+      after. Closing (Back, or the trailer ending) runs the same way back. Before this the TV did not animate the card at all:
+      a focus rule's `transition` replaced the width transition, so it jumped open in one frame and the row jumped after it.
+- [ ] **Trailers play**: the first hold on a show can take up to ~35 s while the box fetches it ("Loading trailer…"); a
+      second hold plays from the box at once. Settings → Health says why if the box cannot get them (a "confirm you're not
+      a bot" refusal from YouTube cannot be fixed from Flix). In the server log: `[trailer] yt-dlp downloaded <id> itself`
+      means the new fallback (yt-dlp downloading and joining the file when YouTube offers no single MP4) did the work.
+
 ## TV fixes of 0.3.174 (check on the Sony Bravia)
 
 - [ ] **Trailer on hold**: holding OK on a home-screen poster should show a bright ring round it at once, open the card

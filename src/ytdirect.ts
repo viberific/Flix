@@ -41,7 +41,11 @@ export const trailerState = {
   lastOkAt: 0,
   keepError: null as { videoId: string; message: string; at: number } | null,
 }
+/** Why yt-dlp could not work out a video, per video: a refusal of the box itself (YouTube's bot check) is not worth asking
+    yt-dlp to download it instead, which would only be refused the same way. */
+const whyFailed = new Map<string, string>()
 const noteFail = (videoId: string, message: string) => {
+  whyFailed.set(videoId, message); if (whyFailed.size > 500) whyFailed.delete(whyFailed.keys().next().value!)
   trailerState.failedRuns++; trailerState.failsInARow++
   trailerState.lastFail = { videoId, message: message.slice(0, 300), at: Date.now() }
 }
@@ -242,6 +246,7 @@ export function keepTrailer(videoId: string): Promise<void> {
     mkdirSync(TRAILER_DIR, { recursive: true })
     let head
     try { head = await trailerHead(videoId) } catch (e: any) {
+      if (await downloadTrailer(videoId)) return // yt-dlp fetched it itself
       trailerState.keepError = { videoId, message: String(e?.message ?? e).slice(0, 300), at: Date.now() }
       throw e
     }
@@ -261,14 +266,86 @@ export function keepTrailer(videoId: string): Promise<void> {
       const level = fileOf(videoId) + '.level.mp4'
       if (await levelled(part, level)) { renameSync(level, fileOf(videoId)); rmSync(part, { force: true }) }
       else { rmSync(level, { force: true }); renameSync(part, fileOf(videoId)) }
-      const all = readdirSync(TRAILER_DIR).filter((f) => f.endsWith('.mp4')).map((f) => ({ f, t: statSync(join(TRAILER_DIR, f)).mtimeMs })).sort((x, y) => y.t - x.t)
-      for (const { f } of all.slice(KEEP)) rmSync(join(TRAILER_DIR, f), { force: true })
+      prune()
     } catch (e: any) {
       out.destroy(); rmSync(part, { force: true })
+      if (await downloadTrailer(videoId)) return // the pass-through broke off: yt-dlp fetched it itself
       console.warn(`[trailer] could not keep ${videoId}: ${e?.message ?? e}`)
       trailerState.keepError = { videoId, message: String(e?.message ?? e).slice(0, 300), at: Date.now() }
     }
   })).finally(() => saving.delete(videoId)) as Promise<void>
   saving.set(videoId, job)
+  return job
+}
+
+/** At most KEEP trailers are kept on the box: the oldest go. */
+function prune() {
+  try {
+    const all = readdirSync(TRAILER_DIR).filter((f) => f.endsWith('.mp4') && !f.includes('.dl.') && !f.endsWith('.level.mp4'))
+      .map((f) => ({ f, t: statSync(join(TRAILER_DIR, f)).mtimeMs })).sort((x, y) => y.t - x.t)
+    for (const { f } of all.slice(KEEP)) rmSync(join(TRAILER_DIR, f), { force: true })
+  } catch { /* nothing kept yet */ }
+}
+
+/* ---------- yt-dlp fetching a trailer itself ----------
+ * Passing YouTube's file through needs one MP4 with both picture and sound that YouTube's servers will hand to the box a
+ * piece at a time. YouTube has been taking those single files away from more and more videos, and refusing plain requests
+ * for the bytes of others; either way the TV was left with no trailer at all. Then yt-dlp is asked to download the trailer
+ * itself -- it knows how YouTube wants to be asked this week, and joins a separate picture and sound with ffmpeg when there
+ * is no single file -- and it is kept on the box like any other, and played from there. Picture at most 720p (H.264 first,
+ * which every television decodes). Not tried when YouTube refused the box itself (its bot check): that would only be
+ * refused again. */
+const downloads = new Map<string, Promise<boolean>>()
+const downloadFailed = new Map<string, number>()
+export function downloadTrailer(videoId: string): Promise<boolean> {
+  if (!/^[\w-]{11}$/.test(videoId)) return Promise.resolve(false)
+  if (keptTrailer(videoId)) return Promise.resolve(true)
+  if (/confirm you.re not a bot|sign in/i.test(whyFailed.get(videoId) ?? '')) return Promise.resolve(false)
+  if ((downloadFailed.get(videoId) ?? 0) > Date.now() - 30 * 60_000) return Promise.resolve(false)
+  const on = downloads.get(videoId)
+  if (on) return on
+  const job = (async () => {
+    const bin = await ytDlp()
+    if (!bin) return false
+    await slot()
+    const base = join(TRAILER_DIR, `${videoId}.dl`)
+    const clean = () => { try { for (const f of readdirSync(TRAILER_DIR)) if (f.startsWith(`${videoId}.dl`)) rmSync(join(TRAILER_DIR, f), { force: true }) } catch { /* none */ } }
+    try {
+      mkdirSync(TRAILER_DIR, { recursive: true })
+      clean()
+      const ok = await new Promise<boolean>((done) => {
+        const p = spawn('nice', ['-n', '10', bin, '--no-playlist', '--no-warnings', '--no-progress', '--no-mtime', '--max-filesize', '200M',
+          '-f', 'b[ext=mp4][vcodec^=avc1][height<=720]/bv*[ext=mp4][vcodec^=avc1][height<=720]+ba[ext=m4a]/b[ext=mp4][height<=720]/bv*[height<=720]+ba/b',
+          '--merge-output-format', 'mp4', '--js-runtimes', `node:${process.execPath}`,
+          '-o', `${base}.%(ext)s`, `https://www.youtube.com/watch?v=${videoId}`], { stdio: ['ignore', 'ignore', 'pipe'] })
+        let err = ''
+        p.stderr.on('data', (d) => { if (err.length < 4000) err += d })
+        const kill = setTimeout(() => p.kill('SIGKILL'), 120_000)
+        p.on('error', (e) => { clearTimeout(kill); noteFail(videoId, `yt-dlp would not start: ${e.message}`); done(false) })
+        p.on('close', (code) => {
+          clearTimeout(kill)
+          if (code === 0) return done(true)
+          const lines = err.trim().split('\n'), why = (lines.find((l) => /^ERROR:/.test(l)) ?? lines.pop() ?? '').slice(0, 300)
+          console.warn(`[trailer] yt-dlp could not download ${videoId}: exit ${code}: ${why}`)
+          noteFail(videoId, code === null ? 'yt-dlp took longer than two minutes to download it' : why || `yt-dlp exit ${code}`)
+          done(false)
+        })
+      })
+      const got = ok ? readdirSync(TRAILER_DIR).find((f) => f.startsWith(`${videoId}.dl.`) && /\.(mp4|m4v|mov)$/.test(f) && !f.endsWith('.part')) : null
+      if (!got) { downloadFailed.set(videoId, Date.now()); return false }
+      const src = join(TRAILER_DIR, got), level = fileOf(videoId) + '.level.mp4'
+      if (await levelled(src, level)) renameSync(level, fileOf(videoId))
+      else { rmSync(level, { force: true }); renameSync(src, fileOf(videoId)) }
+      trailerState.resolved++; trailerState.failsInARow = 0; trailerState.lastOkAt = Date.now()
+      console.log(`[trailer] yt-dlp downloaded ${videoId} itself`)
+      prune()
+      return true
+    } catch (e: any) {
+      downloadFailed.set(videoId, Date.now())
+      console.warn(`[trailer] could not download ${videoId}: ${e?.message ?? e}`)
+      return false
+    } finally { clean(); release() }
+  })().finally(() => downloads.delete(videoId))
+  downloads.set(videoId, job)
   return job
 }

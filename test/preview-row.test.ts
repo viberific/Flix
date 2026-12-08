@@ -499,21 +499,52 @@ test('a browser that will not have sound yet: the trailer goes on silently inste
   } finally { await p.close() }
 })
 
-test('opening pops over .5s and coming back snaps in .32s, for a Queue card too', { skip }, async () => {
+test('the card opens out and closes back by sliding, never by animating its width, for a Queue card too', { skip }, async () => {
+  // A width animated frame by frame lays the whole row out on every frame, which a television cannot keep up with (and on
+  // the TV a focus rule's own transition replaced it, so the card jumped). The width changes once; the rest is transforms.
   const p = await page(1)
   try {
-    const t = await p.evaluate(() => {
+    const r = await p.evaluate(async () => {
       const w = document.createElement('div')
-      w.innerHTML = '<div class="row-scroll qgrid"><div class="qcard"><a class="tile" href="#/series/1"><div class="poster"></div></a></div></div>'
+      w.innerHTML = '<div class="row-scroll qgrid"><div class="qcard"><a class="tile" href="#/series/1"><div class="poster"></div></a></div><div class="qcard"><a class="tile" href="#/series/2"><div class="poster"></div></a></div></div>'
       document.querySelector('#app')!.append(w)
-      const card = w.querySelector('.qcard') as HTMLElement, tile = w.querySelector('.tile') as HTMLElement
-      // No helper function in here (tsx wraps a named one in a __name() the page does not have).
-      const back = [card, tile].map((el) => getComputedStyle(el).transitionProperty + ' ' + getComputedStyle(el).transitionDuration)
-      card.classList.add('pv-grow'); tile.classList.add('pv-grow')
-      return { back, out: [card, tile].map((el) => getComputedStyle(el).transitionProperty + ' ' + getComputedStyle(el).transitionDuration) }
+      const cards = [...w.querySelectorAll('.qcard')] as HTMLElement[], tile = cards[0].querySelector('.tile') as HTMLElement
+      // Each property that transitions, with its duration ("all 0s" is the browser's way of saying none).
+      const trans = [cards[0], tile].map((el) => { const cs = getComputedStyle(el), d = cs.transitionDuration.split(', '); return cs.transitionProperty.split(', ').map((q, i) => q + ' ' + (d[i % d.length])).join(', ') })
+      tile.focus()
+      const x0 = cards[1].getBoundingClientRect().left
+      cards[0].classList.add('pv-grow'); tile.classList.add('pv-grow')
+      return { trans, widthNow: cards[0].offsetWidth, x0, x1: cards[1].getBoundingClientRect().left }
     })
-    assert.deepEqual(t.back, ['width 0.32s', 'width 0.32s'], 'coming back')
-    assert.deepEqual(t.out, ['width 0.5s', 'width 0.5s'], 'opening out')
+    assert.ok(r.trans.every((t) => !/(width|all) (?!0s)/.test(t)), 'no width transition on the card or the tile: ' + r.trans.join(' | '))
+    assert.equal(r.widthNow, 448, 'the Queue card takes its grown width at once')
+    assert.ok(r.x1 - r.x0 > 200, 'and the card beside it is laid out past it')
+  } finally { await p.close() }
+})
+
+test('opening, the tiles beside the card slide aside by transform while the stage opens as a window', { skip }, async () => {
+  const p = await page(1)
+  try {
+    assert.ok(await firstTile(p))
+    // Slowed right down, so the middle of the opening can be looked at.
+    // A string, not a function: tsx wraps named functions in a __name() helper the page does not have.
+    await p.evaluate(`(() => {
+      window.__pvSeen = null
+      const t = document.activeElement
+      const anims = (el) => (el && el.getAnimations ? el.getAnimations() : []).map((a) => Object.keys(a.effect.getKeyframes()[0]).filter((k) => !['offset', 'easing', 'composite', 'computedOffset'].includes(k)).join(','))
+      new MutationObserver(() => {
+        if (window.__pvSeen || !t.classList.contains('pv-grow')) return
+        const st = t.querySelector('.pv-stage')
+        window.__pvSeen = { next: anims(t.nextElementSibling), stage: anims(st), pane: anims(st && st.querySelector('.pv-pane')), ghost: !!t.querySelector('.pv-ghost'), w: t.offsetWidth }
+      }).observe(t, { attributes: true, attributeFilter: ['class'] })
+    })()`)
+    await p.waitForFunction(() => !!(window as any).__pvSeen, null, { timeout: 8000 })
+    const seen = await p.evaluate(() => (window as any).__pvSeen)
+    assert.equal(seen.w, 448, 'the width is the grown one from the first frame')
+    assert.deepEqual(seen.next, ['transform'], 'the next tile slides by transform: ' + JSON.stringify(seen))
+    assert.deepEqual(seen.stage, ['transform'], 'the stage slides')
+    assert.deepEqual(seen.pane, ['transform'], 'and its pane slides back, so the picture stands still')
+    assert.ok(seen.ghost, 'the poster fades away over it')
   } finally { await p.close() }
 })
 
