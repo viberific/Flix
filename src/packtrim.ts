@@ -33,6 +33,21 @@ import { stopOfflineFor } from './offline.ts'
  */
 
 export interface TrimFile { index: number; label: string; bytes: number }
+/** One episode of a pack and where it stands, so the Torrents page counts episodes instead of calling a 23-episode pack "1". */
+export interface PackEpisode {
+  index: number
+  label: string
+  bytes: number
+  /** trimmed: already taken out. ready: everyone is done with it, it can go now. some: somebody watched it, others have
+   *  not, and that is the only thing keeping it (Remove anyway takes it). kept: watched, but held for another reason (`why`).
+   *  unwatched: nobody has watched it. */
+  status: 'trimmed' | 'ready' | 'some' | 'kept' | 'unwatched'
+  why: string
+  /** Who has watched it (finished or marked watched). */
+  watchedBy: string[]
+  /** For 'some': who has not watched it yet. */
+  waiting: string[]
+}
 export interface TrimPlan {
   ok: boolean
   why: string
@@ -44,6 +59,10 @@ export interface TrimPlan {
   /** How many episodes the pack has, and how many somebody has watched. */
   episodes: number
   watched: number
+  /** Every episode of the pack, with its status. */
+  list: PackEpisode[]
+  /** Episodes somebody watched that only wait on people who have not: what Remove anyway may take. */
+  anyway: TrimFile[]
 }
 
 const two = (n: number) => String(n).padStart(2, '0')
@@ -79,14 +98,33 @@ function matchByName(torrentId: number, idx: number, engine: EngineFile[]): Engi
   return hits.length === 1 ? hits[0] : undefined
 }
 
-/** What can be trimmed from this pack right now, given the engine's state of it. `t` is the engine's view of the torrent. */
-export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time' | 'downloaded' | 'progress'>): Promise<TrimPlan> {
+/**
+ * What can be trimmed from this pack right now, given the engine's state of it. `t` is the engine's view of the torrent.
+ * `anyway`: an episode somebody watched may go even though other people allowed to see the show have not watched it (the
+ * admin's "Remove anyway", never the automatic passes). Every other rule still holds: BTN's seeding goal, nobody playing or
+ * holding it, and somebody really watched it.
+ */
+export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time' | 'downloaded' | 'progress'>, opts: { anyway?: boolean } = {}): Promise<TrimPlan> {
   const episodes = (db.prepare('SELECT COUNT(*) AS n FROM pack_files WHERE torrent_id = ?').get(torrentId) as { n: number }).n
   const watched = (db.prepare('SELECT COUNT(DISTINCT file_index) AS n FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').get(torrentId) as { n: number }).n
   const trimmedIdx = (db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ? ORDER BY file_index').all(torrentId) as { file_index: number }[]).map((r) => r.file_index)
   const rel0 = db.prepare('SELECT season FROM releases WHERE torrent_id = ?').get(torrentId) as { season: number | null } | undefined
   const trimmed = trimmedIdx.map((i) => fileLabel(torrentId, i, rel0?.season ?? null))
-  const no = (why: string): TrimPlan => ({ ok: false, why, files: [], skipped: [], trimmed, episodes, watched })
+  // Every episode of the pack, who watched each, and where each stands. Filled in below as the rules are checked; an
+  // episode no rule got to (the pack itself is not ready) stays 'kept' with the pack's reason, or 'unwatched'.
+  const whoWatched = new Map<number, string[]>()
+  for (const r of db.prepare(`SELECT i.file_index AS i, u.name FROM interests i JOIN users u ON u.id = i.user_id
+    WHERE i.torrent_id = ? AND i.watched_at IS NOT NULL ORDER BY u.name`).all(torrentId) as { i: number; name: string }[])
+    (whoWatched.get(r.i) ?? whoWatched.set(r.i, []).get(r.i)!).push(r.name)
+  const trimmedSet = new Set(trimmedIdx)
+  const list: PackEpisode[] = (db.prepare('SELECT idx, size FROM pack_files WHERE torrent_id = ? ORDER BY idx').all(torrentId) as { idx: number; size: number }[])
+    .map((f) => ({ index: f.idx, label: fileLabel(torrentId, f.idx, rel0?.season ?? null), bytes: f.size, watchedBy: whoWatched.get(f.idx) ?? [], waiting: [],
+      status: trimmedSet.has(f.idx) ? 'trimmed' as const : whoWatched.has(f.idx) ? 'kept' as const : 'unwatched' as const, why: '' }))
+  const sortList = () => list.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+  const no = (why: string): TrimPlan => {
+    for (const e of list) if (e.status === 'kept' && !e.why) e.why = why
+    return { ok: false, why, files: [], skipped: [], trimmed, episodes, watched, list: sortList(), anyway: [] }
+  }
   const rel = db.prepare('SELECT is_pack, season, series_id FROM releases WHERE torrent_id = ?').get(torrentId) as { is_pack: number; season: number | null; series_id: number | null } | undefined
   const d = db.prepare("SELECT leaving_at, origin FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId) as { leaving_at: number | null; origin: string } | undefined
   if (!rel || !rel.is_pack || !d) return no('not a season pack that Flix holds')
@@ -112,12 +150,13 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
   const engine = await engineFiles(t.hash)
   // The engine could not be asked at all: every episode would otherwise be blamed on the file not being in the pack.
   const engineDown = engineFailure(t.hash)
-  const files: TrimFile[] = [], skipped: TrimPlan['skipped'] = []
+  const files: TrimFile[] = [], skipped: TrimPlan['skipped'] = [], anyway: TrimFile[] = []
+  const entry = (i: number) => list.find((e) => e.index === i)
   const idxs = (db.prepare('SELECT DISTINCT file_index AS i FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').all(torrentId) as { i: number }[]).map((r) => r.i)
   for (const i of idxs) {
     if (already.has(i)) continue
     const label = fileLabel(torrentId, i, rel.season)
-    const skip = (why: string) => { skipped.push({ label, why }) }
+    const skip = (why: string) => { skipped.push({ label, why }); const e = entry(i); if (e) { e.status = 'kept'; e.why = why } }
     const ef = engine.find((f) => f.index === i) ?? matchByName(torrentId, i, engine)
     if (!ef || ef.size <= 0) {
       // Distinguish a dead engine from a pack that genuinely lacks the file: the first is a retry, the second is not.
@@ -130,13 +169,22 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
     // Everyone allowed to see it has watched or let go of this episode, unless the Leaving soon window already ran out.
     const done = db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)')
     const missing = windowPassed ? [] : users.filter((u) => !done.get(u.id, torrentId, i)).map((u) => u.name)
-    if (missing.length) { skip(`not watched yet by ${missing.join(', ')}`); continue }
-    files.push({ index: ef.index, label: fileLabel(torrentId, i, rel.season), bytes: ef.size })
+    const file = { index: ef.index, label: fileLabel(torrentId, i, rel.season), bytes: ef.size }
+    if (missing.length) {
+      skip(`not watched yet by ${missing.join(', ')}`)
+      const e = entry(i); if (e) { e.status = 'some'; e.waiting = missing; e.bytes = ef.size }
+      anyway.push(file)
+      if (!opts.anyway) continue
+    }
+    const e = entry(i); if (e && !missing.length) { e.status = 'ready'; e.bytes = ef.size }
+    files.push(file)
   }
+  sortList()
   files.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
   skipped.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
-  if (files.length) return { ok: true, why: '', files, skipped, trimmed, episodes, watched }
-  return { ...no(skipped.length ? 'no watched episode of it can go yet' : 'every watched episode is already removed'), skipped }
+  anyway.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+  if (files.length) return { ok: true, why: '', files, skipped, trimmed, episodes, watched, list, anyway }
+  return { ...no(skipped.length ? 'no watched episode of it can go yet' : 'every watched episode is already removed'), skipped, anyway }
 }
 
 /**
@@ -144,15 +192,15 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
  * it. The files are switched off in the engine first (so it never goes looking for them or fetches them again), then removed from
  * disk, then the torrent is stopped and re-checked so its numbers match what is left.
  */
-export async function trimPack(torrentId: number, wanted: number[], reason: string): Promise<{ trimmed: TrimFile[]; freed: number }> {
+export async function trimPack(torrentId: number, wanted: number[], reason: string, opts: { anyway?: boolean } = {}): Promise<{ trimmed: TrimFile[]; freed: number }> {
   const d = db.prepare("SELECT info_hash FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId) as { info_hash: string } | undefined
   if (!d) throw new Error('that download is not here any more')
   const t = await qb.info(d.info_hash) // fail closed: an engine that cannot answer proves nothing about seeding
   if (!t) throw new Error('could not confirm BTN seeding requirement (torrent not in engine); not removing anything')
-  const plan = await trimPlan(torrentId, t)
+  const plan = await trimPlan(torrentId, t, opts)
   if (!plan.ok) throw new Error(`Nothing was removed: ${plan.why}`)
   const picked = plan.files.filter((f) => wanted.includes(f.index))
-  if (!picked.length) throw new Error('Nothing was removed: those episodes are not ones everyone has finished')
+  if (!picked.length) throw new Error(`Nothing was removed: ${opts.anyway ? 'nobody has watched those episodes, or someone is watching or holding them' : 'those episodes are not ones everyone has finished'}`)
   const all = await qb.files(d.info_hash)
   const props = await qb.properties(d.info_hash)
   stopJobsFor(torrentId)
