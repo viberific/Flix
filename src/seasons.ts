@@ -136,7 +136,12 @@ function netFacts(ids: number[] | null = null): Map<number, { lang: string | nul
 export function listable(): Map<number, Map<number, SeasonSource>> {
   if (cache?.v === version) return cache.map
   const only = cache ? changedSince(cache.v) : null
+  // Too many shows changed to redo one at a time (a crawl tick touches hundreds, so changedSince gives up past PATCH_MAX):
+  // patch the show-level answers kept beside the full one instead of scanning every release again. The full scan is
+  // 4.5 s on the box, and the home screen needs this answer on every draw, so it must not be paid for a busy catalog.
   const ids = only ? [...only] : null
+  const patched = only && cache ? patchListable(cache.map, ids!) : null
+  if (patched) { cache = { v: version, map: patched }; return patched }
   const by = new Map<number, SeasonRow[]>()
   // The same rule as isAlive() in pick.ts: a release BTN no longer serves (dead_at) is not alive however many seeders its
   // stale listing still shows, or a dead pack would keep a season on it and lock every episode that whole singles could play.
@@ -160,6 +165,38 @@ export function listable(): Map<number, Map<number, SeasonSource>> {
     if (s.has(1)) map.set(id, s)
   }
   cache = { v: version, map }
+  return map
+}
+
+/**
+ * `last` with `ids` worked out again: what listable() would have answered if only those shows had changed.
+ *
+ * Only the changed shows are read (one query for their releases, one for their network facts), because a full scan is
+ * what this is here to avoid. Returns null when the patch would cost as much as the scan (most of the catalog changed).
+ */
+function patchListable(last: Map<number, Map<number, SeasonSource>>, ids: number[]): Map<number, Map<number, SeasonSource>> | null {
+  const list = [...new Set(ids)]
+  if (list.length > Math.max(PATCH_MAX, last.size / 2)) return null
+  const marks = list.map(() => '?').join(',')
+  const by = new Map<number, SeasonRow[]>()
+  for (const r of db.prepare(`SELECT series_id, season, episode, episode_end, is_pack,
+        ((dead_at IS NULL AND COALESCE(seeders, 0) > 0) OR EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active')) AS alive FROM releases
+      WHERE series_id IN (SELECT series_id FROM series_sync) AND series_id IN (${marks})`).all(...list) as any[]) {
+    const l = by.get(r.series_id) ?? by.set(r.series_id, []).get(r.series_id)!
+    l.push({ ...r, alive: !!r.alive })
+  }
+  const facts = netFacts(list)
+  let genres: Map<number, string[]> | null = null // read only if a non-English show turns up
+  // A new Map, not the old one changed in place, so whoever still holds the last answer keeps a consistent one.
+  const map = new Map(last)
+  for (const id of list) map.delete(id)
+  for (const [id, rows] of by) {
+    const f = facts.get(id)
+    if (!f) continue
+    if (!isEnglish(f.lang) && !isAnime((genres ??= genresBySeries(list)).get(id) ?? [], f.lang)) continue
+    const s = visibleSeasons(rows, f.counts)
+    if (s.has(1)) map.set(id, s)
+  }
   return map
 }
 export const seasonsOf = (seriesId: number) => listable().get(seriesId)

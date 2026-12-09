@@ -854,6 +854,7 @@ function wireLeavingPrompt() {
 async function homeView(q, local = false) {
   const [list, home, leaving] = await Promise.all([
     q ? api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : '')) : { series: [] },
+    // `q` is null on the home page and '' when a search is cleared: both draw the home rows, so only a real search skips them.
     q ? { hero: null, sections: [] } : api('/api/home'),
     q ? { items: [] } : api('/api/leaving').catch(() => ({ items: [] })),
   ])
@@ -901,13 +902,14 @@ async function homeView(q, local = false) {
           : `<div class="empty fill">No shows match “${esc(q)}”.<br><span class="dim" style="font-size:14px">Check the spelling, or browse everything Flix has.</span><div class="empty-acts"><a class="btn" href="#/">Clear search</a><a class="btn primary" href="#/" id="tobrowse">Browse all shows</a></div></div>`)
     }
     else {
-      for (const [i, sec] of home.sections.entries()) if (!(queue?.used === 'section' && i === 0)) html += `<h2 class="sec">${esc(sec.title)}</h2>${rowOf(sec.series, tile)}`
+      // Defaulted, not assumed: a home answer without its rows (an older server, or a kept page) drew the billboard over nothing.
+      for (const [i, sec] of (home.sections ?? []).entries()) if (!(queue?.used === 'section' && i === 0)) html += `<h2 class="sec">${esc(sec.title)}</h2>${rowOf(sec.series, tile)}`
       // Discover: the whole library, behind the few rows picked above. The filters are a fetch each rather than a page of
       // their own, so a filtered view cannot be lost to a Back press and the router needs no new route for it.
       // Discover: the whole library, behind the rows picked above, as a row per genre in trending order on a band of its own,
       // so it reads as a different place from the rows above it. Filled by one request once the page is up.
       html += `<section id="disc" class="disc-band"><div class="disc-head"><h2 class="disc-title">Discover</h2><span class="disc-sub">Trending in every genre</span></div><div id="discrows"><div class="disc-wait" aria-hidden="true"></div></div></section>`
-      if (!home.sections.length && !home.myList?.length && !home.because && !home.picked) html += `<div class="empty fill">${home.checking ? `Checking ${home.checking} show${home.checking === 1 ? '' : 's'} with BroadcasTheNet. Only English-language shows whose whole first season is available are listed, so this fills in over the next few minutes.` : 'Nothing here yet. The home screen shows rows of ten from HBO, Crave, Showcase, Netflix, Disney+, Apple TV+ and Paramount+ as Flix learns which service each show is on; search finds everything else.'}</div>`
+      if (!home.sections?.length && !home.myList?.length && !home.because && !home.picked) html += `<div class="empty fill">${home.checking ? `Checking ${home.checking} show${home.checking === 1 ? '' : 's'} with BroadcasTheNet. Only English-language shows whose whole first season is available are listed, so this fills in over the next few minutes.` : 'Nothing here yet. The home screen shows rows of ten from HBO, Crave, Showcase, Netflix, Disney+, Apple TV+ and Paramount+ as Flix learns which service each show is on; search finds everything else.'}</div>`
     }
     html += '</div>'
     app.innerHTML = html

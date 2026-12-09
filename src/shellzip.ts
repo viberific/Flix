@@ -11,6 +11,7 @@
  * every request from something that does not take br or gzip) falls through to @fastify/static exactly as before.
  */
 import { statSync, readFileSync } from 'node:fs'
+import { Readable } from 'node:stream'
 import { join, extname } from 'node:path'
 import zlib from 'node:zlib'
 import type { FastifyInstance } from 'fastify'
@@ -19,6 +20,14 @@ const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
   '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json; charset=utf-8', '.json': 'application/json; charset=utf-8',
 }
+/**
+ * An answer of this many bytes or more is streamed in chunks rather than handed over as one Buffer.
+ *
+ * `send(Buffer)` writes the whole file in one go, and on this box that crawl is the size of the file: a cold 363 KB
+ * app.js took ~50 s and a 78 KB brotli copy ~10 s, while a 116 KB gzip copy of the same file took 7 ms. Sending the
+ * body as a stream takes the same bytes in 64 KB pieces and is fast at every size.
+ */
+export const STREAM_OVER = 48 * 1024
 type Packed = { key: string; type: string; br: Buffer; gz: Buffer; tag: string }
 const cache = new Map<string, Packed>()
 
@@ -71,7 +80,10 @@ export function serveShellCompressed(app: FastifyInstance, files: (url: string) 
     const tag = p.tag + '-' + enc + '"'
     reply.header('vary', 'accept-encoding').header('cache-control', 'public, max-age=0').header('etag', tag)
     if (String(req.headers['if-none-match'] ?? '').split(',').some((t) => t.trim() === tag)) return reply.code(304).send()
-    return reply.type(p.type).header('content-encoding', enc).header('content-length', body.length).send(body) // Node drops the body of a HEAD answer itself
+    reply.type(p.type).header('content-encoding', enc).header('content-length', body.length)
+    // Streamed, not sent as one Buffer: see STREAM_OVER (Node drops the body of a HEAD answer itself).
+    if (body.length < STREAM_OVER) return reply.send(body)
+    return reply.send(Readable.from([body]))
   })
 }
 

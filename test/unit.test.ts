@@ -434,6 +434,18 @@ test('home: a library of nothing but Netflix leaves the home screen with no disc
   assert.deepEqual(sections, [])
 })
 
+test('home: curateHome returns its rows, not undefined (the home page draws nothing without them)', () => {
+  const rows: any[] = [], net = new Map<number, any>()
+  for (let i = 1; i <= 12; i++) { rows.push(row(i, ['Drama'])); net.set(i, info('HBO', `2020-01-${String(i).padStart(2, '0')}`, i)) }
+  // The declared return type is not checked against a function that never returns, so only the shape caught this.
+  const out: any = curateHome(rows, net)
+  assert.equal(typeof out, 'object', 'curateHome must return an object')
+  assert.ok(Array.isArray(out.sections), 'sections must be an array: the page calls home.sections.entries()')
+  assert.ok('hero' in out, 'hero is always a key, null or not')
+  assert.ok(out.sections.length > 0)
+  assert.deepEqual(Object.keys(curateHome([], new Map())).sort(), ['hero', 'sections'], 'an empty library still answers with the shape')
+})
+
 test('home: a service with a few shows is topped up from shows already shown rather than left short', () => {
   const rows: any[] = [], net = new Map<number, any>()
   for (let i = 1; i <= 14; i++) { rows.push(row(i, ['Drama'])); net.set(i, info('HBO', `2020-01-${String(i).padStart(2, '0')}`, i <= 12 ? i : null)) }

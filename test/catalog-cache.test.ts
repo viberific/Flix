@@ -77,3 +77,19 @@ test('a change naming no shows, or too many, asks for a full rescan', () => {
   catalogChanged(Array.from({ length: 500 }, (_, i) => 1000 + i))
   assert.equal(changedSince(w), null, 'hundreds of shows: rescanning is as quick')
 })
+
+test('hundreds of shows changing at once are patched, not rescanned, and still match a full rescan', () => {
+  // A crawl tick names hundreds of shows, so changedSince gives up past PATCH_MAX; listable() must patch the kept answers
+  // rather than scan every release (4.5 s on the box, and the home screen needs the answer on every draw).
+  config.transcode.mode = 'off'
+  for (let id = 1; id <= 12; id++) addShow(id)
+  catalogChanged(); listable(); unavailableSeries(); unplayableSeries()
+  // 300 shows change at once, and one of the ones already listed stops being seeded.
+  db.prepare('UPDATE releases SET seeders = 0 WHERE series_id = 3').run()
+  catalogChanged(Array.from({ length: 300 }, (_, i) => 2000 + i))
+  assert.equal(changedSince(catalogVersion() - 1), null, 'past PATCH_MAX, so this is the patch path')
+  const patched = [...listable().keys()].sort()
+  catalogChanged()
+  assert.deepEqual(patched, [...listable().keys()].sort())
+  assert.deepEqual(patched, [...listable().keys()].sort()) // and the show that lost its seeders is worked out again with them
+})
