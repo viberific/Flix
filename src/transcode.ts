@@ -222,6 +222,8 @@ interface Vod {
 }
 interface Job {
   proc: ChildProcess | null; dir: string; idle: NodeJS.Timeout; torrentId: number; ready: Promise<void>; vod?: Vod; touched: number; low?: boolean
+  /** Which file, and which rendition of it, this job is: what keepHls needs to mark the folder kept once the job stops. */
+  fileIndex: number; audio: number; hdr: boolean; encode: boolean; maxH: number
   /** This job holds one of the box's encode slots. A copied picture does not: see planCap. */
   enc?: boolean
   /** The last time this job kept the player waiting, and how long for: what the player reads before it blames the line. */
@@ -232,6 +234,8 @@ interface Job {
   head?: boolean; headTries?: number
   /** When a player last opened this file on this job (/info), and the first piece it asked for after that: see warming(). */
   openedAt?: number; firstAsk?: number
+  /** How long the pieces are kept after the job stops, instead of being deleted with it (the player left: see releaseHls). */
+  keepMs?: number
 }
 const jobs = new Map<string, Job>()
 const hlsRoot = () => join(config.dataDir, 'hls')
@@ -463,6 +467,13 @@ function stopJob(key: string) {
   clearTimeout(j.idle)
   j.proc?.kill('SIGKILL')
   j.vod?.run?.proc.kill('SIGKILL')
+  // The pieces already cut stay on disk for a while (see releaseHls): deleting them here made every re-watch a rebuild
+  // from zero, and the cache guard trims them by age and size like any other folder once they are no longer needed.
+  if (j.keepMs) {
+    keepHls(j.torrentId, j.fileIndex, j.keepMs, j.audio, j.hdr, j.encode, j.maxH)
+    jobs.delete(key)
+    return
+  }
   rmSync(j.dir, { recursive: true, force: true })
   jobs.delete(key)
 }
@@ -531,8 +542,14 @@ export function hlsBusy(): boolean {
 export function keepHls(torrentId: number, fileIndex: number, ms: number, audio = 0, hdr = false, encode = false, maxH = 0) {
   const key = jobKey(torrentId, fileIndex, audio, hdr, encode, maxH)
   const j = jobs.get(key)
-  if (!j) return false
+  if (!j) {
+    // Nothing is running for it any more (the player left and the job stopped): say how long the pieces that were cut are
+    // worth keeping, so the guard counts them as recently watched instead of as the oldest thing on the disk.
+    if (existsSync(jobDir(torrentId, fileIndex, audio, hdr, encode, maxH))) watched.set(`${torrentId}-${fileIndex}`, Date.now())
+    return false
+  }
   clearTimeout(j.idle)
+  j.keepMs = ms
   j.idle = setTimeout(() => stopJob(key), ms).unref()
   return true
 }
@@ -902,7 +919,7 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
     // ffmpeg runs writing into one folder, each wiping it under the other (measured 2026-11-04 14:10-14:11). A second
     // request for a job that is still being made now waits on the first instead of starting a second ffmpeg.
     mine = true
-    j = { proc: null, dir, idle: setTimeout(() => {}, 0), torrentId, ready: Promise.resolve(), touched: Date.now(), low: !!opts.lowPriority }
+    j = { proc: null, dir, idle: setTimeout(() => {}, 0), torrentId, ready: Promise.resolve(), touched: Date.now(), low: !!opts.lowPriority, fileIndex, audio, hdr, encode: encodeAsked, maxH }
     jobs.set(key, j)
   }
   if (mine) {
@@ -1055,6 +1072,10 @@ export function releaseHls(torrentId: number, fileIndex: number) {
   for (const [key, j] of jobs) {
     if (!key.startsWith(`${torrentId}:${fileIndex}:`)) continue
     clearTimeout(j.idle)
+    // The pieces are kept, not thrown away: a viewer who closes the player and comes back, or steps back to the episode
+    // after the next one, was rebuilding from second one every time (2026-12-08: Alone S13E04 restarted from 0:12 on
+    // every attempt). The window is the cache's own keepHours, so a re-watch is instant and the guard still trims it.
+    j.keepMs = Math.max(1, config.hls.keepHours) * 3600_000
     j.idle = setTimeout(() => stopJob(key), 90_000).unref()
   }
 }
@@ -1215,7 +1236,7 @@ export function subtitleInput(torrentId: number, fileIndex: number, complete: bo
  * read: we extract the first N seconds (N follows the download, minus a safety margin, in 30 s steps) and the player asks again
  * as the file grows. A finished file is extracted whole, once, and then read from `subsCachePath` for ever after.
  */
-export async function subtitleVtt(torrentId: number, fileIndex: number, n: number, progress: number, duration: number, source?: string, low = false): Promise<{ vtt: string; complete: boolean }> {
+export async function subtitleVtt(torrentId: number, fileIndex: number, n: number, progress: number, duration: number, source?: string, low = false, keep = false): Promise<{ vtt: string; complete: boolean }> {
   const complete = progress >= 1
   if (complete) {
     // Read out already: no ffmpeg, and no read of the episode, on any play after the first.
@@ -1240,7 +1261,9 @@ export async function subtitleVtt(torrentId: number, fileIndex: number, n: numbe
         for (const k of [...vttCache.keys()]) if (k.startsWith(`${torrentId}:${fileIndex}:${n}:`)) vttCache.delete(k)
         vttCache.set(key, vtt)
         // Only a real read is kept: a track ffmpeg could not open must be tried again next time, not pinned as an empty file.
-        if (complete && vtt.length > VTT_HEAD.length) {
+        // `keep` is the player's own request: it is the first play of the file, and without writing it here the whole-file
+        // read is paid again on every play after it (the prebuild refuses to run while anything plays, so it never filled it).
+        if (complete && (keep || low) && vtt.length > VTT_HEAD.length) {
           try { mkdirSync(subsCacheDir(), { recursive: true }); writeFileSync(subtitleCachePath(torrentId, fileIndex, n), vtt) } catch { /* a full disk is not a failed play */ }
         }
         return vtt

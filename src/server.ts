@@ -1267,7 +1267,7 @@ app.get('/api/stream/:t/:f/subs/:file', guarded, async (req, reply) => {
     if (gone) return reply.code(499).send()
     if (Date.now() - waitFrom > 1000) diag('play', 'read the subtitle out after the first pieces', { torrent: +t, file: +f, track: +m[1], heldMs: Date.now() - waitFrom })
   }
-  const { vtt, complete } = await subtitleVtt(+t, +f, +m[1], fi.file.progress, p.duration ?? 0, join(fi.layout.savePath, fi.file.name))
+  const { vtt, complete } = await subtitleVtt(+t, +f, +m[1], fi.file.progress, p.duration ?? 0, join(fi.layout.savePath, fi.file.name), false, true)
   reply.type('text/vtt; charset=utf-8').header('cache-control', 'no-store').header('x-flix-complete', complete ? '1' : '0')
   return syncedVtt(reply, +t, +f, `embedded:${m[1]}`, vtt, complete && p.duration ? { source: join(fi.layout.savePath, fi.file.name), duration: p.duration } : null)
 })

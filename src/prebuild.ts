@@ -152,7 +152,9 @@ export async function prebuildOne(torrentId: number, fileIndex: number, opts: { 
 async function subtitleAhead(torrentId: number, fileIndex: number, p: Awaited<ReturnType<typeof probe>>, source?: string) {
   const sub = bestEnglishSub(p.subs)
   if (!sub || !source || existsSync(subtitleCachePath(torrentId, fileIndex, sub.n))) return
-  if (playingNow()) return // somebody started watching while the plan was made: the play reads it, after its first pieces
+  // Deliberately NOT gated on playingNow(): the plan is made between plays, but the subtitle is read while the episode on
+  // screen plays, and that is the point -- it is niced and in the idle disk class, and it is what the next play finds on
+  // disk instead of paying a whole-file read against the picture. The old early return here is why it was never filled.
   const started = Date.now()
   const { vtt } = await subtitleVtt(torrentId, fileIndex, sub.n, 1, p.duration ?? 0, source, true)
   diag('prebuild', 'read the subtitle out ahead of the play', { torrentId, fileIndex, track: sub.n, kb: Math.round(vtt.length / 1024), ms: Date.now() - started })

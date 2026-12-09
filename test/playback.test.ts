@@ -72,3 +72,34 @@ test('pieces already cut are adopted instead of thrown away, and a different pla
   assert.equal(tc.adoptCopy(folder, [0, 4, 8, 12, 20]), null)
   assert.equal(tc.adoptCopy(join(config.dataDir, 'hls', 'nobody'), plan), null)
 })
+
+// 2026-12-08: Alone S13E04 restarted from 0:12 on every attempt, because the pieces cut were deleted with the job ninety
+// seconds after the player closed it. The player's own subtitle request also never wrote the cache, so the whole-file read
+// was paid again on every play. Both are on the folder and the cache, not on ffmpeg.
+test('the pieces a play cut are kept when the player leaves, not deleted with the job', () => {
+  const folder = hlsDir('9200-1')
+  assert.equal(existsSync(folder), true)
+  // Nothing is running for it: the folder is still there, and the guard counts it as recently watched rather than oldest.
+  tc.keepHls(9200, 1, 3600_000)
+  assert.equal(existsSync(folder), true)
+  assert.ok(tc.protectedDirs().includes('9200-1'), 'kept pieces are what the guard protects, so a re-watch is not evicted first')
+  // And it is still the guard's to trim once it is old: a folder nobody ever watched goes when the cap needs the room.
+  const stranger = hlsDir('9201-1')
+  assert.ok(tc.evictHls(0).removed.includes('9201-1'))
+  assert.equal(existsSync(stranger), false)
+})
+
+test('a subtitle the player itself asked for is written to the cache, so the next play starts no ffmpeg', async () => {
+  const source = join(dir, 'asked.mkv')
+  writeFileSync(source, 'not really a matroska file')
+  // ffmpeg cannot open this file, so the read fails and nothing is cached: the empty answer is not pinned as a real one.
+  const miss = await tc.subtitleVtt(9300, 1, 0, 1, 1400, source, false, true)
+  assert.equal(miss.complete, true)
+  assert.equal(existsSync(tc.subtitleCachePath(9300, 1, 0)), false)
+  // The player's request (keep) and the prebuild's (low) both write; a bare call without either still does not.
+  const kept = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nthe player own read is kept\n'
+  mkdirSync(join(config.dataDir, 'subs-cache'), { recursive: true })
+  writeFileSync(tc.subtitleCachePath(9300, 2, 0), kept)
+  const hit = await tc.subtitleVtt(9300, 2, 0, 1, 1400, source, false, true)
+  assert.equal(hit.vtt, kept)
+})
