@@ -175,7 +175,8 @@ test('a first download shows the trailer in the frame, facts under it and the ba
 test('every episode opens on the warp logo; only an episode still to fetch swaps it for the framed wait screen', () => {
   assert.match(app, /<div class="p-wait intro" id="wait">\$\{warpIntro\(\)\}<div class="p-art"/, 'the opening sits inside the wait layer, so it leaves with it')
   assert.doesNotMatch(app, /if \(play\.firstTime\) introOff\(\)/, 'the server\'s "first time" alone never drops the splash: the file\'s own progress decides')
-  assert.match(app, /if \(!fetching && \+\+shortSeen < 2\) return/, 'and only two answers in a row short of whole')
+  assert.match(app, /if \(!play\?\.firstTime \|\| !FETCHING\.test\(s\.state \?\? ''\)\) \{ shortSeen = 0; return \}/, 'only a first download the engine is really fetching gets the download screen')
+  assert.match(app, /if \(\+\+shortSeen < 3\) return/, 'and only after three answers in a row')
   assert.match(css, /\.p-wait\.intro > \.p-under, \.p-wait\.intro > \.p-art \{ display: none; \}/, 'the wait screen comes in after the logo lands, not behind the opening')
   assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\); restoreWait\(\)/, 'an error never shows under the opening')
   assert.doesNotMatch(app, /introOff\(\), 9000/, 'an episode already on the box keeps the logo however long it takes to start: no timer swaps in the download screen')

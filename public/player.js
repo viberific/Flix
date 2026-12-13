@@ -468,8 +468,13 @@ export function playView(seriesId, season, label) {
       // into its place; only then does the screen's own logo take over, in the same spot.
       const cs = getComputedStyle(lg), sc0 = parseFloat(cs.scale) || 1
       lg.style.scale = String(sc0); lg.style.transform = cs.transform === 'none' ? 'none' : cs.transform; lg.style.opacity = '1'; lg.style.animation = 'none'
+      // A television drops the streaks quickly and then stops drawing them at all: forty moving streaks fading under the
+      // logo for the whole glide was most of what made it stutter there.
       for (const el of x.querySelectorAll('.pi-glow, .pi-fx, .pi-flash')) {
-        try { el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], { duration: 600, easing: 'ease-out', fill: 'forwards' }) } catch { el.style.opacity = '0' }
+        try {
+          const a = el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], { duration: isTv ? 250 : 600, easing: 'ease-out', fill: 'forwards' })
+          if (isTv) a.onfinish = () => { el.style.display = 'none' }
+        } catch { el.style.opacity = '0' }
       }
       w.classList.add('handing'); w.classList.remove('intro'); x.classList.add('morph')
       requestAnimationFrame(() => {
@@ -1382,7 +1387,14 @@ export function playView(seriesId, season, label) {
       $('#wait').classList.add('first')
       // The facts card's place is kept from the start (style.css, .p-wait.first), so it fades in where it stands; with no facts
       // to show it is given up instead.
-      const none = () => { if (alive && !started) $('#wait')?.classList.add('nofacts') }
+      // Nothing about the show anywhere: the episode's own summary fills the card, so it is still there beside "Watch this
+      // while you wait"; only with neither is its place given up.
+      const none = () => {
+        if (!alive || started) return
+        const o = String(play?.overview ?? '').trim()
+        if (o.length >= 40) showFacts({ facts: [{ tag: 'This episode', text: o }], source: null })
+        else $('#wait')?.classList.add('nofacts')
+      }
       (factsP ?? api(`/api/series/${seriesId}/facts`)).then((r) => { if (!alive || started) return; if (r?.facts?.length) showFacts(r); else none() }).catch(none)
       if (previewsOn() && navigator.onLine) frameTrailer()
       // Asked now, shown later (offerMeanwhile): with nothing to suggest, its place beside the facts is given up from the
@@ -1446,9 +1458,9 @@ export function playView(seriesId, season, label) {
       w.classList.add('facts'); $('#phint').classList.add('src')
       const put = () => {
         const x = f[n % f.length]
-        $('#pwt').textContent = `Did you know · ${x.tag}`
+        $('#pwt').textContent = x.tag === 'This episode' ? 'About this episode' : `Did you know · ${x.tag}`
         $('#pwo').hidden = false; $('#pwo').textContent = x.text
-        $('#phint').textContent = `${r.source?.name ?? 'Source'} · ${(n % f.length) + 1} of ${f.length}`; $('#phint').classList.add('in')
+        $('#phint').textContent = f.length > 1 ? `${r.source?.name ? r.source.name + ' · ' : ''}${(n % f.length) + 1} of ${f.length}` : r.source?.name ?? ''; $('#phint').classList.add('in')
         n++
       }
       put()
@@ -1458,23 +1470,28 @@ export function playView(seriesId, season, label) {
       }, 11000)
     }
     let fetching = false // the file has been seen short of complete on this opening
-    let shortSeen = 0 // how many answers in a row have said the file is not all here
+    let shortSeen = 0 // how many answers in a row have said the file is being fetched
+    let seenWhole = false // the file has been seen all on the box at least once on this opening
+    // What the engine says while it is really fetching a file. Anything else -- re-checking a finished file after a restart
+    // (checking*), reading it back in (checkingResumeData), moving it, stopped -- is an episode that is already here.
+    const FETCHING = /^(downloading|forcedDL|metaDL|forcedMetaDL|stalledDL|queuedDL)$/
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
+      if (frac >= 0.999) seenWhole = true
       // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
       // screen with a full bar and "Ready — opening it now" over it.
-      if (frac >= 0.999 && !fetching) { shortSeen = 0; return }
-      // One answer short of whole is not a download: two in a row (two seconds) are, for a first fetch.
-      if (!fetching && ++shortSeen < 2) return
-      // Already on the box (the server says so: firstTime is false), the Flix splash stays until the picture starts. The
-      // engine can report a finished file below 100% for a moment (a re-check after a restart), and that used to swap the
-      // splash for the download screen over an episode that was already here. Only a wait that really goes on -- the file
-      // is truly being fetched again -- gets the download screen.
-      // No timer decides it any more: after 20 s an episode that was slow to open (a cold start of its converted sound, a
-      // re-check) was put on the download screen too. Only a file the engine is really fetching again -- downloading, bytes
-      // arriving, well short of whole -- leaves the opening for the download screen. Otherwise the logo stays, slowing
-      // (slowIntro), until the picture starts and it flies into it.
-      if (!play?.firstTime && !fetching && !(/^(downloading|forcedDL)$/.test(s.state ?? '') && s.dlspeed > 0 && frac < 0.95 && waited > 20000)) return
+      if (seenWhole && !fetching) { shortSeen = 0; return }
+      // The download screen is for a first download, and only that. An episode already on the box (the server says so:
+      // firstTime is false) keeps the Flix logo, slowing (slowIntro), however long it takes to open, until the picture
+      // starts and the logo flies into it -- a 20-second timer used to put the download screen over it whenever the engine
+      // was busy with the file (a re-check, a slow cold start of its converted sound).
+      // A first download only gets it once the engine is really fetching the file, three answers in a row (three seconds):
+      // the server says "first time" whenever it could not confirm the file was whole at that moment (the engine slow to
+      // answer, or re-checking a finished file), and the engine can report a finished file below 100% while it re-checks it.
+      if (!fetching) {
+        if (!play?.firstTime || !FETCHING.test(s.state ?? '')) { shortSeen = 0; return }
+        if (++shortSeen < 3) return
+      }
       fetching = true
       const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
       // What the viewer reads: what is happening, then how long. A bar frozen at nothing reads as broken, so until bytes

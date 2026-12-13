@@ -3,6 +3,9 @@
 //    (slowing down) and the show zooms out of it. A 20-second timer used to put the download screen over it whenever the
 //    engine said the file was short of whole (a re-check after a restart);
 //  - the wait's ambient sound must go once the episode plays, by whatever path it starts;
+//  - the download screen is for a first download only: an episode the server says is already here never gets it, even while
+//    the engine is busy with its file, and a "first time" never gets it while the engine is only re-checking a finished file;
+//  - the facts card is always beside "Watch this while you wait": with no facts about the show, the episode's summary;
 //  - an episode really being downloaded shows its facts and "Watch this while you wait" from the moment the download
 //    screen is up, not only once the wait has run past twenty seconds or a minute.
 // The player runs for real in Chromium against a stubbed server and a stubbed media element, on Playwright's clock.
@@ -51,6 +54,7 @@ const AUDIO = `(() => {
 
 let watch: Record<string, unknown> = {}
 let status: Record<string, unknown> = {}
+let facts: Record<string, unknown> = { facts: [{ tag: 'Cast', text: 'A fact about the show.' }], source: { name: 'Wikipedia' } }
 const INFO = { url: '/media.mp4', mode: 'direct', duration: 1400, seekable: true, audio: [], audioIndex: 0, subs: [], qualities: [1080], quality: 1080 }
 
 let server: Server | null = null, base = '', browser: Browser | null = null
@@ -67,7 +71,7 @@ before(async () => {
       if (p === '/api/home') return json({ sections: [], myList: [], ready: [], picked: [], because: null, hero: null, listIds: [] })
       if (p === '/api/continue' || p === '/api/leaving') return json({ items: [] })
       if (p === '/api/watch') return json(watch)
-      if (p === '/api/series/5/facts') return json({ facts: [{ tag: 'Cast', text: 'A fact about the show.' }], source: { name: 'Wikipedia' } })
+      if (p === '/api/series/5/facts') return json(facts)
       if (p === '/api/meanwhile') return json({ item: { seriesId: 6, series: 'Other Show', season: 1, label: 'S01E02', title: 'Two', left: 0 } })
       if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: [] })
       if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) return json(INFO)
@@ -168,4 +172,46 @@ test('the ambience never starts once the picture is moving, even when the first 
     await run(page, 6000)
     assert.equal((await screen(page)).osc, 0, 'the moving picture silenced it')
   } finally { await page.close() }
+})
+
+test('an episode on the box never gets the download screen, even while the engine is busy fetching around it', { skip }, async () => {
+  watch = { torrentId: 9004, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: false }
+  status = { fileProgress: 0.5, dlspeed: 4e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  const page = await open()
+  try {
+    await run(page, 40_000)
+    const s = await screen(page)
+    assert.equal(s.intro, true, 'the Flix logo is still up')
+    assert.equal(s.first || s.bar, false, 'no download screen')
+  } finally { await page.close() }
+})
+
+test('a "first time" whose file the engine is only re-checking keeps the logo', { skip }, async () => {
+  watch = { torrentId: 9005, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.3, dlspeed: 0, seeds: 9, peers: 2, size: 1e9, state: 'checkingResumeData' }
+  const page = await open()
+  try {
+    await run(page, 10_000)
+    // ...and then is seen whole: still the logo, never a download screen with a full bar.
+    status = { fileProgress: 1, dlspeed: 0, seeds: 9, peers: 2, size: 1e9, state: 'uploading' }
+    await run(page, 5000)
+    const s = await screen(page)
+    assert.equal(s.intro, true, 'the Flix logo is still up')
+    assert.equal(s.first || s.bar, false, 'no download screen')
+  } finally { await page.close() }
+})
+
+test("with nothing known about the show, the facts card holds the episode's summary beside the suggestion", { skip }, async () => {
+  const kept = facts
+  facts = { facts: [], source: null }
+  watch = { torrentId: 9006, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true, overview: 'A long enough summary of what happens in this episode of the show.' }
+  status = { fileProgress: 0.1, dlspeed: 1e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  const page = await open()
+  try {
+    await run(page, 5000)
+    const s = await screen(page)
+    assert.equal(s.facts, 'A long enough summary of what happens in this episode of the show.')
+    assert.equal(s.mean, true)
+    assert.equal(await page.evaluate(() => document.querySelector('#wait')!.classList.contains('nofacts')), false)
+  } finally { facts = kept; await page.close() }
 })
