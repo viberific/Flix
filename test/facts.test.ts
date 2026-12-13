@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 
 process.env.LOG_LEVEL = 'fatal'
 process.env.WIKI_URL = '' // never leaves the machine
-const { factsFromArticle } = await import('../src/facts.ts')
+const { factsFromArticle, articleTitles, listingFacts } = await import('../src/facts.ts')
 
 const ARTICLE = `Slow Horses is a British spy thriller television series based on the novels by Mick Herron.
 
@@ -54,4 +54,18 @@ test('kinds are mixed rather than read out in a block, and the list is capped', 
 
 test('an article with nothing to say gives no facts', () => {
   assert.deepEqual(factsFromArticle('A stub about a show.\n\n== References ==\n1. Nothing.\n'), [])
+})
+
+test("a show is looked for under the names Wikipedia files it by, from BTN's name", () => {
+  assert.deepEqual(articleTitles('The Office (US)'), ['The Office (American TV series)', 'The Office (TV series)', 'The Office'])
+  assert.deepEqual(articleTitles('Doctor Who (2005)'), ['Doctor Who (2005 TV series)', 'Doctor Who (TV series)', 'Doctor Who'])
+  assert.deepEqual(articleTitles('Severance', 2022), ['Severance (2022 TV series)', 'Severance (TV series)', 'Severance'])
+})
+
+test('a show Wikipedia has nothing on still gets facts from its own listing', () => {
+  const f = listingFacts({ overview: 'Mark leads a team of office workers whose memories have been surgically divided between their work and personal lives. Then a mysterious colleague appears.', cast: [{ name: 'Adam Scott', role: 'Mark Scout' }, { name: 'Britt Lower', role: 'Helly R.' }], year: 2022 })
+  assert.deepEqual(f.map((x) => x.tag), ['The story', 'The cast'])
+  assert.equal(f[1].text, 'Starring Adam Scott as Mark Scout and Britt Lower as Helly R., first shown in 2022.')
+  assert.deepEqual(listingFacts(null), [])
+  assert.deepEqual(listingFacts({ overview: 'Short.', cast: [], year: null }), [])
 })

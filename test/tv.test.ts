@@ -70,8 +70,8 @@ test('TV playback settles the wait layer only after the picture advances', () =>
   assert.match(app, /const reveal = \(\) => \{ holding = false; revealWait\(\);/)
 })
 
-test('settling cancels the delayed visibility transition in Chromium', { skip: !existsSync(process.env.CHROMIUM_PATH ?? '/usr/bin/chromium') }, async () => {
-  const executablePath = process.env.CHROMIUM_PATH ?? '/usr/bin/chromium'
+test('settling cancels the delayed visibility transition in Chromium', { skip: !['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH, '/usr/bin/chromium'].find((p) => p && existsSync(p)) }, async () => {
+  const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH, '/usr/bin/chromium'].find((p) => p && existsSync(p))
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox'] })
   try {
     const page = await browser.newPage()
@@ -85,7 +85,7 @@ test('settling cancels the delayed visibility transition in Chromium', { skip: !
       return { visibility: style.visibility, transition: style.transition }
     })
     assert.equal(waiting.visibility, 'visible', 'the delayed visibility transition is still pending at 500ms')
-    assert.match(waiting.transition, /visibility 0s linear 1\.25s/)
+    assert.match(waiting.transition, /visibility 0s linear 1\.95s/)
     const settled = await page.$eval('#wait', (element) => {
       element.classList.add('settled')
       const style = getComputedStyle(element)
@@ -103,7 +103,7 @@ test('the Flix logo leaves the player with the wait screen, so it never sits ove
   assert.match(app, /function restoreWait\(\)\s*\{[\s\S]*?pl\.classList\.remove\('live'\)/)
   // The mark on the wait screen drops to the middle and blinks out on reveal (a television cuts straight to the show).
   assert.match(css, /\.p-wait\.gone \.mark \{ animation: markDrop/)
-  const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH].find((p) => p && existsSync(p))
+  const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH, '/usr/bin/chromium'].find((p) => p && existsSync(p))
   if (!executablePath) return
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox'] })
   try {
@@ -175,7 +175,8 @@ test('a first download shows the trailer in the frame, facts under it and the ba
 test('every episode opens on the warp logo; only an episode still to fetch swaps it for the framed wait screen', () => {
   assert.match(app, /<div class="p-wait intro" id="wait">\$\{warpIntro\(\)\}<div class="p-art"/, 'the opening sits inside the wait layer, so it leaves with it')
   assert.doesNotMatch(app, /if \(play\.firstTime\) introOff\(\)/, 'the server\'s "first time" alone never drops the splash: the file\'s own progress decides')
-  assert.match(app, /if \(!fetching && \+\+shortSeen < 2\) return/, 'and only two answers in a row short of whole')
+  assert.match(app, /if \(!play\?\.firstTime \|\| !FETCHING\.test\(s\.state \?\? ''\)\) \{ shortSeen = 0; return \}/, 'only a first download the engine is really fetching gets the download screen')
+  assert.match(app, /if \(\+\+shortSeen < 3\) return/, 'and only after three answers in a row')
   assert.match(css, /\.p-wait\.intro > \.p-under, \.p-wait\.intro > \.p-art \{ display: none; \}/, 'the wait screen comes in after the logo lands, not behind the opening')
   assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\); restoreWait\(\)/, 'an error never shows under the opening')
   assert.doesNotMatch(app, /introOff\(\), 9000/, 'an episode already on the box keeps the logo however long it takes to start: no timer swaps in the download screen')
