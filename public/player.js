@@ -59,6 +59,25 @@ import {
  */
 let audioCtx = null, roomIR = null
 
+/**
+ * The small room's impulse response: 2.4 s of decaying stereo noise. Made sample by sample it is a quarter of a million
+ * random numbers and powers -- a fifth of a second on a television -- and it was made the moment the first episode opened,
+ * just as the logo began its flight in. So it is made beforehand, when the page has nothing to do, at the rate nearly every
+ * television and phone plays sound at; a device at another rate makes its own the first time, as before.
+ */
+const ROOM_S = 2.4
+const roomNoise = new Map()
+function roomSamples(rate) {
+  let ch = roomNoise.get(rate)
+  if (!ch) {
+    const len = Math.floor(rate * ROOM_S)
+    ch = [0, 1].map(() => { const d = new Float32Array(len); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3.2; return d })
+    roomNoise.set(rate, ch)
+  }
+  return ch
+}
+try { (window.requestIdleCallback ?? ((f) => setTimeout(f, 3000)))(() => roomSamples(48000), { timeout: 10_000 }) } catch { /* made when first needed */ }
+
 function flixSting() {
   try {
     if (store.get('sting', true) === false) return
@@ -75,8 +94,9 @@ function flixSting() {
     out.connect(tone); tone.connect(comp); comp.connect(c.destination)
     // A small room: decaying stereo noise as the impulse response, mixed in quietly so the notes have air around them.
     if (!roomIR) {
-      const len = Math.floor(c.sampleRate * 2.4); roomIR = c.createBuffer(2, len, c.sampleRate)
-      for (let ch = 0; ch < 2; ch++) { const d = roomIR.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3.2 }
+      const noise = roomSamples(c.sampleRate)
+      roomIR = c.createBuffer(2, noise[0].length, c.sampleRate)
+      noise.forEach((d, ch) => roomIR.copyToChannel(d, ch))
     }
     const verb = c.createConvolver(); verb.buffer = roomIR
     const wet = c.createGain(); wet.gain.value = 0.42
@@ -144,8 +164,9 @@ function waitAmbience() {
     const tone = c.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 2400; tone.Q.value = 0.5
     out.connect(tone); tone.connect(c.destination)
     if (!roomIR) {
-      const len = Math.floor(c.sampleRate * 2.4); roomIR = c.createBuffer(2, len, c.sampleRate)
-      for (let ch = 0; ch < 2; ch++) { const d = roomIR.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3.2 }
+      const noise = roomSamples(c.sampleRate)
+      roomIR = c.createBuffer(2, noise[0].length, c.sampleRate)
+      noise.forEach((d, ch) => roomIR.copyToChannel(d, ch))
     }
     const verb = c.createConvolver(); verb.buffer = roomIR
     const wet = c.createGain(); wet.gain.value = 0.6; verb.connect(wet); wet.connect(out)
@@ -332,6 +353,37 @@ function carPicture(getV) {
 // how the TV shows a show starting): only a phone or a computer asking for less motion gets the still logo.
 const calmIntro = () => rmq.matches && !isTv
 
+/**
+ * The streaks, run as Web Animations rather than the stylesheet's piWarp. They look the same -- the same keyframes, easing,
+ * lengths and delays, read from each streak's own --a/--t/--d -- but a CSS animation that loops tells the page about every
+ * loop it starts, and with 56 to 140 streaks of a second or two each, that was the page working out every streak's style
+ * again dozens of times a second for nothing. Web Animations loop on the graphics chip alone. Without them, piWarp runs as before.
+ */
+let warpAnims = []
+/** An animation outlives its element: taken off the page, a looping streak went on being run by the browser, unseen, for
+    good. So the streaks are cancelled wherever the opening is put away (dropIntro) and when the player closes. */
+function stopWarp() { for (const a of warpAnims) try { a.cancel() } catch { /* gone */ } warpAnims = [] }
+function dropIntro(x) { stopWarp(); x?.remove() }
+function startWarp(intro) {
+  stopWarp()
+  const fx = intro?.querySelector('.pi-fx')
+  if (!fx || !fx.animate) return
+  const ease = 'cubic-bezier(.55,0,.9,.5)'
+  for (const el of fx.children) {
+    const st = el.style, a = st.getPropertyValue('--a').trim()
+    const dur = parseFloat(st.getPropertyValue('--t')) * 1000, delay = parseFloat(st.getPropertyValue('--d')) * 1000
+    if (!a || !(dur > 0)) continue
+    try {
+      warpAnims.push(el.animate([
+        { offset: 0, opacity: 0, transform: `rotate(${a}) translateX(4vmin) scaleX(.05)`, easing: ease },
+        { offset: 0.15, opacity: 1, easing: ease },
+        { offset: 1, opacity: 0, transform: `rotate(${a}) translateX(75vmax) scaleX(1)` },
+      ], { duration: dur, delay: delay || 0, iterations: Infinity }))
+      st.animation = 'none'
+    } catch { /* piWarp, from the stylesheet, carries on */ }
+  }
+}
+
 function warpIntro() {
   if (calmIntro()) return `<div class="p-intro still" id="pintro" aria-hidden="true"><i class="pi-glow"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
   const warm = ['rgba(255,61,113,.9)', 'rgba(255,107,74,.9)', 'rgba(255,150,90,.85)', 'rgba(255,90,140,.85)', 'rgba(255,220,200,.9)']
@@ -391,6 +443,7 @@ export function playView(seriesId, season, label) {
               <button class="p-btn" id="pfull" aria-label="Fill the screen">${ICON.fill}</button></div></div>
         </div>
       <div class="p-wait intro" id="wait">${warpIntro()}<div class="p-art" id="part" aria-hidden="true"></div><div class="mark" aria-hidden="true"><i class="aura"></i><i class="ripple"></i><i class="ripple r2"></i><i class="mark-win"></i><span class="mark-lift">${I.logo.replace(/fxl-/g, 'fxp-')}<i class="sweep"></i></span></div><div class="p-under"><div class="p-frame" id="pframe" aria-hidden="true"></div><div class="p-title" id="ptitle"><b id="ptb"></b><span id="pts"></span></div><div id="msg" role="status"></div><div class="p-why" id="psub" hidden></div><div class="p-now" id="pnow" hidden><div class="p-bar" id="pbar"><i id="pfill"></i></div><div class="p-eta"><span id="peta"></span><button class="p-more" id="pmore" type="button" aria-expanded="false" hidden>Details</button></div><div class="p-stats" id="pstats" hidden></div></div><div class="p-extra"><div class="p-glass" id="pwhile" hidden><b id="pwt"></b><p id="pwo"></p><div class="p-hint" id="phint" aria-hidden="true"></div></div><div class="p-mslot" id="pmslot"></div></div><button class="btn" id="cnc" hidden>Cancel</button></div></div></div>`
+    startWarp($('#pintro'))
     flixSting()
     // A wait past the sting and the logo gets the soft ambience (see waitAmbience); a quick start never hears it.
     let ambStop = null
@@ -459,9 +512,9 @@ export function playView(seriesId, season, label) {
       const landing = 1700 - (Date.now() - introAt)
       if (!now && landing > 0 && !calmIntro()) { setTimeout(() => { if (alive) introOff() }, landing); return }
       x.classList.add('off')
-      const done = () => { w?.classList.remove('intro', 'handing'); x.remove() }
+      const done = () => { w?.classList.remove('intro', 'handing'); dropIntro(x) }
       const lg = $('.pi-logo', x), mk = w && [...w.children].find((c) => c.classList.contains('mark'))
-      if (now || !lg || !mk || calmIntro()) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => x.remove(), 650) } return }
+      if (now || !lg || !mk || calmIntro()) { if (now) done(); else { w?.classList.remove('intro'); setTimeout(() => dropIntro(x), 650) } return }
       // One continuous move: the logo is frozen exactly as it is drawn now (its arrival's transform and its drift's scale
       // both kept -- dropping the animation alone snapped it back to its resting size), the rays and the glow fade from
       // where they are, and the screen under it is uncovered as the black clears, so it comes in while the logo glides up
@@ -476,6 +529,8 @@ export function playView(seriesId, season, label) {
           if (isTv) a.onfinish = () => { el.style.display = 'none' }
         } catch { el.style.opacity = '0' }
       }
+      // A television stops the streaks where they are for the glide (the stylesheet's .morph rule does it for piWarp).
+      if (isTv) for (const el of x.querySelector('.pi-fx')?.children ?? []) for (const a of el.getAnimations?.() ?? []) try { a.pause() } catch { /* fine */ }
       w.classList.add('handing'); w.classList.remove('intro'); x.classList.add('morph')
       requestAnimationFrame(() => {
         if (!x.isConnected) return
@@ -486,7 +541,7 @@ export function playView(seriesId, season, label) {
         setTimeout(() => {
           if (!x.isConnected) return
           mk.classList.add('from-intro'); w.classList.remove('handing')
-          x.classList.add('landed'); setTimeout(() => x.remove(), 400)
+          x.classList.add('landed'); setTimeout(() => dropIntro(x), 400)
         }, 1000)
       })
     }
@@ -1284,6 +1339,7 @@ export function playView(seriesId, season, label) {
       if (fetching && !started && play?.torrentId != null && play.fileIndex != null) readyWatch({ torrentId: play.torrentId, fileIndex: play.fileIndex, seriesId: +seriesId, season: play.season ?? (season === 'x' ? null : +season), label: play.title ?? label, series: play.seriesName ?? '' })
       alive = false; ambEnd(0.4); clearInterval(mediaT); if (window.__flixMedia === onMedia) { window.__flixMedia = null; try { window.FlixMedia?.end?.() } catch { /* gone */ } } removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
+      stopWarp()
       if (window.__flixBack === onBack) window.__flixBack = pageBack
       if (window.__flixAway === away) window.__flixAway = null
     })

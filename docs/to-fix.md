@@ -34,6 +34,19 @@ real devices.
       but the 15-second countdown only starts with 15 seconds of file left. A show that keeps playing under its credits
       should play them out; Play now still moves on at once.
 
+## Smoothness pass of 0.3.190 (check on the Sony Bravia and a phone)
+
+Measured in a headless Chromium at 4x CPU throttle, never on the real devices: the opening costs the TV's main thread about
+a fifth of what it did, and Home is laid out once per draw instead of once per row.
+
+- [ ] **The opening**: the logo's flight in and the streaks should be at least as smooth as before, and the hand-over to the
+      wait screen's logo (a slow start) must look the same: the small logo appears settled and breathing, with no second
+      arrival, no ripples and no blur-in. The streaks now run as Web Animations (`startWarp` in player.js).
+- [ ] **Home's billboard** no longer jumps up when the show's summary arrives; a show with a one-line summary still moves by
+      one line.
+- [ ] **The top bar** still turns solid once the page is scrolled a little, and clear again at the very top.
+- [ ] **The Flix sound** is unchanged (its room echo is now made while the page is idle).
+
 ## Trailer card and TV trailers (check on the Sony Bravia)
 
 - [ ] **The card opens smoothly**: holding OK on a home poster, the card should open out to 16:9 in one smooth movement
