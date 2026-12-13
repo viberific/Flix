@@ -2465,13 +2465,13 @@ html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--t
 .p-wait.first:has(> .mark) #cnc, .p-wait.first:has(> .mark) .p-stats[hidden] { display: none; }
 @keyframes firstIn { from { opacity: 0; transform: scale(.975); } }
 @keyframes firstUp { from { opacity: 0; transform: translateY(8px); } }
-/* the row under the bar; a little wider than the window when that is narrow (a television's short page) */
+/* the row under the bar: exactly as wide as the trailer's window, so the cards' outer edges line up with its edges */
 .p-extra { display: contents; }
-.p-wait.first:has(> .mark) .p-extra { --xw: max(100%, min(92vw, 780px)); display: grid; grid-row: 7; grid-column: 1 / -1; width: var(--xw); margin: var(--gap) calc((100% - var(--xw)) / 2) 0;
+.p-wait.first:has(> .mark) .p-extra { --xw: 100%; display: grid; grid-row: 7; grid-column: 1 / -1; width: var(--xw); margin: var(--gap) 0 0;
   grid-template-columns: minmax(0, 1fr) minmax(0, clamp(270px, 38%, 380px)); grid-template-rows: var(--fact-h); gap: var(--gap); }
-.p-wait.first.nomean:has(> .mark) .p-extra { grid-template-columns: minmax(0, 720px); justify-content: center; }
+.p-wait.first.nomean:has(> .mark) .p-extra { grid-template-columns: minmax(0, 1fr); }
 .p-wait.first.nomean:has(> .mark) .p-mslot { display: none; }
-.p-wait.first.nofacts:has(> .mark) .p-extra { grid-template-columns: minmax(0, 600px); justify-content: center; }
+.p-wait.first.nofacts:has(> .mark) .p-extra { grid-template-columns: minmax(0, 1fr); }
 .p-wait.first.nofacts.nomean:has(> .mark) .p-extra { display: none; }
 /* the facts: a glass card of a fixed height (the text turns over inside it without moving anything) */
 .p-wait.first:has(> .mark) .p-glass, .p-wait.first:has(> .mark) .p-glass[hidden] {
