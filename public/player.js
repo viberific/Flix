@@ -1237,7 +1237,30 @@ export function playView(seriesId, season, label) {
     }
     // Named, so leaving the player really removes it: the old arrow function could never be taken off again, and every
     // episode ever opened left one more listener behind.
-    const onVisible = () => { if (document.hidden) { if (v && play && canReport()) report(); return lostFull() }; if (!document.fullscreenElement) { landscape = false; goLandscape() } revive() }
+    /**
+     * The app went to the background (Home, another app, the screen off, Back out of Flix): the episode stops there. Page
+     * code keeps running behind the app -- a stall retry, the intro hold ending, a reopen after the television took its
+     * decoder back -- and each of those called play() again, so the sound came back with no picture and nothing on screen
+     * to stop it. Paused as the viewer's own pause, so none of them starts it again; back in the app, the viewer presses
+     * play. An episode still loading when the app went away starts by itself once the app is back, as it would have.
+     * Not in the car, which pauses the page itself while the car moves and is not "hidden" when the phone's screen is.
+     */
+    let awayWhileLoading = false
+    const away = () => {
+      if (!alive || !v || isCar) return
+      if (!started) awayWhileLoading = true
+      if (userPaused && v.paused) return
+      userPaused = true; v.autoplay = false
+      try { v.pause() } catch { /* already gone */ }
+      clog('awaypause', {}, { started })
+    }
+    const back = () => {
+      if (!awayWhileLoading) return
+      awayWhileLoading = false
+      if (alive && v && !started && userPaused) userPlay().catch(() => {})
+    }
+    window.__flixAway = away
+    const onVisible = () => { if (document.hidden) { away(); if (v && play && canReport()) report(); return lostFull() }; back(); if (!document.fullscreenElement) { landscape = false; goLandscape() } revive() }
     addEventListener('visibilitychange', onVisible)
     /**
      * Let go of the picture for good. Taking a <video> off the page does NOT stop it: it keeps its decoder and its open
@@ -1262,6 +1285,7 @@ export function playView(seriesId, season, label) {
       alive = false; ambEnd(0.4); clearInterval(mediaT); if (window.__flixMedia === onMedia) { window.__flixMedia = null; try { window.FlixMedia?.end?.() } catch { /* gone */ } } removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       if (window.__flixBack === onBack) window.__flixBack = pageBack
+      if (window.__flixAway === away) window.__flixAway = null
     })
     /** Android's Back button (see MainActivity): an open list closes first; otherwise Back leaves for the show's page. */
     const onBack = () => {

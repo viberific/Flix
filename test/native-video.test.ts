@@ -200,3 +200,26 @@ test('a decoder the TV takes back during a long pause reopens the same file wher
     await page.waitForFunction(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; return !v.paused && v.currentTime > 700.4 }, null, { timeout: 5000 })
   } finally { await page.close() }
 })
+
+test('the app going to the background pauses the episode, and nothing the player does behind it starts it again', { skip }, async () => {
+  const page = await open()
+  try {
+    await page.waitForFunction(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; return !v.paused && v.currentTime > 0.4 }, null, { timeout: 15_000 })
+    // What MainActivity.onStop runs when the app leaves the screen (Home, another app, Back out of Flix).
+    await page.evaluate(() => (window as any).__flixAway())
+    await page.waitForFunction(() => (document.querySelector('#pl video') as HTMLVideoElement).paused, null, { timeout: 5000 })
+    assert.ok((await calls(page)).some((c) => c[0] === 'pause'), 'the native player was told to pause')
+    // Behind the app, the TV takes the decoder back and the player reopens the file: it must come back paused.
+    const loadsBefore = (await calls(page)).filter((c) => c[0] === 'load').length
+    await page.evaluate(() => (window as any).__reclaimNow())
+    await page.waitForFunction((n) => (window as any).__calls.filter((c: any[]) => c[0] === 'load').length > n, loadsBefore, { timeout: 5000 })
+    assert.equal((await calls(page)).filter((c) => c[0] === 'load').at(-1)![3], false, 'reopened paused')
+    const playsBefore = (await calls(page)).filter((c) => c[0] === 'play').length
+    await page.waitForTimeout(1500)
+    assert.equal((await calls(page)).filter((c) => c[0] === 'play').length, playsBefore, 'nothing asked the native player to play')
+    assert.equal(await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).paused), true)
+    // Back in the app, the viewer's play carries on.
+    await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).play())
+    await page.waitForFunction(() => !(document.querySelector('#pl video') as HTMLVideoElement).paused, null, { timeout: 5000 })
+  } finally { await page.close() }
+})

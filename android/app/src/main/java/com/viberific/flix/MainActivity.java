@@ -443,6 +443,26 @@ public class MainActivity extends Activity {
         if (web != null) web.onPause();
     }
 
+    /**
+     * Out of sight, nothing plays: the native player is held paused (NativeVideo.onStop) and the page pauses its episode
+     * and any trailer. A WebView keeps the page's scripts running in the background and does not reliably pause its own
+     * media there, so without this an episode closed by Home or by Back out of the app could carry on -- or start again
+     * from a retry -- with its sound playing and nothing on screen to stop it.
+     */
+    @Override
+    protected void onStop() {
+        if (nativeVideo != null) nativeVideo.onStop();
+        if (web != null) web.evaluateJavascript("(function(){try{window.__flixAway&&window.__flixAway()}catch(e){}"
+                + "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})})()", null);
+        super.onStop();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (nativeVideo != null) nativeVideo.onStart();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
