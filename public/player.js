@@ -493,8 +493,15 @@ export function playView(seriesId, season, label) {
     // camera until the black is gone (piWindow / markWindow in style.css). The layer is only put away after it.
     const EXIT_MS = 2000
     let goneAt = 0
+    // Whether this episode has had its way in (the logo's zoom into the show). The first reveal always gets it: the checks
+    // that see a picture already moving (a WebView that ignored the hold's pause, a 'playing' that came before the clock
+    // did) used to settle the layer at once, so now and then the show simply appeared with no zoom. Only a reveal after
+    // that (the wait screen put back up by a stall) is settled on the spot.
+    let zoomed = false
     function revealWait(settled = false) {
       const layer = $('#wait')
+      if (!zoomed && $('#pintro, #wait > .mark')) settled = false
+      zoomed = true
       // Already on its way out: a 'playing' or the watchdog asking again must not cut the window's flight short (they used
       // to settle the layer at once, the moment the show started after the hold). It is settled by the clock when done.
       if (layer.classList.contains('gone') && !layer.classList.contains('settled') && Date.now() - goneAt < EXIT_MS) return

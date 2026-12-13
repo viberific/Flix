@@ -2292,6 +2292,14 @@ html.tv .p-wait .p-bar i::before { display: none; }
 html.tv .p-intro .pi-fx i, html.tv .p-intro .pi-flash { mix-blend-mode: normal; }
 html.tv .p-intro .pi-logo svg { filter: none; }
 html.tv .p-intro .pi-logo { animation-name: piArriveTv, piDrift; }
+/* The way in, made light enough for a television, which is starting the episode's decoder at that very moment:
+   - the streaks lose the round hole that grows with the window (piHole): a mask that changes size cannot be handed to the
+     graphics chip, so the TV redrew a screen-and-a-half of streaks on every frame and the zoom stuttered. They fade instead,
+     in the first part of the flight, while the logo (drawn over them) still covers the window;
+   - the black round the window is the smallest that still covers a 16:9 screen at any size the logo can be (its drift
+     starts at .7): one third of the layer's pixels, where 130vmax made a layer over 5000 px square to scale. */
+html.tv .p-wait.gone .p-intro .pi-fx { -webkit-mask: none; mask: none; animation: none; transition: opacity .4s ease; }
+html.tv .p-intro .pi-win { box-shadow: 0 0 0 88vmax #000; }
 @keyframes piArriveTv {
   0% { opacity: 0; transform: translateZ(-5200px) rotateX(24deg) rotateY(-16deg) rotateZ(-4deg); animation-timing-function: cubic-bezier(.55, 0, .6, .88); }
   30% { opacity: 1; }
