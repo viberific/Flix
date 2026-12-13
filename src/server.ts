@@ -481,6 +481,8 @@ const genresOf = (r: any): string[] => { try { return (JSON.parse(r.genres ?? '[
  * Crave, Showcase, Disney+, Apple TV+ and Paramount+, then more of those under one genre each. Shows on a hidden service
  * (Netflix, Disney+, Prime Video) are left off the discovery rows; see HIDDEN_STREAMERS in networks.ts. Discovery rows hold ten shows (see home.ts).
  */
+/** How many shows from the top of the TV's home screen have their trailer saved on the box ahead of time (see /api/home). */
+const TV_TRAILERS_AHEAD = 24
 app.get('/api/home', auth, async (req) => {
   const net = netInfo()
   const all = homeRows(req.user).filter(isListed).slice(0, 1500)
@@ -568,7 +570,12 @@ app.get('/api/home', auth, async (req) => {
   // Every show this screen draws has its trailer looked up ahead, in the background, in the order it is drawn (warmDetails).
   const drawn = [hero?.id, ...resuming.map((c: any) => c.seriesId), ...returning, ...ready, ...myList, ...grab, ...(because?.series ?? []), ...(picked ?? []), ...sections.flatMap((s) => s.series)]
     .map((x: any) => (typeof x === 'number' ? x : Number(x?.id))).filter(Boolean)
-  warmDetails(drawn)
+  // The TV app plays trailers from the box's own copies, and fetching one from YouTube the first time takes a few seconds.
+  // So when a television opens the home screen, the first trailer of each show near the top is saved on the box in the
+  // background (one at a time, the billboard and top rows first); holding one of them then starts at once, from disk.
+  const tv = /Android TV/i.test(String(req.headers['user-agent'] ?? ''))
+  const ahead = new Set(drawn.slice(0, TV_TRAILERS_AHEAD))
+  warmDetails(drawn, tv ? (id) => { if (!ahead.has(id)) return; const v = getDetails(id)?.trailers?.[0]; if (v) void keepTrailer(v).catch(() => null) } : undefined)
   prioritizeRatings(drawn)
   return { hero: hero && clean(hero), listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), continue: resuming, myList, ready, because, picked, grab, returning }
 })

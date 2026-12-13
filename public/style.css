@@ -2515,7 +2515,12 @@ video.pv-vid::-webkit-media-controls-start-playback-button { display: none !impo
    what is on it: its own picture, colour and shadow step aside, the stage shows the trailer (or its still), a ghost of the
    poster as it was fades over its left-hand end, and the ring the poster wore is drawn round the wide card by .pv-ring. */
 html .tile:is(.pv-grow, .pv-shut) .poster, html .tile:is(.pv-grow, .pv-shut):is(:hover, :focus, :focus-visible, :active) .poster,
-html.tv .tile:is(.pv-grow, .pv-shut):focus .poster { transform: none; box-shadow: none; background: none; overflow: visible; transition: transform .46s cubic-bezier(.22,.8,.24,1); }
+html.tv .tile:is(.pv-grow, .pv-shut):focus .poster { box-shadow: none; background: none; overflow: visible; }
+html .tile.pv-grow .poster, html .tile.pv-grow:is(:hover, :focus, :focus-visible, :active) .poster,
+html.tv .tile.pv-grow:focus .poster { transform: none; transition: transform .46s cubic-bezier(.22,.8,.24,1); }
+/* Closing, the poster takes its highlight (the TV's lift, a hover's rise) back while the card closes, at the card's own pace,
+   instead of in a second little jump once it has closed. */
+html .tile.pv-shut .poster, html.tv .tile.pv-shut:focus .poster { transition: transform .44s cubic-bezier(.3,.7,.2,1); }
 html .tile:is(.pv-grow, .pv-shut) .poster > :not(.pv-stage, .pv-ghost, .pv-ring, .pv-hint, .pv-glow) { visibility: hidden; }
 html .tile.wide:is(.pv-grow, .pv-shut) .poster::after { display: none; }
 .pv-ghost { position: absolute; left: 0; top: 0; z-index: 3; border-radius: inherit; background: center / cover no-repeat; pointer-events: none; }
