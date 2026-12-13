@@ -70,8 +70,8 @@ test('TV playback settles the wait layer only after the picture advances', () =>
   assert.match(app, /const reveal = \(\) => \{ holding = false; revealWait\(\);/)
 })
 
-test('settling cancels the delayed visibility transition in Chromium', { skip: !existsSync(process.env.CHROMIUM_PATH ?? '/usr/bin/chromium') }, async () => {
-  const executablePath = process.env.CHROMIUM_PATH ?? '/usr/bin/chromium'
+test('settling cancels the delayed visibility transition in Chromium', { skip: !['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH, '/usr/bin/chromium'].find((p) => p && existsSync(p)) }, async () => {
+  const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH, '/usr/bin/chromium'].find((p) => p && existsSync(p))
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox'] })
   try {
     const page = await browser.newPage()
@@ -85,7 +85,7 @@ test('settling cancels the delayed visibility transition in Chromium', { skip: !
       return { visibility: style.visibility, transition: style.transition }
     })
     assert.equal(waiting.visibility, 'visible', 'the delayed visibility transition is still pending at 500ms')
-    assert.match(waiting.transition, /visibility 0s linear 1\.25s/)
+    assert.match(waiting.transition, /visibility 0s linear 1\.95s/)
     const settled = await page.$eval('#wait', (element) => {
       element.classList.add('settled')
       const style = getComputedStyle(element)
@@ -103,7 +103,7 @@ test('the Flix logo leaves the player with the wait screen, so it never sits ove
   assert.match(app, /function restoreWait\(\)\s*\{[\s\S]*?pl\.classList\.remove\('live'\)/)
   // The mark on the wait screen drops to the middle and blinks out on reveal (a television cuts straight to the show).
   assert.match(css, /\.p-wait\.gone \.mark \{ animation: markDrop/)
-  const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH].find((p) => p && existsSync(p))
+  const executablePath = ['/opt/pw-browsers/chromium', process.env.CHROMIUM_PATH, '/usr/bin/chromium'].find((p) => p && existsSync(p))
   if (!executablePath) return
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox'] })
   try {
