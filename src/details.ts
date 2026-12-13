@@ -168,17 +168,32 @@ export function queueDetails(seriesId: number): Promise<void> {
   const running = pending.get(seriesId)
   if (running) return running
   const have = db.prepare('SELECT fetched_at, trailers, v FROM series_details WHERE series_id = ?').get(seriesId) as any
-  if (have && have.fetched_at > now() - 14 * 86400 && have.trailers !== null && have.v >= 5) return Promise.resolve()
+  // Version 6 looks in more places (the IMDb id, season trailers, videos with no language): a show that came up empty under
+  // version 5 is looked at again, one that already has trailers keeps them until its usual refresh.
+  if (have && have.fetched_at > now() - 14 * 86400 && have.trailers !== null && (have.v >= 6 || (have.v >= 5 && have.trailers !== '[]'))) return Promise.resolve()
   if ((failedAt.get(seriesId) ?? 0) > Date.now() - 6 * 3600_000) return Promise.resolve()
   const p = (async () => {
     try {
       const t = db.prepare('SELECT series, tvdb_id, imdb_id FROM releases WHERE series_id = ? ORDER BY tvdb_id IS NULL LIMIT 1').get(seriesId) as any
       if (!t) return
       let d: any = null
-      const id = config.tmdb.apiKey && t.tvdb_id ? (await tmdb(`/find/${t.tvdb_id}?external_source=tvdb_id`)).tv_results?.[0]?.id : null
-      if (id) d = await tmdb(`/tv/${id}?append_to_response=aggregate_credits,videos`)
+      // TMDB's show, by its TVDB id, else by its IMDb id (some shows on BTN carry only one of them, or a TVDB id TMDB lacks).
+      let id = config.tmdb.apiKey && t.tvdb_id ? (await tmdb(`/find/${t.tvdb_id}?external_source=tvdb_id`).catch(() => null))?.tv_results?.[0]?.id : null
+      if (!id && config.tmdb.apiKey && /^tt\d+$/.test(t.imdb_id ?? '')) id = (await tmdb(`/find/${t.imdb_id}?external_source=imdb_id`).catch(() => null))?.tv_results?.[0]?.id ?? null
+      // Videos with no language set are asked for too: many shows' only trailers carry none, and were never seen.
+      if (id) d = await tmdb(`/tv/${id}?append_to_response=aggregate_credits,videos&include_video_language=en,null`)
       const cast = (d?.aggregate_credits?.cast ?? []).slice(0, 12).map((c: any) => ({ name: String(c.name), role: String(c.roles?.[0]?.character ?? ''), photo: c.profile_path ? `${config.art.tmdbImages}/w185${c.profile_path}` : null }))
-      const vids = (d?.videos?.results ?? []).filter((v: any) => v.site === 'YouTube' && YT_ID.test(v.key))
+      const isClip = (v: any) => v.site === 'YouTube' && YT_ID.test(v.key) && (v.type === 'Trailer' || v.type === 'Teaser')
+      let vids = (d?.videos?.results ?? []).filter((v: any) => v.site === 'YouTube' && YT_ID.test(v.key))
+      // TMDB files many shows' trailers under a season rather than the show: the first season's (what a new viewer starts
+      // on) and then the latest one's are added when the show's own list is thin. Still found by the show's own id, so trusted.
+      if (id && vids.filter(isClip).length < 3) {
+        const seasons = [...new Set([1, Number(d?.number_of_seasons) || 0].filter((n) => n > 0))]
+        for (const n of seasons) {
+          const sv = await tmdb(`/tv/${id}/season/${n}/videos?include_video_language=en,null`).catch(() => null)
+          vids = [...vids, ...((sv?.results ?? []) as any[]).filter(isClip)]
+        }
+      }
       // Which show this is, to tell its trailer from another show's of the same name.
       // Whether a film goes by the same name, so a film's trailer is not taken for the series'.
       const sameName = words(bareName(t.series))
@@ -193,7 +208,7 @@ export function queueDetails(seriesId: number): Promise<void> {
       // YouTube's title for the video says it is this show's trailer. The first few that actually play are kept.
       const rank = (v: any) => (v.type === 'Trailer' ? 0 : 2) + (v.official ? 0 : 1)
       const own = db.prepare('SELECT MAX(youtube_trailer) AS u FROM releases WHERE series_id = ?').get(seriesId) as any
-      const trusted = new Set<string>([...vids].filter((v: any) => v.type === 'Trailer' || v.type === 'Teaser').sort((a: any, b: any) => rank(a) - rank(b)).map((v: any) => v.key as string))
+      const trusted = new Set<string>([...vids].filter(isClip).sort((a: any, b: any) => rank(a) - rank(b)).map((v: any) => v.key as string))
       const candidates: (string | null)[] = [...trusted, youtubeId(own?.u)]
       if (trusted.size < 3 && t.series) candidates.push(...await searchYoutube(t.series, facts).catch((e) => { console.warn(`[details] trailer search for series ${seriesId}: ${e.message}`); return [] as string[] }))
       const trailers: string[] = []
@@ -205,7 +220,7 @@ export function queueDetails(seriesId: number): Promise<void> {
         if (!trusted.has(id) && t.series && c.title && !trailerTitleFits(c.title, t.series, facts)) continue
         trailers.push(id)
       }
-      db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, v) VALUES (?,?,?,?,?,?,?,5)').run(seriesId, d?.overview || null, JSON.stringify(cast), trailers[0] ?? null, year, now(), JSON.stringify(trailers))
+      db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, v) VALUES (?,?,?,?,?,?,?,6)').run(seriesId, d?.overview || null, JSON.stringify(cast), trailers[0] ?? null, year, now(), JSON.stringify(trailers))
     } catch (e: any) { failedAt.set(seriesId, Date.now()); console.warn(`[details] series ${seriesId}: ${e.message}`) }
   })().finally(() => { pending.delete(seriesId) }) // always after the set below: a finally never runs synchronously
   pending.set(seriesId, p)
@@ -223,12 +238,29 @@ export const detailsPending = (seriesId: number) => pending.has(seriesId)
 const warmQueue: number[] = []
 const warmSeen = new Set<number>()
 let warming = false
-export function warmDetails(ids: number[]) {
-  for (const id of ids) if (Number.isInteger(id) && id > 0 && !warmSeen.has(id)) { warmSeen.add(id); warmQueue.push(id) }
+const warmAfter = new Map<number, (id: number) => void>()
+/** `after` (optional) is called with each show once it has been looked up, or at once for one already in hand -- the TV's
+    home screen uses it to have the top shows' trailers saved on the box before anyone holds one. */
+export function warmDetails(ids: number[], after?: (id: number) => void) {
+  for (const id of ids) {
+    if (!Number.isInteger(id) || id <= 0) continue
+    if (after) {
+      if (!warmSeen.has(id) || warmQueue.includes(id)) warmAfter.set(id, after)
+      else void (pending.get(id) ?? Promise.resolve()).then(() => after(id)).catch(() => {})
+    }
+    if (!warmSeen.has(id)) { warmSeen.add(id); warmQueue.push(id) }
+  }
   if (warmSeen.size > 5000) warmSeen.clear()
   if (warming) return
   warming = true
   void (async () => {
-    try { while (warmQueue.length) await queueDetails(warmQueue.shift()!).catch(() => {}) } finally { warming = false }
+    try {
+      while (warmQueue.length) {
+        const id = warmQueue.shift()!
+        await queueDetails(id).catch(() => {})
+        const then = warmAfter.get(id); warmAfter.delete(id)
+        try { then?.(id) } catch { /* a follow-up never stops the queue */ }
+      }
+    } finally { warming = false }
   })()
 }

@@ -44,6 +44,8 @@ import android.widget.Toast;
  */
 public class MainActivity extends Activity {
     private static final String PREFS = "flix", KEY_URL = "server";
+    /** The family's own Flix, filled in on the setup screen so the first launch is one press of Connect. */
+    private static final String DEFAULT_URL = "http://10.0.0.247:8096";
     private static final int BG = 0xFF090B0F;
 
     private FrameLayout root;
@@ -255,11 +257,12 @@ public class MainActivity extends Activity {
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         field.setImeOptions(EditorInfo.IME_ACTION_GO);
-        field.setHint("http://umbrel.local:8096");
+        field.setHint(DEFAULT_URL);
         field.setHintTextColor(0xFF6B7080);
         field.setTextColor(Color.WHITE);
         field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        field.setText(prefs().getString(KEY_URL, ""));
+        field.setText(prefs().getString(KEY_URL, DEFAULT_URL));
+        field.setSelection(field.getText().length());
         field.setBackground(rounded(0xFF1A1E27, 0xFF3A3F4B));
         field.setPadding(dp(16), dp(12), dp(16), dp(12));
         box.addView(field, new LinearLayout.LayoutParams(Math.min(dp(560), getResources().getDisplayMetrics().widthPixels - 2 * pad), ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -285,7 +288,7 @@ public class MainActivity extends Activity {
 
         Runnable connect = () -> {
             String url = normalize(field.getText().toString());
-            if (url == null) { field.setError("Enter an address like http://umbrel.local:8096"); return; }
+            if (url == null) { field.setError("Enter an address like " + DEFAULT_URL); return; }
             prefs().edit().putString(KEY_URL, url).apply();
             if (web != null) web.clearHistory();
             openFlix(url, null);

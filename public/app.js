@@ -1253,8 +1253,10 @@ const DIRECT_WAIT_MS = 35000
 const DIRECT_RETRY_MS = 5 * 60_000
 /** How long the card takes to open out to 16:9 in its row (the picture is shown once it has), and to close back. */
 const PREVIEW_GROW_MS = 460
-const PREVIEW_SHUT_MS = 320
-const PV_OPEN_EASE = 'cubic-bezier(.22,.8,.24,1)', PV_SHUT_EASE = 'cubic-bezier(.45,0,.25,1)'
+const PREVIEW_SHUT_MS = 440
+// Closing eases out like opening does (quick to answer, long gentle settle), so the card and the row glide back together
+// rather than gathering and snapping shut.
+const PV_OPEN_EASE = 'cubic-bezier(.22,.8,.24,1)', PV_SHUT_EASE = 'cubic-bezier(.3,.7,.2,1)'
 /** The trailer goes back to its start this close to its end, before YouTube can draw its replay mark or end screen over it. */
 const PREVIEW_END_TRIM_S = 1.2
 /** Puts away a trailer a hold opened, if there is one (Android's Back, see pageBack); true when it did. Set by tilePreviews. */
@@ -1363,7 +1365,8 @@ function tilePreviews() {
   /** Shows the box has been asked to get a trailer ready for (the TV only; see /api/trailer/:id/prep). */
   const prepped = new Set()
   /** How long the picture takes to go before the card snaps back: a beat, so the video is never seen squeezed. */
-  const PREVIEW_OUT_MS = 140
+  // A beat for the picture to settle back to the trailer's still before the card closes over it.
+  const PREVIEW_OUT_MS = 90
   const idOf = (t) => Number(t.dataset.s) || Number(/series\/(\d+)/.exec(t.getAttribute('href') || '')?.[1]) || 0
   /* The poster's own movement, on its `scale` (which adds to the transform a hover or the TV's highlight already gives it):
      it sinks in while held, pops when the hold completes, and lands with a little click when the trailer snaps shut. */
@@ -1424,10 +1427,12 @@ function tilePreviews() {
    * it fades away as the card opens and back as it closes, so the poster turns into the trailer's still rather than being
    * swapped for it. It wears the poster's own shadow and ring.
    */
-  const ghostOf = (t, poster, w, h) => {
+  const ghostOf = (t, poster, w, h, fresh = 1) => {
     let g = t._pvGhost
     if (!g) {
-      g = document.createElement('span'); g.className = 'pv-ghost'; g.setAttribute('aria-hidden', 'true')
+      // A new ghost starts where its fade starts from: seen fully when opening (it fades away), unseen when closing (it
+      // fades in). It used to start fully seen either way, so closing cut straight to the poster instead of dissolving.
+      g = document.createElement('span'); g.className = 'pv-ghost'; g.setAttribute('aria-hidden', 'true'); g.style.opacity = String(fresh)
       const img = $('img', poster), src = img && img.classList.contains('in') ? img.currentSrc || img.src : ''
       const bg = getComputedStyle(poster).backgroundImage
       g.style.backgroundImage = [src ? `url("${String(src).replace(/"/g, '%22')}")` : '', bg && bg !== 'none' ? bg : ''].filter(Boolean).join(', ')
@@ -1513,10 +1518,12 @@ function tilePreviews() {
     }, PREVIEW_SHUT_MS, PV_SHUT_EASE)
     const w0 = poster.offsetWidth, h0 = poster.offsetHeight
     if (st?.isConnected) pvWindow(st, hidden, Math.max(0, w - w0), PREVIEW_SHUT_MS, PV_SHUT_EASE)
-    const ghost = ghostOf(t, poster, w0, h0)
-    pvFade(ghost, 1, PREVIEW_SHUT_MS * 0.8, 'cubic-bezier(.4,0,.6,1)')
+    const ghost = ghostOf(t, poster, w0, h0, 0)
+    // The poster dissolves back in over the first two thirds of the close, so it is whole by the time the row settles; the
+    // ring round the wide card hands over to the poster's own as it does.
+    pvFade(ghost, 1, PREVIEW_SHUT_MS * 0.65, 'cubic-bezier(.33,0,.2,1)', PREVIEW_SHUT_MS * 0.05)
     const ring = $('.pv-ring', poster)
-    pvFade(ring, 0, PREVIEW_SHUT_MS * 0.45, 'ease-in')
+    pvFade(ring, 0, PREVIEW_SHUT_MS * 0.5, 'ease-out')
     const mine = t._pvStep = {}
     pvAfter(st?._pvWin?.[0] ?? ghost._pvFade, PREVIEW_SHUT_MS + 30, () => {
       if (st) { st.style.visibility = 'hidden'; st._pvTearDown?.() }
