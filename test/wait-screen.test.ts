@@ -71,7 +71,11 @@ before(async () => {
       if (p === '/api/device-token') return json({ token: 'stub' })
       if (p === '/api/home') return json({ sections: [], myList: [], ready: [], picked: [], because: null, hero: null, listIds: [] })
       if (p === '/api/continue' || p === '/api/leaving') return json({ items: [] })
-      if (p === '/api/watch') return json(watch)
+      if (p === '/api/watch') {
+        if (watch.noRoom) { res.writeHead(507, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'No room', space: true, need: 2e9 })); return }
+        return json(watch)
+      }
+      if (p === '/api/space/advice') return json({ space: { total: 1e12, free: 1e9, floor: 5e10, room: 0 }, shows: [], canFree: true })
       if (p === '/api/series/5/facts') return json(facts)
       if (p === '/api/meanwhile') return json({ item: { seriesId: 6, series: 'Other Show', season: 1, label: 'S01E02', title: 'Two', left: 0 } })
       if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: [] })
@@ -269,3 +273,32 @@ test('a proxy timing out the opening of a file still arriving is waited out, nev
     assert.equal(await page.evaluate(() => document.querySelector('#wait')?.classList.contains('gone')), true, 'the episode plays')
   } finally { infoFails = 0; await page.close() }
 })
+
+test('no room for the episode: "Whoa there, tiger!" comes up over the player, fullscreen or not, not behind it', { skip }, async () => {
+  watch = { noRoom: true }
+  const page = await browser!.newPage({ viewport: { width: 1000, height: 445 } })
+  try {
+    await page.clock.install()
+    await page.addInitScript({ content: MEDIA })
+    await page.addInitScript({ content: AUDIO })
+    // A phone's player is fullscreen from the moment it opens (headless Chromium can't be, so the page is told it is).
+    await page.addInitScript({ content: `Object.defineProperty(Document.prototype, 'fullscreenElement', { configurable: true, get() { return document.getElementById('pl') } })` })
+    await page.goto(`${base}/`)
+    await page.clock.runFor(500)
+    await page.waitForFunction(() => !!document.getElementById('av'), null, { timeout: 15_000 })
+    await page.evaluate(`location.hash = '#/play/5/1/S01E01'`)
+    await page.clock.runFor(500)
+    await page.waitForSelector('#pl', { timeout: 15_000 })
+    await run(page, 4000)
+    await page.waitForSelector('.space-box', { timeout: 10_000 })
+    const r = await page.evaluate(`(() => {
+      const box = document.querySelector('.space-box'), b = box.getBoundingClientRect()
+      const top = document.elementFromPoint(b.left + b.width / 2, b.top + 20)
+      return { title: document.getElementById('spt')?.textContent, inPlayer: !!box.closest('#pl'), onTop: !!top && box.contains(top) }
+    })()`) as { title: string, inPlayer: boolean, onTop: boolean }
+    assert.equal(r.title, 'Whoa there, tiger!')
+    assert.equal(r.inPlayer, true, 'it is inside the fullscreen player, the only thing a fullscreen page shows')
+    assert.equal(r.onTop, true, 'nothing of the player is drawn over it')
+  } finally { watch = {}; await page.close() }
+})
+

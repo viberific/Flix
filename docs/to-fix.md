@@ -46,6 +46,10 @@ real devices.
 - [ ] **"Whoa there, tiger!" over the logo**: with the disk nearly full, play an episode of a season pack Flix already
       holds (or an episode trimmed after watching, or anything the engine stopped when the disk filled). The notice should
       come up over the Flix opening within a second or two, instead of the logo sitting there while nothing downloads.
+      (2026-12-14: on a phone it did come up, but behind the fullscreen player, so it was only seen after going back. It
+      is now added inside the fullscreen player. Check it on a phone held on its side.)
+- [ ] **First-download screen on a phone on its side**: the trailer's window, the bar and the title on the left, the facts
+      over "Watch this while you wait" on the right, the pair centred under the logo and clear of it and the side buttons.
 
 ## Smoothness pass of 0.3.190 (check on the Sony Bravia and a phone)
 

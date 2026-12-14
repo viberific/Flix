@@ -627,7 +627,9 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
       <div class="sp-meter" id="spm"></div>
       <div class="sp-list" id="spl"><div class="dl-load">Looking for what can go…</div></div>
       <div class="row-form"><button type="button" class="btn" id="pc">Not now</button><button type="button" class="btn primary" id="pok" disabled>${interrupt ? 'Get the next episode' : auto ? 'Try again' : 'Download it'}</button></div></div>`
-    document.body.appendChild(m)
+    // Into the fullscreen player when there is one: added to the page under it, it sat out of sight behind the opening's
+    // streaks, and only showed once the player was left.
+    ;(document.fullscreenElement || document.body).appendChild(m)
     const end = (v) => { m.remove(); done(v) }
     $('#pc', m).onclick = () => end(false)
     $('#pok', m).onclick = () => end(true)
@@ -679,7 +681,7 @@ function askConfirm({ title, body, confirm }) {
     const m = document.createElement('div'); m.className = 'pin-modal'
     m.innerHTML = `<div class="pin-box confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="cft"><b id="cft">${esc(title)}</b><div class="confirm-body">${body}</div>
       <div class="row-form"><button type="button" class="btn" id="pc">Cancel</button><button type="button" class="btn danger" id="pok">${esc(confirm)}</button></div></div>`
-    document.body.appendChild(m)
+    ;(document.fullscreenElement || document.body).appendChild(m)
     const end = (v) => { m.remove(); done(v) }
     $('#pc', m).onclick = () => end(false)
     $('#pok', m).onclick = () => end(true)
