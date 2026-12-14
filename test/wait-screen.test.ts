@@ -98,7 +98,11 @@ before(async () => {
         if (infoFails > 0) { infoFails--; res.writeHead(524, { 'content-type': 'text/html' }); res.end('<html>A timeout occurred</html>'); return }
         return json(INFO)
       }
-      if (/^\/api\/stream\/\d+\/\d+\/status$/.test(p)) return json(status)
+      // A real download: the file's own progress grows a little with every answer (the player waits to see bytes arriving).
+      if (/^\/api\/stream\/\d+\/\d+\/status$/.test(p)) {
+        if (status.state === 'downloading' && !status.still && typeof status.fileProgress === 'number' && status.fileProgress < 1) status = { ...status, fileProgress: Math.min(0.998, (status.fileProgress as number) + 0.0005) }
+        return json(status)
+      }
       return json({})
     }
     const files: Record<string, [string, string]> = {
@@ -206,6 +210,22 @@ test('an episode on the box never gets the download screen, even while the engin
     const s = await screen(page)
     assert.equal(s.intro, true, 'the Flix logo is still up')
     assert.equal(s.first || s.bar, false, 'no download screen')
+  } finally { await page.close() }
+})
+
+test('the engine saying "downloading" while nothing of the file arrives keeps the logo, not the download screen', { skip }, async () => {
+  // The server could not confirm the file was whole (firstTime), and the engine reports the torrent as fetching (re-adding
+  // it, or busy with other files), but this file's progress never moves: the server is only slow to open it.
+  watch = { torrentId: 9013, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.4, dlspeed: 3e6, seeds: 9, peers: 2, size: 1e9, state: 'stalledDL', still: true }
+  const page = await open()
+  try {
+    await run(page, 20_000)
+    assert.equal((await screen(page)).first, false, 'no download screen while nothing of the file arrives')
+    // Bytes of it start arriving: now it is a download.
+    status = { ...status, state: 'downloading', still: false }
+    await run(page, 4000)
+    assert.equal((await screen(page)).first, true, 'the download screen, once the file is seen growing')
   } finally { await page.close() }
 })
 
@@ -386,7 +406,7 @@ test('"Whoa there, tiger!": removing enough closes it by itself and the episode 
     await page.waitForSelector('.sp-ready', { timeout: 10_000 })
     await run(page, 1500)
     assert.equal(await page.evaluate("!!document.querySelector('.space-box')"), false, 'it closed by itself once there was room')
-    await run(page, 4000)
+    for (let i = 0; i < 12 && !(await page.evaluate("!!document.querySelector('#wait.first')")); i++) await run(page, 1000)
     assert.equal(await page.evaluate("!!document.querySelector('#wait.first')"), true, 'and the episode went ahead: its download screen is up')
   } finally { watch = {}; freed = false; await page.close() }
 })

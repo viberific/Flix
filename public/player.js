@@ -1704,6 +1704,7 @@ export function playView(seriesId, season, label) {
     // (checking*), reading it back in (checkingResumeData), moving it, stopped -- is an episode that is already here.
     const FETCHING = /^(downloading|forcedDL|metaDL|forcedMetaDL|stalledDL|queuedDL)$/
     let rate = 0, barAt = 0 // the download speed, smoothed; how far the bar has got (it never goes back)
+    let fetchSeenAt = null, fetchSeenFrac = 0 // when the engine first said it was fetching this file, and how much was here then
     /**
      * How much of the file has to be here before the episode can start and play to the end without catching up with the
      * download. The engine fetches in order, so that is 1 - speed / bitrate, the bitrate being the file's size over how long
@@ -1736,9 +1737,17 @@ export function playView(seriesId, season, label) {
       // A first download only gets it once the engine is really fetching the file, three answers in a row (three seconds):
       // the server says "first time" whenever it could not confirm the file was whole at that moment (the engine slow to
       // answer, or re-checking a finished file), and the engine can report a finished file below 100% while it re-checks it.
+      // And only once bytes of THIS file are seen arriving: its own progress has to grow. The engine says "downloading"
+      // (stalledDL, metaDL, queuedDL...) about a torrent it is re-adding, re-reading or busy with other files of, and the
+      // download screen came up over an episode that was already here while the server was only slow to open it (Brian:
+      // "it's STILL showing the download screen sometimes when it's just fetching a show"). A real download that cannot
+      // get going (nobody sharing it yet) gets the screen after half a minute all the same, to say so.
       if (!fetching) {
-        if (!play?.firstTime || !FETCHING.test(s.state ?? '')) { shortSeen = 0; return }
-        if (++shortSeen < 3) return
+        if (!play?.firstTime || !FETCHING.test(s.state ?? '')) { shortSeen = 0; fetchSeenAt = null; return }
+        if (fetchSeenAt == null) { fetchSeenAt = Date.now(); fetchSeenFrac = frac }
+        const grew = frac > fetchSeenFrac + 0.0002
+        if (!grew && Date.now() - fetchSeenAt < 30_000) return
+        if (!grew && ++shortSeen < 3) return
       }
       fetching = true
       // How long until it can start: the rest of the way to that point, at the smoothed speed.
