@@ -131,7 +131,9 @@ async function apiFetch(path, body, method, timeoutMs) {
   const ctype = res.headers.get('content-type') || ''
   if (!ctype.includes('json')) {
     if (res.ok || res.redirected) throw gated(GATE_MSG)
-    throw new Error(`Flix answered ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`)
+    // A proxy in front of Flix (Cloudflare's 524 when an answer takes over 100 s) answers with a page of its own: the status
+    // is kept, so a caller can tell "the server is slow" from "the server said no".
+    throw Object.assign(new Error(`Flix answered ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`), { status: res.status, gateway: res.status >= 502 })
   }
   const data = await res.json().catch(() => ({}))
   const took = Date.now() - apiT0
