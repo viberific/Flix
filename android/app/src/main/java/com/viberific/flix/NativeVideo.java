@@ -62,6 +62,8 @@ final class NativeVideo {
     private int videoW, videoH;
     private int seekAsked, seekArrived, seekDone;
     private String error;
+    /** The app is out of sight (Activity.onStop to onStart): nothing may start playing until it is back. */
+    private boolean hidden;
 
     NativeVideo(Activity act, FrameLayout root, View stage, WebView web, int bg, boolean tv) {
         this.act = act; this.root = root; this.stage = stage; this.web = web; this.bg = bg; this.tv = tv;
@@ -99,7 +101,8 @@ final class NativeVideo {
     }
 
     @JavascriptInterface public void load(String url, double startSec, boolean play) { main.post(() -> doLoad(url, startSec, play)); }
-    @JavascriptInterface public void play() { main.post(() -> { if (player != null) { player.play(); send(); } }); }
+    /** Not while the app is out of sight: the page keeps running there, and its retries and reopenings asked to play. */
+    @JavascriptInterface public void play() { main.post(() -> { if (player != null) { if (!hidden) player.play(); send(); } }); }
     @JavascriptInterface public void pause() { main.post(() -> { if (player != null) { player.pause(); send(); } }); }
     @JavascriptInterface public void seek(double sec, int id) {
         main.post(() -> {
@@ -114,6 +117,15 @@ final class NativeVideo {
     // ---- the activity ---------------------------------------------------------------------------------------------------
 
     void onPause() { if (player != null) { player.pause(); send(); } }
+
+    /**
+     * The app is out of sight: Home, another app, Back out of Flix, the screen off. The player is paused and stays paused
+     * until the app is back -- a play() or a reopening the page asks for meanwhile is not followed -- so an episode is
+     * never heard from an app nobody can see. Back in the app the viewer presses play.
+     */
+    void onStop() { hidden = true; onPause(); }
+
+    void onStart() { hidden = false; }
 
     void release() {
         main.removeCallbacks(pump);
@@ -172,7 +184,7 @@ final class NativeVideo {
             }
         });
         player.setMediaItem(MediaItem.fromUri(media), Math.max(0, Math.round(startSec * 1000)));
-        player.setPlayWhenReady(play);
+        player.setPlayWhenReady(play && !hidden);
         player.prepare();
         main.post(pump);
     }

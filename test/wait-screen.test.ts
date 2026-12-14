@@ -215,3 +215,36 @@ test("with nothing known about the show, the facts card holds the episode's summ
     assert.equal(await page.evaluate(() => document.querySelector('#wait')!.classList.contains('nofacts')), false)
   } finally { facts = kept; await page.close() }
 })
+
+test('the opening keeps its work off the main thread, and leaves nothing running once the player closes', { skip }, async () => {
+  const page = await open()
+  try {
+    const state = await page.evaluate(() => {
+      const streaks = [...document.querySelectorAll('#pintro .pi-fx i')] as HTMLElement[]
+      const anims = streaks.flatMap((el) => el.getAnimations())
+      ;(window as any).__warp = anims
+      const mark = [...document.querySelectorAll('#wait > .mark, #wait > .mark *')].flatMap((el) => el.getAnimations())
+      return {
+        streaks: streaks.length,
+        // Web Animations, not the stylesheet's looping piWarp (a CSS animation reports every loop to the page).
+        waapi: anims.filter((a) => a.constructor.name === 'Animation').length,
+        cssOff: streaks.every((el) => el.style.animation === 'none' || el.style.animationName === 'none'),
+        intro: document.getElementById('wait')!.classList.contains('intro'),
+        // Hidden under the opening, the wait screen's logo is laid out but its animations wait, paused.
+        markRunning: mark.filter((a) => a.playState === 'running').map((a) => (a as any).animationName),
+        markPaused: mark.filter((a) => a.playState === 'paused').length,
+      }
+    })
+    assert.ok(state.streaks > 0, 'the opening has its streaks')
+    assert.equal(state.waapi, state.streaks, 'every streak is a Web Animation')
+    assert.ok(state.cssOff, "the stylesheet's piWarp is off on them")
+    assert.ok(state.intro, 'still the opening')
+    assert.deepEqual(state.markRunning, [], 'nothing of the hidden logo runs under the opening')
+    assert.ok(state.markPaused > 0, "the hidden logo's animations are there, paused")
+    // Leaving the player: an animation outlives its element, so the streaks must have been cancelled, not just taken off the page.
+    await page.evaluate(() => { location.hash = '#/' })
+    await page.clock.runFor(1500)
+    const left = await page.evaluate(() => ((window as any).__warp as Animation[]).filter((a) => a.playState !== 'idle').length)
+    assert.equal(left, 0, 'every streak was cancelled')
+  } finally { await page.close() }
+})

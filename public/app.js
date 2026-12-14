@@ -390,7 +390,17 @@ const CAN_PLAY = (() => {
 
 function closeMenu(m) { if (!m || m.classList.contains('out')) return; m.classList.add('out'); setTimeout(() => m.remove(), 150) }
 addEventListener('click', () => { for (const m of document.querySelectorAll('.menu:not(.out)')) closeMenu(m) })
-addEventListener('scroll', () => top.classList.toggle('solid', scrollY > 30), { passive: true })
+// The bar turns solid once the page has scrolled past its first 30px. Asked of an IntersectionObserver watching a 30px mark at
+// the top of the document, not by reading scrollY on every scroll event: that read has the browser bring the page's layout up
+// to date there and then, mid-scroll, which is the work the frame was about to do anyway, done twice.
+;(() => {
+  if (!('IntersectionObserver' in window)) { addEventListener('scroll', () => top.classList.toggle('solid', scrollY > 30), { passive: true }); return }
+  const mark = document.createElement('div')
+  mark.setAttribute('aria-hidden', 'true')
+  mark.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:31px;pointer-events:none;visibility:hidden'
+  document.body.prepend(mark)
+  new IntersectionObserver(([e]) => top.classList.toggle('solid', !e.isIntersecting)).observe(mark)
+})()
 // "/" goes to the search field from anywhere outside the player, the way most sites do.
 addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.target.isContentEditable) return
@@ -787,16 +797,25 @@ function queueHtml(st) {
 }
 function wireRows(root) {
   const io = 'IntersectionObserver' in window && !rmq.matches ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) } }), { rootMargin: '0px 0px -8% 0px' }) : null
-  root.querySelectorAll('.rowwrap').forEach((w) => {
+  // Every row is measured before any of them is changed. Measuring a row straight after changing the one before it made the
+  // browser lay the whole page out again for each row -- twice a row, twenty-odd rows, on the press that draws Home: a quarter
+  // to half a second on a television or a phone, every time Home was drawn.
+  const rows = [...root.querySelectorAll('.rowwrap')].map((w) => {
     const sc = $('.row-scroll', w), l = $('.arrow.l', w), r = $('.arrow.r', w)
     l.onclick = () => sc.scrollBy({ left: -sc.clientWidth * 0.85, behavior: smooth() })
     r.onclick = () => sc.scrollBy({ left: sc.clientWidth * 0.85, behavior: smooth() })
-    const edges = () => { const end = sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 8; l.classList.toggle('off', sc.scrollLeft < 8); r.classList.toggle('off', end); w.classList.toggle('more', !end) }
+    const measure = () => ({ start: sc.scrollLeft < 8, end: sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 8 })
+    const apply = ({ start, end }) => { l.classList.toggle('off', start); r.classList.toggle('off', end); w.classList.toggle('more', !end) }
     // Once a frame at most: a swipe fires scroll far more often than that, and each call reads the row's layout.
     let queued = false
-    sc.addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; edges() }) } }, { passive: true }); edges()
+    sc.addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; apply(measure()) }) } }, { passive: true })
+    return { w, measure, apply }
+  })
+  const seen = rows.map(({ w, measure }) => ({ ...measure(), top: w.getBoundingClientRect().top }))
+  rows.forEach(({ w, apply }, i) => {
+    apply(seen[i])
     // Rows already on screen use the normal rise; rows further down cascade in when scrolled to.
-    if (io && w.getBoundingClientRect().top > innerHeight * 0.9) { w.classList.add('reveal'); io.observe(w); const h = w.previousElementSibling; if (h?.matches('h2.sec')) { h.classList.add('rv'); io.observe(h) } }
+    if (io && seen[i].top > innerHeight * 0.9) { w.classList.add('reveal'); io.observe(w); const h = w.previousElementSibling; if (h?.matches('h2.sec')) { h.classList.add('rv'); io.observe(h) } }
   })
   root.querySelectorAll('.tile[data-s]').forEach((b) => b.onclick = () => go(`#/play/${b.dataset.s}/${b.dataset.season || 'x'}/${encodeURIComponent(b.dataset.label)}`))
 }
@@ -874,7 +893,7 @@ async function homeView(q, local = false) {
     if (!q && featured) {
       const s = featured
       html += `<section class="hero"><div class="bd" id="hbd"></div><div class="hero-in pad"><div class="eyebrow rise">Featured</div>
-        <h1 class="rise" style="--i:1">${esc(s.name)}</h1><div class="hmeta rise" id="hmeta" style="--i:2"></div><p class="hov rise" id="hov" style="--i:2"></p>
+        <h1 class="rise" style="--i:1">${esc(s.name)}</h1><div class="hmeta rise" id="hmeta" style="--i:2"></div><p class="hov rise wait" id="hov" style="--i:2"></p>
         <div class="actions rise" style="--i:3"><a class="btn primary" id="hwatch" href="#/series/${s.id}">${I.play} <span>Watch now</span></a>
         ${isTv ? '' : `<a class="btn" href="#/series/${s.id}">${I.info} Details</a>`}</div></div></section>`
     } else html += '<div class="page-top"></div>'
@@ -957,10 +976,10 @@ async function homeView(q, local = false) {
       if (!$('#hwatch')) return
       const bits = [sd.rating && sd.rating !== 'Unrated' ? `<span class="chip">${esc(sd.rating)}</span>` : '', sd.score ? `<span class="star">★ ${esc(sd.score.toFixed(1))}</span>` : '', sd.year ? `<span>${sd.year}</span>` : '', sd.genres?.length ? `<span>${esc(sd.genres.slice(0, 3).join(' · '))}</span>` : '']
       $('#hmeta').innerHTML = bits.filter(Boolean).join('')
-      $('#hov').textContent = sd.overview || ''
+      $('#hov').textContent = sd.overview || ''; $('#hov').classList.remove('wait')
       const { resume, hero: ep } = nextEpisode(episodes, current)
       if (ep) { const w = $('#hwatch'); w.href = playHref(hs.id, ep); $('span', w).textContent = `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` }
-    }).catch(() => {})
+    }).catch(() => { $('#hov')?.classList.remove('wait') })
   }, { key })
 }
 

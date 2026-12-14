@@ -1945,6 +1945,10 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
 .hero .hmeta .chip { color: var(--fg); }
 .hero .hov { max-width: 56ch; margin: 0 0 22px; color: color-mix(in srgb, var(--fg) 78%, transparent); font-size: 16px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .hero .hov:empty { margin-bottom: 14px; }
+/* While the show's summary is on its way the two lines it will take are already kept for it: the billboard is laid out from
+   the bottom, so a summary arriving after the first paint pushed the title and the buttons up by its height on every visit. */
+.hero .hov.wait:empty { min-height: calc(2 * 1.45em); margin-bottom: 22px; }
+@media (max-width: 640px) { .hero .hov.wait:empty { margin-bottom: 18px; } }
 @media (max-width: 640px) { .hero .hmeta { font-size: 13.5px; } .hero .hov { font-size: 14.5px; margin-bottom: 18px; } }
 
 /* Leaving soon: the answer buttons sit beside the show they are about, not across the page from it. */
@@ -2217,6 +2221,18 @@ html.tv .p-intro.morph .pi-fx i { animation-play-state: paused; }
 @keyframes markFloatB { 0%, 100% { transform: none; } 50% { transform: translateY(-5px); } }
 .p-intro.landed .pi-logo { opacity: 0 !important; transition: opacity .3s ease .05s; }
 .mark.from-intro { animation: piFade .45s ease both; }
+/* Under the opening the wait screen's logo is laid out (the glide measures where it sits) but hidden, and a browser cannot
+   hand the animations of something invisible to the graphics chip: its entrance, its glow and its float ran on the main
+   thread every frame for as long as the opening lasted -- most of what a television spent on the whole opening, beside the
+   episode's decoder starting. They wait, paused, until it is uncovered. */
+.p-wait.intro > .mark, .p-wait.intro > .mark *, .p-wait.intro > .mark *::before, .p-wait.intro > .mark *::after,
+.p-wait.handing > .mark, .p-wait.handing > .mark *, .p-wait.handing > .mark *::before, .p-wait.handing > .mark *::after { animation-play-state: paused; }
+/* Taking over from the opening's logo, it is already settled -- as it was when its entrance used to run unseen underneath:
+   no second arrival, no ripples, the glow breathing. (The aura's rule stands aside once the screen goes, for markAuraOff.) */
+.p-wait .mark.from-intro svg { animation: none; opacity: 1; transform: none; filter: none; }
+.p-wait .mark.from-intro svg g { animation: none; opacity: 1; }
+.p-wait .mark.from-intro .ripple { animation: none; }
+.p-wait:not(.gone) .mark.from-intro .aura { animation: auraBreath 6s ease-in-out infinite; opacity: 1; }
 /* The picture is ready. The rays and the glow fade first, and the black stays. Then the logo clears -- its glass and its
    mark fade -- leaving a window of its exact shape cut in the black with the show playing in it, and that window flies at
    the camera, tilting to the side, until the black has gone past the edges. The black is now the window's own surround

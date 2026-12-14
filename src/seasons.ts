@@ -1,4 +1,6 @@
 import { db } from './db.ts'
+import { convertCost } from './pick.ts'
+import { copyOnly } from './settings.ts'
 
 /**
  * Which seasons of a show may be listed.
@@ -7,42 +9,67 @@ import { db } from './db.ts'
  * - After that only the next sequential season can follow: the first season that is missing or incomplete ends the list,
  *   so a show with seasons 1 and 3 shows season 1 only.
  * - A season is complete when it has a season pack (a pack is the whole season by definition), or when single episodes
- *   run from E01 to its last episode with nothing missing. A living pack always wins (a dead one gives way to whole singles): seasons are downloaded whole, and single
- *   episodes are only the fallback for a season that has no pack. Singles count when they reach the season's known length
+ *   run from E01 to its last episode with nothing missing. Singles count when they reach the season's known length
  *   (`expected`, from TMDB/TVmaze): "just E01" is not a whole season. When the length is not known they count when they
  *   run unbroken from E01.
+ * - Single episodes are preferred over a pack: a whole season of living, playable singles is played from them even when a
+ *   pack is alive too, because one episode is fetched at a time instead of a season's worth of disk. The pack carries the
+ *   season only when the singles do not cover it -- or when we already hold the pack, so nothing is downloaded twice.
+ * - The newest season may be partial: one still airing (or still being uploaded) that has only single episodes, unbroken
+ *   from E01, is listed with the episodes there are, and ends the list. Season 1 is never listed partial.
  */
 export interface SeasonRow { season: number | null; episode: number | null; episode_end?: number | null; is_pack: number | boolean
   /** Whether somebody is seeding it, or we hold it. Left out = alive. */
-  alive?: boolean }
+  alive?: boolean
+  /** A pack: whether we already hold it on disk. Left out = no. */
+  held?: boolean
+  /** A single: whether it could be played as the season's source (not 4K, and needing no conversion in copy-only mode).
+   *  Left out = yes. */
+  playable?: boolean }
 export type SeasonSource = 'episodes' | 'pack'
 
 export function visibleSeasons(rows: SeasonRow[], expected?: Map<number, number>): Map<number, SeasonSource> {
   const covered = new Map<number, Set<number>>()
+  /** Episodes covered by singles that can actually be fetched and played: what beats a living pack. */
+  const good = new Map<number, Set<number>>()
   const packs = new Set<number>()
   const livePacks = new Set<number>()
+  const heldPacks = new Set<number>()
   for (const r of rows) {
     if (r.season === null || r.season < 1) continue // specials and unnumbered releases never count
-    if (r.is_pack) { packs.add(r.season); if (r.alive !== false) livePacks.add(r.season); continue }
+    if (r.is_pack) {
+      packs.add(r.season)
+      if (r.alive !== false) livePacks.add(r.season)
+      if (r.held) heldPacks.add(r.season)
+      continue
+    }
     if (r.episode === null) continue // date-named releases carry no episode number, so completeness can't be judged
-    const set = covered.get(r.season) ?? covered.set(r.season, new Set()).get(r.season)!
-    for (let e = r.episode; e <= Math.max(r.episode, r.episode_end ?? r.episode); e++) set.add(e)
+    const sets = [covered.get(r.season) ?? covered.set(r.season, new Set()).get(r.season)!]
+    if (r.alive !== false && r.playable !== false) sets.push(good.get(r.season) ?? good.set(r.season, new Set()).get(r.season)!)
+    for (const set of sets) for (let e = r.episode; e <= Math.max(r.episode, r.episode_end ?? r.episode); e++) set.add(e)
+  }
+  /**
+   * Unbroken from E01: 'whole' when it also reaches the season's known length, 'partial' when it falls short of it. With
+   * the length unknown, the playable singles still have to reach the last episode any single names, or a dead E02 would
+   * leave a living E01 looking like a whole season.
+   */
+  const run = (n: number, eps?: Set<number>): 'whole' | 'partial' | null => {
+    if (!eps?.size) return null
+    const last = Math.max(...eps)
+    for (let e = 1; e <= last; e++) if (!eps.has(e)) return null
+    const want = expected?.get(n) ?? Math.max(...covered.get(n)!)
+    return last < want ? 'partial' : 'whole'
   }
   const out = new Map<number, SeasonSource>()
   for (let n = 1; ; n++) {
-    const eps = covered.get(n)
-    let whole = false
-    if (eps?.size) {
-      const last = Math.max(...eps)
-      whole = true
-      for (let e = 1; e <= last; e++) if (!eps.has(e)) { whole = false; break }
-      const want = expected?.get(n)
-      if (whole && want !== undefined) whole = last >= want
-    }
+    const all = run(n, covered.get(n))
+    if (heldPacks.has(n)) out.set(n, 'pack') // already on disk: playing it costs nothing, singles would fetch it again
+    else if (run(n, good.get(n)) === 'whole') out.set(n, 'episodes')
+    else if (livePacks.has(n)) out.set(n, 'pack')
     // A dead pack (nobody seeding, nothing on disk) gives way to whole single episodes; with no such singles it stays listed.
-    if (livePacks.has(n)) out.set(n, 'pack')
-    else if (whole) out.set(n, 'episodes')
+    else if (all === 'whole') out.set(n, 'episodes')
     else if (packs.has(n)) out.set(n, 'pack')
+    else if (n > 1 && run(n, good.get(n)) === 'partial') { out.set(n, 'episodes'); break } // the newest season, still arriving
     else break
   }
   return out
@@ -106,6 +133,14 @@ export function isAnime(genres: string[], lang?: string | null): boolean {
   const g = genres.map((x) => String(x).trim().toLowerCase())
   return g.includes('anime') || (/^(ja|japanese)$/i.test((lang ?? '').trim()) && g.includes('animation'))
 }
+/** A release row as visibleSeasons reads it. Playable follows pickRelease: 4K is never chosen while anything else is
+ *  alive, and in copy-only mode a release that would need its picture converted is never chosen at all. */
+function seasonRow(r: any): SeasonRow {
+  const cost = convertCost(r)
+  return { season: r.season, episode: r.episode, episode_end: r.episode_end, is_pack: r.is_pack, alive: !!r.alive, held: !!r.held,
+    playable: copyOnly() ? cost === 0 : cost < 2 }
+}
+
 /** A WHERE clause keeping only these ids (one `?` each), or none at all when no ids are given. */
 const whereIn = (col: string, ids: number[] | null) => ids ? ` WHERE ${col} IN (${ids.map(() => '?').join(',')})` : ''
 
@@ -146,10 +181,12 @@ export function listable(): Map<number, Map<number, SeasonSource>> {
   // The same rule as isAlive() in pick.ts: a release BTN no longer serves (dead_at) is not alive however many seeders its
   // stale listing still shows, or a dead pack would keep a season on it and lock every episode that whole singles could play.
   for (const r of db.prepare(`SELECT series_id, season, episode, episode_end, is_pack,
-        ((dead_at IS NULL AND COALESCE(seeders, 0) > 0) OR EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active')) AS alive FROM releases
+        codec, resolution,
+        ((dead_at IS NULL AND COALESCE(seeders, 0) > 0) OR EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active')) AS alive,
+        EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active') AS held FROM releases
       WHERE series_id IN (SELECT series_id FROM series_sync)${ids ? ` AND series_id IN (${ids.map(() => '?').join(',')})` : ''}`).all(...(ids ?? [])) as any[]) {
     const l = by.get(r.series_id) ?? by.set(r.series_id, []).get(r.series_id)!
-    l.push({ ...r, alive: !!r.alive })
+    l.push(seasonRow(r))
   }
   const facts = netFacts(ids)
   let genres: Map<number, string[]> | null = null // read only if a non-English show turns up
@@ -180,10 +217,12 @@ function patchListable(last: Map<number, Map<number, SeasonSource>>, ids: number
   const marks = list.map(() => '?').join(',')
   const by = new Map<number, SeasonRow[]>()
   for (const r of db.prepare(`SELECT series_id, season, episode, episode_end, is_pack,
-        ((dead_at IS NULL AND COALESCE(seeders, 0) > 0) OR EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active')) AS alive FROM releases
+        codec, resolution,
+        ((dead_at IS NULL AND COALESCE(seeders, 0) > 0) OR EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active')) AS alive,
+        EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active') AS held FROM releases
       WHERE series_id IN (SELECT series_id FROM series_sync) AND series_id IN (${marks})`).all(...list) as any[]) {
     const l = by.get(r.series_id) ?? by.set(r.series_id, []).get(r.series_id)!
-    l.push({ ...r, alive: !!r.alive })
+    l.push(seasonRow(r))
   }
   const facts = netFacts(list)
   let genres: Map<number, string[]> | null = null // read only if a non-English show turns up

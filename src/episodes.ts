@@ -49,7 +49,8 @@ export function episodeOfFile(userId: number, torrentId: number, fileIndex: numb
 
 /**
  * One entry per episode, best source chosen automatically, for the seasons that may be listed (see seasons.ts):
- * individual episode releases when the season has them all, otherwise the season pack expanded into its episodes.
+ * individual episode releases whenever they can carry the season (all of it, or the newest season as far as it has
+ * arrived), otherwise the season pack expanded into its episodes.
  * Call ensurePackFiles() first so packs can be expanded.
  */
 /** `avoid` lists sources that did not work for this viewer; the next-best release is used instead. */
