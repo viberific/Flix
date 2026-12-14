@@ -48,8 +48,9 @@ real devices.
       come up over the Flix opening within a second or two, instead of the logo sitting there while nothing downloads.
       (2026-12-14: on a phone it did come up, but behind the fullscreen player, so it was only seen after going back. It
       is now added inside the fullscreen player. Check it on a phone held on its side.)
-- [ ] **First-download screen on a phone on its side**: the trailer's window, the bar and the title on the left, the facts
-      over "Watch this while you wait" on the right, the pair centred under the logo and clear of it and the side buttons.
+- [ ] **First-download screen wider than tall (TV, computer, phone on its side)**: the trailer's window, the bar and the
+      title on the left, the facts over "Watch this while you wait" on the right; the logo's whole glow showing above them,
+      the group centred and clear of the side buttons; the facts in whole lines ending in "…", never over "Wikipedia".
 
 ## Smoothness pass of 0.3.190 (check on the Sony Bravia and a phone)
 

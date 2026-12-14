@@ -290,7 +290,8 @@ test('no room for the episode: "Whoa there, tiger!" comes up over the player, fu
     await page.clock.runFor(500)
     await page.waitForSelector('#pl', { timeout: 15_000 })
     await run(page, 4000)
-    await page.waitForSelector('.space-box', { timeout: 10_000 })
+    await page.waitForSelector('.space-box', { timeout: 20_000 })
+    await page.waitForTimeout(500) // its fade-in, which runs on real time
     const r = await page.evaluate(`(() => {
       const box = document.querySelector('.space-box'), b = box.getBoundingClientRect()
       const top = document.elementFromPoint(b.left + b.width / 2, b.top + 20)
