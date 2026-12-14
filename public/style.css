@@ -2546,31 +2546,27 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
 }
 /* Any screen wider than it is tall (a television, a computer, a phone on its side): two columns. The trailer's window, the bar
    under it, and what it is and how long on the left; the facts over "watch this while you wait" on the right, as tall as the
-   left side. One column of window, bar and cards left wide empty bands down both sides and still ran out of height,
-   squeezing the facts and crowding the logo. The logo sits low enough for its whole glow to show (the glow reaches about
-   one logo's height past its edge), and the pair sits in the middle of the space under it, between the player's back and
-   report buttons. The left side alone decides how tall the pair is; the facts are cut to the lines that fit. */
+   left side, between the player's back and report buttons.
+   Down the screen, three bands: the logo in the middle of the top one, the cards in the middle one, and the bottom one
+   empty and exactly as tall as the top, so the space above the cards is the space below them. The top band is as tall as
+   the logo and its glow (the glow shows to about a logo's height past its edge), no taller; the cards take all the rest.
+   The window grows into whatever height the bar and the title leave it (down to 4:3, then it stops and the spare room
+   goes equally above and below the cards). The facts are cut to the whole lines that fit. */
 @media (orientation: landscape) and (min-width: 700px) {
-  /* the logo and the pair as one group in the middle of the screen: on a short screen they fill it, on a tall one the room
-     left over goes above and below them, not between them */
-  html:not(.car) .p-wait.first:has(> .mark) { --mk: 34px; --pad: 20px; grid-template-rows: auto auto; align-content: safe center; }
-  /* the glow shows to about a logo's height past its edge: that much room above and below it, so neither the top of the
-     screen nor the trailer's window cuts it off, and the screen's margin (--pad) is the same above the glow as below the
-     cards */
-  html:not(.car) .p-wait.first:has(> .mark) > .mark { align-self: start; margin: calc(var(--mk) * .95) 0 calc(var(--mk) * 1.05); }
+  html:not(.car) .p-wait.first:has(> .mark) { --mk: 34px; --band: calc(var(--mk) * 3); padding-top: 0; padding-bottom: 0;
+    grid-template-rows: var(--band) minmax(0, 1fr) var(--band); align-content: stretch; }
+  /* over the cards, so what of the glow reaches them lies over them rather than being cut off by them */
+  html:not(.car) .p-wait.first:has(> .mark) > .mark { grid-row: 1; align-self: center; margin: 0; z-index: 2; }
   html:not(.car) .p-wait.first:has(> .mark) > .p-under {
     --gap: 14px; --side: clamp(240px, 30vw, 420px); --fact-lines: 9;
-    --head: calc(var(--pad) + var(--mk) * 3);
-    --above: calc(var(--head) + var(--pad)); --below: calc(17px + 40px + 10px);
     --w: min(1500px, calc(100vw - 2 * (84px + max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)))));
-    /* the window takes all the height the screen has (top and bottom margins alike), down to 4:3 before it stops growing:
-       the trailer is cropped to it, and a taller window than 16:9 beats a wide empty band above and below */
     --fit: calc((var(--w) - var(--side) - var(--gap)) * 3 / 4);
-    grid-row: 2; align-self: start; margin: 0; min-width: 0; width: var(--w);
-    grid-template-columns: minmax(0, 1fr) auto var(--side); column-gap: var(--gap); }
-  html:not(.car) .p-wait.first:has(> .mark) .p-frame { grid-column: 1 / 3; aspect-ratio: auto; max-height: none; min-height: 100px;
-    height: min(calc(100vh / var(--zoom, 1) - var(--above) - var(--below)), var(--fit)); height: min(calc(100dvh / var(--zoom, 1) - var(--above) - var(--below)), var(--fit)); }
+    grid-row: 2; align-self: stretch; margin: 0; min-width: 0; min-height: 0; width: var(--w);
+    grid-template-columns: minmax(0, 1fr) auto var(--side); column-gap: var(--gap);
+    grid-template-rows: minmax(0, var(--fit)) auto auto; align-content: center; }
+  html:not(.car) .p-wait.first:has(> .mark) .p-frame { grid-column: 1 / 3; grid-row: 1; aspect-ratio: auto; max-height: none; min-height: 0; height: auto; align-self: stretch; }
   html:not(.car) .p-wait.first:has(> .mark) .p-bar { grid-column: 1 / 3; }
+  html:not(.car) .p-wait.first:has(> .mark) .p-stats { grid-column: 1 / 3; }
   html:not(.car) .p-wait.first:has(> .mark) .p-title, html:not(.car) .p-wait.first:has(> .mark) .p-eta { margin-top: 10px; }
   html:not(.car) .p-wait.first:has(> .mark) .p-title { grid-column: 1; grid-row: 3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   html:not(.car) .p-wait.first:has(> .mark) .p-title b { display: inline; font-size: 20px; }
@@ -2585,8 +2581,9 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
   html:not(.car) .p-wait.first:has(> .mark) .p-glass, html:not(.car) .p-wait.first:has(> .mark) .p-glass[hidden] { padding: 14px 16px; row-gap: 8px; overflow: hidden;
     grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
   html:not(.car) .p-wait.first:has(> .mark) .p-glass b { grid-column: 1; grid-row: 1; font-size: 11.5px; line-height: 1.35; }
-  /* whole lines only (as many as each screen's card holds, set below), ending in an ellipsis; never over the source */
-  html:not(.car) .p-wait.first:has(> .mark) .p-glass p { grid-column: 1; grid-row: 2; align-self: start; max-height: 100%; font-size: 14px; line-height: 1.5; -webkit-line-clamp: var(--fact-lines); }
+  /* the text fills the room between the label and the source; the player cuts it to the whole lines that room holds,
+     ending in an ellipsis (fitFacts), so it never runs over the source or shows half a line */
+  html:not(.car) .p-wait.first:has(> .mark) .p-glass p { grid-column: 1; grid-row: 2; align-self: stretch; min-height: 0; overflow: hidden; font-size: 14px; line-height: 1.5; -webkit-line-clamp: var(--fact-lines); }
   html:not(.car) .p-wait.first:has(> .mark) .p-glass .p-hint { grid-column: 1; grid-row: 3; justify-self: start; font-size: 11.5px; color: rgba(255,255,255,.55); }
   /* the suggestion: poster down the side, what it is, and Play under it */
   html:not(.car) .p-mslot .p-mean { height: auto; padding: 12px 14px; column-gap: 14px; row-gap: 8px; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; }
@@ -2598,8 +2595,8 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
 }
 /* A television: the same, read from across the room. */
 @media (orientation: landscape) and (min-width: 700px) {
-  html.tv .p-wait.first:has(> .mark) { --mk: 36px; --pad: 24px; }
-  html.tv .p-wait.first:has(> .mark) > .p-under { --side: clamp(280px, 33vw, 420px); --below: calc(17px + 59px + 10px); }
+  html.tv .p-wait.first:has(> .mark) { --mk: 30px; }
+  html.tv .p-wait.first:has(> .mark) > .p-under { --side: clamp(280px, 33vw, 420px); }
   html.tv .p-wait.first:has(> .mark) .p-title b { display: block; font-size: 22px; overflow: hidden; text-overflow: ellipsis; }
   html.tv .p-wait.first:has(> .mark) .p-title span { display: block; margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; }
   html.tv .p-wait.first:has(> .mark) .p-eta { grid-column: 2; grid-row: 3; align-self: end; }
@@ -2619,9 +2616,8 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
 }
 /* A phone on its side, about 360 to 450 pixels high: a smaller logo, smaller cards and words. */
 @media (orientation: landscape) and (min-width: 700px) and (max-height: 500px) {
-  html:not(.tv):not(.car) .p-wait.first:has(> .mark) { --mk: 22px; --pad: 14px; }
+  html:not(.tv):not(.car) .p-wait.first:has(> .mark) { --mk: 20px; }
   html:not(.tv):not(.car) .p-wait.first:has(> .mark) > .p-under { --gap: 10px; --side: clamp(210px, 30vw, 290px); --fact-lines: 7;
-    --head: calc(var(--pad) + var(--mk) * 3); --below: calc(17px + 30px + 8px);
     --w: min(1180px, calc(100vw - 2 * (72px + max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))))); }
   html:not(.tv):not(.car) .p-wait.first:has(> .mark) .p-title, html:not(.tv):not(.car) .p-wait.first:has(> .mark) .p-eta { margin-top: 8px; }
   html:not(.tv):not(.car) .p-wait.first:has(> .mark) .p-title b { font-size: 16px; }

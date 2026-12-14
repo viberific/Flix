@@ -1532,15 +1532,30 @@ export function playView(seriesId, season, label) {
         if (isTv) { $('#pftp', box)?.remove(); play1() }
       })()
     }
+    /**
+     * The facts in whole lines: where the layout lets the text fill its card (a screen wider than it is tall, where the card
+     * is as tall as the window beside it), as many lines as that height holds, the last ending in an ellipsis. A count
+     * guessed per screen size cut a line in half on some of them. Measured again whenever the card changes size.
+     */
+    function fitFacts() {
+      const p = $('#pwo'); if (!p) return
+      p.style.maxHeight = ''; p.style.webkitLineClamp = ''
+      const cs = getComputedStyle(p)
+      if (cs.alignSelf !== 'stretch' || !p.clientHeight) return
+      const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5 || 20
+      const lines = Math.max(1, Math.floor((p.clientHeight + 1) / lh))
+      p.style.webkitLineClamp = String(lines); p.style.maxHeight = Math.floor(lines * lh) + 'px'
+    }
     function showFacts(r) {
       const w = $('#pwhile'); if (!w) return
       const f = r.facts; let n = 0
       w.hidden = false
+      if (window.ResizeObserver) new ResizeObserver(() => { if (alive) fitFacts() }).observe(w)
       w.classList.add('facts'); $('#phint').classList.add('src')
       const put = () => {
         const x = f[n % f.length]
         $('#pwt').textContent = x.tag === 'This episode' ? 'About this episode' : `Did you know · ${x.tag}`
-        $('#pwo').hidden = false; $('#pwo').textContent = x.text
+        $('#pwo').hidden = false; $('#pwo').textContent = x.text; fitFacts()
         $('#phint').textContent = f.length > 1 ? `${r.source?.name ? r.source.name + ' · ' : ''}${(n % f.length) + 1} of ${f.length}` : r.source?.name ?? ''; $('#phint').classList.add('in')
         n++
       }
