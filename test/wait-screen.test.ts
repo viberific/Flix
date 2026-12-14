@@ -59,6 +59,7 @@ const INFO = { url: '/media.mp4', mode: 'direct', duration: 1400, seekable: true
 
 let infoFails = 0
 let infoArriving = 0
+let freed = false
 let meanCount = 3
 let server: Server | null = null, base = '', browser: Browser | null = null
 before(async () => {
@@ -77,7 +78,10 @@ before(async () => {
         if (watch.noRoom) { res.writeHead(507, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'No room', space: true, need: 2e9 })); return }
         return json(watch)
       }
-      if (p === '/api/space/advice') return json({ space: { total: 1e12, free: 1e9, floor: 5e10, room: 0 }, shows: [], canFree: true })
+      if (p === '/api/space/advice') return json(freed
+        ? { space: { total: 1e12, free: 6e10, floor: 5e10, room: 1e10 }, shows: [], canFree: true }
+        : { space: { total: 1e12, free: 1e9, floor: 5e10, room: 0 }, shows: [{ seriesId: 6, name: 'Other Show', tier: 'watched', waiting: [], bytes: 3e10, episodes: 10 }, { seriesId: 7, name: 'Third Show', tier: 'watched', waiting: [], bytes: 2e9, episodes: 2 }], canFree: true })
+      if (p === '/api/space/free') { freed = true; watch = { ...watch, noRoom: false }; return json({ ok: true, freed: 3e10 }) }
       if (p === '/api/series/5/facts') return json(facts)
       if (p === '/api/meanwhile') {
         const items = [{ seriesId: 6, series: 'Other Show', season: 1, label: 'S01E02', title: 'Two', left: 0 },
@@ -351,6 +355,38 @@ test('no room for the episode: "Whoa there, tiger!" comes up over the player, fu
     assert.equal(r.inPlayer, true, 'it is inside the fullscreen player, the only thing a fullscreen page shows')
     assert.equal(r.onTop, true, 'nothing of the player is drawn over it')
   } finally { watch = {}; await page.close() }
+})
+
+test('"Whoa there, tiger!": removing enough closes it by itself and the episode starts; Back always closes it', { skip }, async () => {
+  const ep = { torrentId: 9010, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.1, dlspeed: 1e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  freed = false; watch = { ...ep, noRoom: true }
+  const page = await browser!.newPage({ viewport: { width: 1280, height: 800 } })
+  try {
+    await page.clock.install()
+    await page.addInitScript({ content: MEDIA }); await page.addInitScript({ content: AUDIO }); await page.addInitScript({ content: 'window.__hold = true' })
+    await page.goto(`${base}/`); await page.clock.runFor(500)
+    await page.waitForFunction(() => !!document.getElementById('av'), null, { timeout: 15_000 })
+    await page.evaluate(`location.hash = '#/play/5/1/S01E01'`)
+    await page.clock.runFor(500)
+    await page.waitForSelector('.space-box [data-rm]', { timeout: 20_000 })
+    // Back (Android's, through the page) closes the box and leaves the player where it is.
+    assert.equal(await page.evaluate('window.__flixBack()'), true)
+    assert.equal(await page.evaluate("!!document.querySelector('.space-box')"), false, 'Back closed the box')
+    assert.equal(await page.evaluate("!!document.querySelector('#pl')"), true, 'and did not leave the player under it')
+    // Again, this time making room.
+    await page.evaluate(`location.hash = '#/'`); await run(page, 1000)
+    await page.evaluate(`location.hash = '#/play/5/1/S01E01'`); await run(page, 1000)
+    await page.waitForSelector('.space-box [data-rm]', { timeout: 20_000 })
+    await page.click('.space-box [data-rm="0"]')
+    assert.equal(await page.evaluate("document.querySelector('.space-box').contains(document.activeElement)"), true, 'the focus stays in the box when its button goes')
+    await run(page, 1000)
+    await page.waitForSelector('.sp-ready', { timeout: 10_000 })
+    await run(page, 1500)
+    assert.equal(await page.evaluate("!!document.querySelector('.space-box')"), false, 'it closed by itself once there was room')
+    await run(page, 4000)
+    assert.equal(await page.evaluate("!!document.querySelector('#wait.first')"), true, 'and the episode went ahead: its download screen is up')
+  } finally { watch = {}; freed = false; await page.close() }
 })
 
 test('the facts card holds as many whole facts as fit, and turns to the next ones every twenty seconds', { skip }, async () => {

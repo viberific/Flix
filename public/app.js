@@ -630,11 +630,20 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
     // Into the fullscreen player when there is one: added to the page under it, it sat out of sight behind the opening's
     // streaks, and only showed once the player was left.
     ;(document.fullscreenElement || document.body).appendChild(m)
-    const end = (v) => { m.remove(); done(v) }
+    m.classList.add('sp-modal')
+    let closing = null, removed = false
+    const end = (v) => { if (!m.isConnected) return; clearTimeout(closing); document.removeEventListener('keydown', onKey, true); m.remove(); done(v) }
     $('#pc', m).onclick = () => end(false)
     $('#pok', m).onclick = () => end(true)
     m.addEventListener('click', (e) => { if (e.target === m) end(false) })
-    m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(false) } })
+    // On the document, not the box: removing a show takes its button (and the focus) away, and a key pressed then went to
+    // the page under the box, so Back and Escape did nothing and the box could not be left. Focus that has fallen out of
+    // the box is put back in it.
+    const onKey = (e) => {
+      if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); e.stopImmediatePropagation(); end(false); return }
+      if (!m.contains(document.activeElement)) { e.preventDefault(); e.stopImmediatePropagation(); (($('#pok', m)?.disabled ? null : $('#pok', m)) || $('[data-rm]:not(:disabled)', m) || $('#pc', m))?.focus({ preventScroll: true }) }
+    }
+    document.addEventListener('keydown', onKey, true)
     const size = (b) => b >= TIB ? (b / TIB).toFixed(b >= 10 * TIB ? 0 : 1).replace(/\.0$/, '') + ' TB' : (b >= 10 * GIB ? Math.round(b / GIB) : (b / GIB).toFixed(1)) + ' GB'
     const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
     const meter = (sp) => {
@@ -648,9 +657,20 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
     }
     const draw = (r) => {
       const fits = meter(r.space)
+      // Room enough now: the box says so for a moment and closes by itself, and the episode carries on (the same as pressing
+      // the button). Brian: "once you have enough space it should just close ... and then start downloading the episode".
+      // Only after something was removed here: room at the first look means the server and its advice disagree, and closing
+      // then would bring the box straight back.
+      if (fits && removed) {
+        m.classList.add('sp-done')
+        $('#spl', m).innerHTML = `<div class="sp-ready">${I.check}<span>${interrupt ? 'Room made. Getting your next episode' : 'Room made. Starting your episode'}</span></div>`
+        $('#pok', m).focus({ preventScroll: true })
+        closing = setTimeout(() => end(true), 1100)
+        return
+      }
       const list = $('#spl', m)
       if (!r.shows.length) { list.innerHTML = `<div class="sp-none">Nothing can safely go yet: everything here is still seeding, or someone is partway through it.</div>`; ((fits && $('#pok', m)) || $('#pc', m)).focus({ preventScroll: true }); return }
-      list.innerHTML = `<div class="sp-h">${fits ? 'Room made. More you could clear' : 'Top picks to remove'}</div>` + r.shows.map((x, i) => `<div class="sp-item" data-i="${i}">
+      list.innerHTML = `<div class="sp-h">${fits ? 'Room enough now. More you could clear' : 'Top picks to remove'}</div>` + r.shows.map((x, i) => `<div class="sp-item" data-i="${i}">
           <span class="sp-pic"><img src="/api/art/${x.seriesId}/poster" alt="" onerror="this.remove()"></span>
           <span class="sp-t"><b>${esc(x.name)}</b><small>${x.tier === 'watched' ? 'Everyone has watched it' : `Done seeding · Flix can fetch it again${x.waiting.length ? ` · not watched yet by ${esc(x.waiting.join(', '))}` : ''}`}</small><small class="sp-sz">${size(x.bytes)} · ${eps(x.episodes)}</small></span>
           ${r.canFree ? `<button type="button" class="btn sm" data-rm="${i}">Remove</button>` : ''}</div>`).join('')
@@ -660,8 +680,10 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
         b.disabled = true; b.textContent = 'Removing…'
         try {
           const res = await api('/api/space/free', { seriesId: x.seriesId, tier: x.tier })
-          row.classList.add('gone')
+          row.classList.add('gone'); removed = true
           flashNote(`${x.name} removed · ${size(res.freed)} freed`)
+          // the focus goes to the next thing to press, not to the page under the box with the button just taken away
+          ;($('[data-rm]:not(:disabled)', m) || $('#pc', m)).focus({ preventScroll: true })
           setTimeout(() => load(), 320)
         } catch (e) { b.disabled = false; b.textContent = 'Remove'; flashNote(e.message) }
       })

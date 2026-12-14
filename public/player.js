@@ -1350,6 +1350,10 @@ export function playView(seriesId, season, label) {
     })
     /** Android's Back button (see MainActivity): an open list closes first; otherwise Back leaves for the show's page. */
     const onBack = () => {
+      // A box over the player ("Whoa there, tiger!", a confirmation) closes first, as everywhere else: Back used to leave the
+      // player underneath it, and the box stayed up over whatever came next with nothing behind it to answer.
+      const box = document.querySelector('.pin-modal')
+      if (box) { box.querySelector('#pc')?.click(); return true }
       const open = pl.querySelector('.p-menu .menu:not(.out)')
       if (open) { closePlayerMenu(open, open.parentElement.querySelector('button')); return true }
       leavePlayer()

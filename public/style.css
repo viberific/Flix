@@ -2706,3 +2706,11 @@ html .tile.wide:is(.pv-grow, .pv-shut) .poster::after { display: none; }
 .p-wait.first:has(> .mark) .p-glass p { color: rgba(255,255,255,.94); }
 .p-wait:has(> .mark) .p-mean span { color: rgba(255,255,255,.86); }
 .p-wait:has(> .mark) .p-hint { color: rgba(255,255,255,.7); }
+
+/* "Whoa there, tiger!": nothing moving behind it. The opening's streaks and the wait screen carried on under the old
+   see-through backdrop, which read as the page shifting behind the box. */
+.pin-modal.sp-modal { background: rgba(4,5,8,.9); }
+.sp-ready { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-radius: 12px; font-weight: 700; color: #fff;
+  background: color-mix(in srgb, var(--ok, #3ecf8e) 18%, transparent); border: 1px solid color-mix(in srgb, var(--ok, #3ecf8e) 45%, transparent); animation: fadeIn .25s ease-out; }
+.sp-ready svg { width: 18px; height: 18px; color: var(--ok, #3ecf8e); flex: none; }
+html.tv .sp-ready { font-size: 20px; padding: 18px 20px; }
