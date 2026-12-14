@@ -2725,3 +2725,15 @@ html.tv .sp-ready { font-size: 20px; padding: 18px 20px; }
 .p-frame .pf-tr iframe { width: var(--trw, 1280px); height: var(--trh, 720px); aspect-ratio: auto; transform: translate(-50%, -50%) scale(var(--trs, .55)); transform-origin: 50% 50%; }
 .pf-tr canvas.pv-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .p-frame .pf-tr { transition: opacity .9s ease; }
+
+/* A television's home rails, sized so the next one shows. A 1080p set lays the page out 540 lines tall, and at 168px a poster
+   was half of that: one rail filled the screen, so every Up or Down slid a whole screen and nothing of the row coming was in
+   view. 126px leaves the rail under the highlighted one showing below it. Its trailer card keeps the poster's height when it
+   opens (189 x 16/9 = 336), so the rows never move as it grows. A taller set (720 lines and up) keeps the larger posters. */
+@media (max-height: 620px) {
+  html.tv .row-scroll > .tile:not(.pv-grow), html.tv .row-scroll > .see-all, html.tv .row-scroll.qgrid > .qcard:not(.pv-grow), html.tv .row-scroll.qgrid > .qcard.empty { width: 126px; }
+  html.tv .row-scroll.qgrid > .qcard.wide:not(.pv-grow) { width: 236px; }
+  html.tv .row-scroll > .tile, html.tv .row-scroll.qgrid > .qcard { --pv-w: 336px; }
+  html.tv .row-scroll > .tile.wide, html.tv .row-scroll.qgrid > .qcard.wide { --pv-w: 354px; }
+  html.tv h2.sec:has(+ .rowwrap) { margin: 18px 0 8px; }
+}

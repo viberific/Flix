@@ -114,12 +114,13 @@ test('holding OK on a poster on the TV plays the trailer as Flix\'s own video: t
     await page.waitForFunction(() => document.activeElement?.classList.contains('pv-live'), null, { timeout: 15_000 })
     const s = await page.evaluate(() => {
       const t = document.activeElement as HTMLElement, v = t.querySelector('video.pv-vid') as HTMLVideoElement | null
-      return { video: !!v, playing: !!v && !v.paused && v.currentTime > 0.5, iframe: !!t.querySelector('iframe'), yt: !!(window as any).__ytLoaded, w: t.offsetWidth }
+      return { video: !!v, playing: !!v && !v.paused && v.currentTime > 0.5, iframe: !!t.querySelector('iframe'), yt: !!(window as any).__ytLoaded, w: t.offsetWidth, h: (t.querySelector('.poster') as HTMLElement).offsetHeight }
     })
     assert.equal(s.video, true, 'a plain <video> plays the trailer')
     assert.equal(s.playing, true, 'and it is really moving')
     assert.equal(s.iframe, false, 'no YouTube player was made')
-    assert.ok(s.w > 400, `the card opened out to 16:9 (${s.w}px)`)
+    // A 540-line television's poster is 126 x 189; open, the card is 16:9 at that same height, so the rows never move.
+    assert.ok(Math.abs(s.w - Math.round(s.h * 16 / 9)) <= 2 && s.w >= 330, `the card opened out to 16:9 (${s.w} x ${s.h}px)`)
     assert.ok(asked.some((a) => /^\/api\/trailer\/100\/video\?v=abcdefghijk/.test(a)), 'it asked Flix for the trailer')
   } finally { await page.close() }
 })
@@ -139,6 +140,43 @@ test('moving Right along a row never moves the screen up or down', { skip }, asy
       for (let i = 0; i < 10; i++) { await press(page, 'ArrowRight'); ys.push(await page.evaluate(() => scrollY)) }
       assert.deepEqual(ys, ys.map(() => y0), `${sel}: the page stayed at ${y0}: ${ys.join(', ')}`)
     }
+  } finally { await page.close() }
+})
+
+test('Up and Down on the TV home: each rail lands in the same place with the next one showing, held keys walk, the end stays still', { skip }, async () => {
+  const page = await tvPage()
+  try {
+    // What a 540-line television shows of the rails after each press of Down: where the highlighted rail's name sits, and how
+    // much of the next rail's posters is on screen under it.
+    const where = () => page.evaluate(`(() => {
+      const w = document.activeElement.closest('.rowwrap'), h = w.previousElementSibling
+      const nextW = [...document.querySelectorAll('#app .rowwrap')][[...document.querySelectorAll('#app .rowwrap')].indexOf(w) + 1]
+      const p = nextW && nextW.querySelector('.poster')
+      return { head: Math.round(h.getBoundingClientRect().top), next: p ? Math.round(innerHeight - p.getBoundingClientRect().top) : null, y: Math.round(scrollY), w: document.activeElement.getBoundingClientRect().width }
+    })()`) as Promise<{ head: number, next: number | null, y: number, w: number }>
+    await page.evaluate(() => (document.querySelector('.hero .btn.primary') as HTMLElement).focus())
+    const seen: { head: number, next: number | null, y: number, w: number }[] = []
+    for (let i = 0; i < 4; i++) { await press(page, 'ArrowDown'); await page.waitForTimeout(250); seen.push(await where()) }
+    const heads = seen.map((s) => s.head)
+    assert.ok(heads.every((h) => h === heads[0]), `every rail's name lands at the same height: ${heads.join(', ')}`)
+    assert.ok(heads[0] >= 66 && heads[0] <= 110, `just under the top bar: ${heads[0]}`)
+    assert.ok(seen.every((s) => s.next == null || s.next >= 60), `the next rail's posters show below it: ${seen.map((s) => s.next).join(', ')}`)
+    assert.ok(seen[1].w < 150, `a poster is a TV-sized 126 px, not half the screen: ${seen[1].w}`)
+    // At the last rail Down has nowhere to go, and the page does not scroll a notch by itself.
+    for (let i = 0; i < 6; i++) await press(page, 'ArrowDown')
+    await page.waitForTimeout(400)
+    const y = await page.evaluate(() => scrollY)
+    await press(page, 'ArrowDown', 2)
+    assert.equal(await page.evaluate(() => scrollY), y, 'the page stays put at the bottom')
+    // Held, Up repeats at the remote's rate (every 50 ms) but walks a rail at a time, at most one every 200 ms.
+    await page.evaluate(`[...document.querySelectorAll('#app .rowwrap')].pop().querySelector('.tile').focus()`)
+    const rails = await page.evaluate(`(() => { const all = [...document.querySelectorAll('#app .rowwrap')]; return all.indexOf(document.activeElement.closest('.rowwrap')) })()`) as number
+    await page.keyboard.down('ArrowUp')
+    for (let i = 0; i < 9; i++) await page.evaluate(`dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', repeat: true, bubbles: true }))`).then(() => page.waitForTimeout(50))
+    await page.keyboard.up('ArrowUp')
+    const after = await page.evaluate(`(() => { const all = [...document.querySelectorAll('#app .rowwrap')]; return all.indexOf(document.activeElement.closest('.rowwrap')) })()`) as number
+    const moved = rails - after
+    assert.ok(moved >= 2 && moved <= 4, `about half a second held moved ${moved} rails, not ten`)
   } finally { await page.close() }
 })
 

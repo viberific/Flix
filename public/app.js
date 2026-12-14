@@ -4103,6 +4103,13 @@ function focusRows(stops) {
     holding an arrow key is one continuous slide. The page glides #app (the header is outside it and stays put); a rail
     glides its cards together. */
 const GLIDE_MS = 280, GLIDE_EASE = 'cubic-bezier(.2,.8,.2,1)'
+/**
+ * The page's own Up and Down glide is slower and gentler than a rail's sideways one. A row on a television is most of a screen
+ * away, and the rail's quick, front-loaded curve covered a quarter of that in the first frame and crept the rest: a jump and a
+ * crawl on every press. This one starts at about twice its average speed and settles, and a longer way takes a little longer.
+ */
+const PAGE_GLIDE_EASE = 'cubic-bezier(.3,.6,.25,1)'
+const pageGlideMs = (d) => Math.round(Math.min(420, Math.max(300, 240 + Math.abs(d) * 0.4)))
 const glides = new WeakMap()
 /**
  * The glide moves things with the `translate` property, not `transform`, wherever the WebView has it. A rail's own children
@@ -4149,7 +4156,8 @@ function easeScroll(box, prop, to) {
     if (near.length) els = near
   }
   if (rmq.matches || Math.abs(start) < 2 || !els.length || !els[0].animate) return
-  const anims = els.map((el) => el.animate([glideFrame(axis, start), glideFrame(axis, 0)], { duration: GLIDE_MS, easing: GLIDE_EASE }))
+  const page = box === window
+  const anims = els.map((el) => el.animate([glideFrame(axis, start), glideFrame(axis, 0)], { duration: page ? pageGlideMs(start) : GLIDE_MS, easing: page ? PAGE_GLIDE_EASE : GLIDE_EASE }))
   const g = { els, anims, axis }
   glides.set(sc, g)
   anims[0].onfinish = () => { if (glides.get(sc) === g) glides.delete(sc) }
@@ -4189,6 +4197,14 @@ function revealStop(el, dir = [0, 1]) {
   // Left and Right stay on the row: the page never moves under them, unless the row is not wholly on screen at all.
   if (dir[0]) {
     if (a.top >= barH && a.bottom <= innerHeight) return
+  } else if (isTv && band.matches('.rowwrap')) {
+    // Up and Down through a television's rails: the highlighted rail always comes to the same place, its name just under the
+    // top bar and the next rail showing below it, so every press moves the page by one rail and the highlight stays put
+    // while the rows go by -- a TV home screen's rhythm. Moving only near an edge, and then to the middle, left some presses
+    // still and others sliding most of a screen, the highlight jumping about between them.
+    const head = band.previousElementSibling?.matches?.('h2.sec') ? band.previousElementSibling.getBoundingClientRect().top - pageOff : a.top
+    glide(scrollY + head - barH - 26)
+    return
   } else {
     // Up and Down: only when the row is near an edge, and then by enough to put it a little above the middle, with room for
     // its title below -- rather than the least that shows it, which left the row jammed against the bottom.
@@ -4204,6 +4220,9 @@ function revealStop(el, dir = [0, 1]) {
 // The column the highlight was last moved along, kept across Up and Down so a trip over a short row and back lands where
 // it started instead of drifting toward the middle. Cleared by any sideways move or by focus arriving from elsewhere.
 let stickyX = null, stickyEl = null
+/** When Up or Down last moved the highlight, so a held key walks the rows at ROW_REPEAT_MS rather than the remote's repeat rate. */
+let lastRowStep = 0
+const ROW_REPEAT_MS = 200
 
 addEventListener('keydown', (e) => {
   // Already handled where it happened (the PIN box closing itself on Escape): going back a page as well was a second action.
@@ -4220,6 +4239,11 @@ addEventListener('keydown', (e) => {
   if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing && backToTop()) { e.preventDefault(); return }
   if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing && location.hash.length > 2) { history.back(); return }
   const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]
+  // A held Up or Down on a remote repeats twenty times a second, and each repeat was a row: the page shot past half a dozen
+  // rails in a blur and stopped wherever the key came up. Held, it moves a row at a steady walk instead.
+  if (isTv && dir && dir[1] && e.repeat && !typing) {
+    if (performance.now() - lastRowStep < ROW_REPEAT_MS) { e.preventDefault(); return }
+  }
   // A remote's Up and Down must be able to leave a text field (to the next field or the button under it); Left and Right stay
   // with the caret. A dropdown keeps both, because Up and Down change its value.
   // Left and Right leave it too once the caret has nowhere left to go, or the logo beside the search bar could never be reached.
@@ -4299,8 +4323,12 @@ addEventListener('keydown', (e) => {
       if (chosen) best = chosen.el
     }
   }
-  if (!best) return
+  // Nowhere further down the rails: on a television the press is used up here, or the WebView scrolled the page a notch by
+  // itself at the last rail -- a little jolt under a highlight that had not moved. (Elsewhere it still scrolls, so text below
+  // the last button can be read.)
+  if (!best) { if (isTv && dy && el?.closest?.('.rowwrap')) e.preventDefault(); return }
   e.preventDefault()
+  if (dy) lastRowStep = performance.now()
   best.focus({ preventScroll: true })
   // The remembered column carries a round trip over a short row, but it never STARTS at the top bar or the billboard: from the avatar
   // in the far corner it sent the next Down to the card at the far right of the first rail.
