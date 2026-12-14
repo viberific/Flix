@@ -287,6 +287,22 @@ test('seasons: a dead pack gives way to whole singles, but stays when there is n
   assert.deepEqual(seasons([dead, { ...pack(1), alive: true }, ep(1, 1), ep(1, 3)]), [[1, 'pack']]) // one live pack is enough when singles have a hole
 })
 
+test('seasons: a release that could never be chosen (a conversion in copy-only mode) carries no season', () => {
+  const never = { usable: false, playable: false }
+  // Mostly anime: every copy H.265 or 10-bit. Listed, the season opened on nothing at all.
+  assert.deepEqual(seasons([{ ...pack(1), ...never }]), [])
+  assert.deepEqual(seasons([{ ...ep(1, 1), ...never }, { ...ep(1, 2), ...never }]), [])
+  // A season 2 like that ends the list after season 1.
+  assert.deepEqual(seasons([ep(1, 1), ep(1, 2), { ...pack(2), ...never }]), [[1, 'episodes']])
+  // One such episode leaves a hole the others cannot fill...
+  assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), ...never }]), [])
+  // ...unless a copy that can play covers it, or a pack that can.
+  assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), ...never }, ep(1, 2)]), [[1, 'episodes']])
+  assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), ...never }, pack(1)]), [[1, 'pack']])
+  // A 4K-only season outside copy-only mode still lists: 4K is the fallback when nothing else is there.
+  assert.deepEqual(seasons([{ ...ep(1, 1), playable: false }, { ...ep(1, 2), playable: false }]), [[1, 'episodes']])
+})
+
 test('seasons: single episodes are preferred over a pack, unless the singles cannot carry the season or the pack is already here', () => {
   const sizes = (o: Record<number, number>) => new Map(Object.entries(o).map(([k, v]) => [Number(k), v]))
   const withLen = (rows: any[], o: Record<number, number>) => [...visibleSeasons(rows, sizes(o))]
@@ -504,7 +520,7 @@ test('library: only English-language shows, and a season is judged against its r
   const { db } = await import('../src/db.ts')
   const { listable, catalogChanged, isEnglish } = await import('../src/seasons.ts')
   assert.ok(isEnglish('en') && isEnglish('English') && isEnglish(null) && !isEnglish('ko') && !isEnglish('Korean'))
-  const rel = db.prepare(`INSERT INTO releases (torrent_id, series_id, series, group_name, season, episode, episode_end, is_pack, info_hash, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,0)`)
+  const rel = db.prepare(`INSERT INTO releases (torrent_id, series_id, series, group_name, season, episode, episode_end, is_pack, info_hash, fetched_at, seeders, codec) VALUES (?,?,?,?,?,?,?,?,?,0,5,'H.264')`)
   let t = 1
   const show = (id: number, eps: number[], opts: { pack?: boolean; lang?: string | null; counts?: Record<number, number>; read?: boolean } = {}) => {
     for (const e of eps) rel.run(t++, id, `S${id}`, `S${id} - S01E${e}`, 1, e, e, 0, `h${t}`)
@@ -602,7 +618,7 @@ test('episode pictures: gaps in TMDB are patched from TVmaze, then TMDB\'s other
   const old = { api: config.tmdb.apiUrl, key: config.tmdb.apiKey, tv: config.art.tvmazeUrl, img: config.art.tmdbImages }
   Object.assign(config.tmdb, { apiUrl: `${base}/tmdb`, apiKey: 'k' }); config.art.tvmazeUrl = `${base}/tvmaze`; config.art.tmdbImages = `${base}/img`
   try {
-    db.prepare(`INSERT INTO releases (torrent_id, series_id, series, tvdb_id, group_name, season, episode, episode_end, is_pack, info_hash, fetched_at) VALUES (7001, 70, 'Pic Show', 700, 'Pic Show - Season 1', 1, NULL, NULL, 1, 'pp', 0)`).run()
+    db.prepare(`INSERT INTO releases (torrent_id, series_id, series, tvdb_id, group_name, season, episode, episode_end, is_pack, info_hash, fetched_at, seeders, codec) VALUES (7001, 70, 'Pic Show', 700, 'Pic Show - Season 1', 1, NULL, NULL, 1, 'pp', 0, 5, 'H.264')`).run()
     db.prepare('INSERT INTO series_sync VALUES (70, 0)').run()
     db.prepare(`INSERT INTO series_net (series_id, fetched_at, lang, season_counts, ver) VALUES (70,0,'en','{}',3)`).run()
     catalogChanged()

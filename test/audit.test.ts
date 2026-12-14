@@ -83,7 +83,8 @@ test('a season pack BTN no longer serves gives way to whole single episodes', as
   db.prepare('INSERT INTO series_sync VALUES (100, 0)').run()
   db.prepare(`INSERT INTO series_net (series_id, fetched_at, lang, season_counts, ver) VALUES (100, 0, 'en', '{"1":3}', 3)`).run()
   catalogChanged()
-  assert.equal(listable().get(100)!.get(1), 'pack', 'a living pack leads, as it always has')
+  // Whole living singles lead even beside a living pack (one episode fetched at a time, see seasons.ts)...
+  assert.equal(listable().get(100)!.get(1), 'episodes')
   db.prepare('UPDATE releases SET dead_at = ? WHERE torrent_id = 1010').run(now())
   catalogChanged()
   assert.equal(listable().get(100)!.get(1), 'episodes', 'a dead one does not, whatever its stale seeder count says')
