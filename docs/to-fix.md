@@ -34,6 +34,19 @@ real devices.
       but the 15-second countdown only starts with 15 seconds of file left. A show that keeps playing under its credits
       should play them out; Play now still moves on at once.
 
+## Single episodes first, and the full-disk notice (0.3.191, check on the real box)
+
+- [ ] **Singles over packs**: a show whose season is on BTN both as a season pack and as every single episode should now
+      play that season from the single episodes, fetching one episode at a time. A season pack already on the box keeps
+      its season (nothing is fetched twice); a pack is still used when some single nobody seeds, or a 4K-only single, or
+      (in copy-only mode) a single that would need converting, leaves a hole.
+- [ ] **The newest season while it airs**: a season still arriving as single episodes (E01 onwards with no gap, short of
+      its known length, and no pack yet) should now show on the show page with the episodes there are. Season 1 is
+      still only listed once it is whole.
+- [ ] **"Whoa there, tiger!" over the logo**: with the disk nearly full, play an episode of a season pack Flix already
+      holds (or an episode trimmed after watching, or anything the engine stopped when the disk filled). The notice should
+      come up over the Flix opening within a second or two, instead of the logo sitting there while nothing downloads.
+
 ## Smoothness pass of 0.3.190 (check on the Sony Bravia and a phone)
 
 Measured in a headless Chromium at 4x CPU throttle, never on the real devices: the opening costs the TV's main thread about

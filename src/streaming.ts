@@ -23,15 +23,19 @@ export interface Release { size: number | null; is_pack: number; torrent_id: num
   series_id: number | null; season: number | null; episode: number | null; label: string | null; release_name: string | null }
 export const getRelease = (id: number) => db.prepare('SELECT * FROM releases WHERE torrent_id = ?').get(id) as Release | undefined
 
-const adding = new Map<number, Promise<void>>()
+const adding = new Map<number, Promise<boolean>>()
 
-/** Make sure the torrent is in the engine (re-adding it if a previous copy was already cleaned up). */
-async function ensureAdded(rel: Release, origin: 'flix' | 'auto' = 'flix', needBytes = Number(rel.size ?? 0)) {
+/**
+ * Make sure the torrent is in the engine (re-adding it if a previous copy was already cleaned up). True when it was already
+ * there: then it is NOT resumed here, because what resuming it would fetch has to be checked against the free space first
+ * (playOne does both).
+ */
+async function ensureAdded(rel: Release, origin: 'flix' | 'auto' = 'flix', needBytes = Number(rel.size ?? 0)): Promise<boolean> {
   const hash = rel.info_hash
   let from: 'flix' | 'auto' | 'adopted' = origin
   let heldBack = false // a season pack added stopped: playback turns on only the wanted file(s) and then resumes it
-  if (await qb.info(hash)) {
-    await qb.resume(hash).catch(() => {})
+  const existed = !!(await qb.info(hash))
+  if (existed) {
     // Already in the engine but not ours (downloaded by hand in the Downloads folder): take it over rather than fetch a second copy.
     if (!db.prepare(`SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'`).get(rel.torrent_id)) { from = 'adopted'; await qb.addTags(hash, 'flix').catch(() => {}) }
   } else {
@@ -63,6 +67,20 @@ async function ensureAdded(rel: Release, origin: 'flix' | 'auto' = 'flix', needB
   catalogChanged([rel.series_id]) // a release on the server counts as alive and playable: the cached listings must see it
   // Asking for a show to be downloaded is asking for it back: a hidden one stops being hidden.
   if (rel.series_id != null) unhideSeries(rel.series_id)
+  return existed
+}
+
+/** qBittorrent's states for a torrent that is fetching nothing right now: stopped (v5) or paused (v4), or stopped by an error such as a full disk. */
+const IDLE_STATE = /^(paused|stopped)(DL|UP)$|^error$|^missingFiles$/
+
+/**
+ * The bytes one play adds to what the engine will fetch, for a torrent that was already in it: files the play turns on that
+ * are not complete, and -- when the torrent is stopped and the play starts it again -- what is left of the files already on.
+ * An episode that is all here adds nothing, and neither does a download that is already running.
+ */
+export function addedBytes(files: QbFile[], wanted: Set<number>, resumes: boolean): number {
+  return files.filter((f) => f.progress < 1 && ((f.priority === 0 && wanted.has(f.index)) || (resumes && f.priority > 0)))
+    .reduce((a, f) => a + f.size * (1 - f.progress), 0)
 }
 
 export function pickVideo(files: QbFile[]): QbFile | undefined {
@@ -166,7 +184,7 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
   }
   let p = adding.get(torrentId)
   if (!p) { p = ensureAdded(rel, opts.auto ? 'auto' : 'flix', bytesToFetch(rel)).finally(() => adding.delete(torrentId)); adding.set(torrentId, p) }
-  await p
+  const existed = await p
 
   const files = await qb.files(rel.info_hash)
   const file = fileIndex !== undefined ? files.find((f) => f.index === fileIndex) : rel.is_pack ? pickFromPack(files, userId, torrentId, opts.episodeLabel) : pickVideo(files)
@@ -181,8 +199,18 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
   const trimmed = new Set((db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ?').all(torrentId) as { file_index: number }[]).map((r) => r.file_index))
   if (rel.is_pack) for (const f of files) if (!trimmed.has(f.index)) wanted.add(f.index)
   wanted.add(file.index)
-  db.prepare('DELETE FROM pack_trimmed WHERE torrent_id = ? AND file_index = ?').run(torrentId, file.index) // played again on purpose: it is fetched again
   for (const f of files) if (SUBFILE.test(f.name)) wanted.add(f.index) // tiny, and the player offers them as subtitles
+  // A torrent already in the engine was never checked against the free space (ensureAdded checks only a new one): a pack
+  // added before, an episode of it trimmed after watching, or a download the engine stopped when the disk filled. Started
+  // with no room, it fetched nothing, and the player sat on its logo with nothing to say why. Refused like a new download
+  // instead (the player offers to make room), unless this play adds nothing to fetch.
+  if (existed) {
+    const state = (await qb.info(rel.info_hash).catch(() => undefined))?.state ?? ''
+    const need = addedBytes(files, wanted, IDLE_STATE.test(state))
+    if (need > 0) assertSpace(need)
+    await qb.resume(rel.info_hash).catch(() => {})
+  }
+  db.prepare('DELETE FROM pack_trimmed WHERE torrent_id = ? AND file_index = ?').run(torrentId, file.index) // played again on purpose: it is fetched again
   const toEnable = files.filter((f) => wanted.has(f.index) && f.priority === 0).map((f) => f.index)
   await qb.filePrio(rel.info_hash, toEnable, 1)
   await qb.filePrio(rel.info_hash, [file.index], 7)

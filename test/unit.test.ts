@@ -266,17 +266,17 @@ test('seasons: only the next sequential season may follow, and only when whole',
 test('seasons: packs fill seasons with no complete set of single episodes', () => {
   assert.deepEqual(seasons([pack(1)]), [[1, 'pack']])
   assert.deepEqual(seasons([pack(1), ep(1, 1), ep(1, 3)]), [[1, 'pack']]) // singles have a hole, the pack is whole
-  assert.deepEqual(seasons([pack(1), ep(1, 1), ep(1, 2), ep(1, 3)]), [[1, 'pack']]) // complete singles too: the pack still wins, a season is fetched whole
+  assert.deepEqual(seasons([pack(1), ep(1, 1), ep(1, 2), ep(1, 3)]), [[1, 'episodes']]) // complete singles win over a living pack: one episode at a time
   assert.deepEqual(seasons([ep(1, 1), ep(1, 2), pack(2)]), [[1, 'episodes'], [2, 'pack']]) // no pack for season 1: unbroken singles count
 })
 
-test('seasons: with the real season length known, one episode is not a season, and a pack always wins over singles', () => {
+test('seasons: with the real season length known, one episode is not a season, and whole singles win over a pack', () => {
   const sizes = (o: Record<number, number>) => new Map(Object.entries(o).map(([k, v]) => [Number(k), v]))
   const withLen = (rows: any[], o: Record<number, number>) => [...visibleSeasons(rows, sizes(o))]
   assert.deepEqual(withLen([ep(1, 1)], { 1: 10 }), []) // only E01 of ten: not listed
   assert.deepEqual(withLen([pack(1), ep(1, 1)], { 1: 10 }), [[1, 'pack']]) // the pack carries the season, not the lone E01
-  assert.deepEqual(withLen([pack(1), ep(1, 1), ep(1, 2)], { 1: 2 }), [[1, 'pack']]) // seasons are downloaded whole: the pack wins even when singles reach the length
-  assert.deepEqual(withLen([ep(1, 1), ep(1, 2), ep(2, 1)], { 1: 2, 2: 8 }), [[1, 'episodes']]) // season 2 is short
+  assert.deepEqual(withLen([pack(1), ep(1, 1), ep(1, 2)], { 1: 2 }), [[1, 'episodes']]) // singles reach the length: they are fetched, not the pack
+  assert.deepEqual(withLen([ep(1, 1), ep(1, 2), ep(2, 1)], { 1: 2, 2: 8 }), [[1, 'episodes'], [2, 'episodes']]) // season 2 is short: listed as far as it goes
   assert.deepEqual(withLen([ep(1, 1, 2)], { 1: 2 }), [[1, 'episodes']]) // a double episode covers both
 })
 
@@ -284,7 +284,34 @@ test('seasons: a dead pack gives way to whole singles, but stays when there is n
   const dead = { ...pack(1), alive: false }
   assert.deepEqual(seasons([dead, ep(1, 1), ep(1, 2)]), [[1, 'episodes']])
   assert.deepEqual(seasons([dead, ep(1, 1), ep(1, 3)]), [[1, 'pack']]) // singles have a hole
-  assert.deepEqual(seasons([dead, { ...pack(1), alive: true }, ep(1, 1), ep(1, 2)]), [[1, 'pack']]) // one live pack is enough
+  assert.deepEqual(seasons([dead, { ...pack(1), alive: true }, ep(1, 1), ep(1, 3)]), [[1, 'pack']]) // one live pack is enough when singles have a hole
+})
+
+test('seasons: single episodes are preferred over a pack, unless the singles cannot carry the season or the pack is already here', () => {
+  const sizes = (o: Record<number, number>) => new Map(Object.entries(o).map(([k, v]) => [Number(k), v]))
+  const withLen = (rows: any[], o: Record<number, number>) => [...visibleSeasons(rows, sizes(o))]
+  const s1 = [ep(1, 1), ep(1, 2)]
+  // A whole season as singles, with a living pack beside it: the singles.
+  assert.deepEqual(withLen([pack(1), ...s1, pack(2), ep(2, 1), ep(2, 2), ep(2, 3)], { 1: 2, 2: 3 }), [[1, 'episodes'], [2, 'episodes']])
+  // A pack already on disk keeps its season: nothing is downloaded twice.
+  assert.deepEqual(seasons([{ ...pack(1), held: true }, ...s1]), [[1, 'pack']])
+  // A single nobody seeds cannot carry the season against a living pack...
+  assert.deepEqual(seasons([pack(1), ep(1, 1), { ...ep(1, 2), alive: false }]), [[1, 'pack']])
+  // ...nor one that could not be played as the source (4K, or a conversion in copy-only mode).
+  assert.deepEqual(seasons([pack(1), ep(1, 1), { ...ep(1, 2), playable: false }]), [[1, 'pack']])
+  // With no pack to fall back on, those singles still list the season, as before.
+  assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), alive: false }]), [[1, 'episodes']])
+})
+
+test('seasons: the newest season, still arriving as single episodes, is listed with what there is', () => {
+  const sizes = (o: Record<number, number>) => new Map(Object.entries(o).map(([k, v]) => [Number(k), v]))
+  const withLen = (rows: any[], o: Record<number, number>) => [...visibleSeasons(rows, sizes(o))]
+  const s1 = [ep(1, 1), ep(1, 2)]
+  assert.deepEqual(withLen([...s1, ep(2, 1), ep(2, 2), ep(2, 3)], { 1: 2, 2: 10 }), [[1, 'episodes'], [2, 'episodes']]) // 3 of 10 so far
+  assert.deepEqual(withLen([...s1, pack(2), ep(2, 1), ep(2, 2), ep(2, 3)], { 1: 2, 2: 10 }), [[1, 'episodes'], [2, 'pack']]) // a pack holds more than the singles so far
+  assert.deepEqual(withLen([...s1, ep(2, 1), ep(3, 1)], { 1: 2, 2: 10, 3: 10 }), [[1, 'episodes'], [2, 'episodes']]) // a partial season ends the list
+  assert.deepEqual(withLen([...s1, ep(2, 1), ep(2, 3)], { 1: 2, 2: 10 }), [[1, 'episodes']]) // a hole is not "still arriving"
+  assert.deepEqual(withLen([ep(1, 1), ep(1, 2)], { 1: 10 }), []) // season 1 is never listed partial
 })
 
 test('seasons: double episodes cover both numbers; specials and date shows never count', () => {
@@ -1675,4 +1702,15 @@ test('prefs: caption size is kept per person and per kind of screen; anything el
   const tok = login('prefa', 'password123')!
   assert.deepEqual(userFor({ headers: { cookie: `flix_session=${tok}` } } as any)!.prefs, { 'cueSize.tv': 'l', 'cueSize.phone': 's' }, 'a refused change leaves the rest')
   assert.deepEqual(setPrefs(b.id, {}).prefs, {}, 'another person has their own')
+})
+
+test('a play that turns an engine-held torrent back on counts the bytes it will fetch, so a full disk is refused up front', async () => {
+  const { addedBytes } = await import('../src/streaming.ts')
+  const GB = 1024 ** 3
+  const f = (index: number, size: number, progress: number, priority: number) => ({ index, name: `e${index}.mkv`, size, progress, priority, piece_range: [0, 0] as [number, number] })
+  // A season pack: E01 done, E02 half there and still wanted, E03 skipped, E04 skipped (trimmed or never chosen).
+  const files = [f(0, GB, 1, 1), f(1, 2 * GB, 0.5, 1), f(2, GB, 0, 0), f(3, GB, 0, 0)]
+  assert.equal(addedBytes(files, new Set([0, 1, 2]), false), GB, 'turning E03 on adds its gigabyte; a running E02 is already counted by the engine')
+  assert.equal(addedBytes(files, new Set([0, 1, 2]), true), 2 * GB, 'a stopped torrent resuming adds what E02 still has to fetch')
+  assert.equal(addedBytes(files, new Set([0]), false), 0, 'playing a finished episode fetches nothing')
 })
