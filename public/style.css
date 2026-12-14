@@ -2538,6 +2538,36 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
   .p-mslot .p-mean .pm-t { align-self: center; }
   .p-mslot .p-mean .btn { align-self: center; }
 }
+/* A phone on its side: the television's layout -- the window, the bar, what it is and how long, and the facts beside
+   "watch this while you wait" under them -- made to fit a screen about 400 pixels high. At the television's 21:9 the window
+   was held to its 420-pixel least width, which squeezed the facts into a sliver and pushed the column off both ends of the
+   screen, over the logo. Here the row keeps a usable width and the window takes whatever height is left, cropped wider
+   than 21:9 if it must be. Never on a television, which has its own room and keeps its own sizes. */
+@media (orientation: landscape) and (max-height: 500px) {
+  html:not(.tv) .p-wait.first:has(> .mark) { --mk: 28px; --mk-top: 0px; --pad: 8px; }
+  html:not(.tv) .p-wait:has(> .mark) > .p-under { align-self: safe center; }
+  html:not(.tv) .p-wait.first:has(> .mark) > .p-under {
+    --gap: 8px; --fact-lines: 2; --fact-h: calc(20px + 18px + 6px + 2 * 1.5 * 13px);
+    --above: calc(2 * var(--pad) + var(--mk) + 8px); --below: calc(17px + 30px + var(--gap) + var(--fact-h) + 6px);
+    width: min(680px, 92vw); min-width: 0; margin-top: 8px; }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-frame { aspect-ratio: auto; max-height: none; min-height: 110px;
+    height: calc(100vh - var(--above) - var(--below)); height: calc(100dvh - var(--above) - var(--below)); }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-title, html:not(.tv) .p-wait.first:has(> .mark) .p-eta { margin-top: 8px; }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-title { grid-column: 1; grid-row: 3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-title b { display: inline; font-size: 17px; }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-title span { display: inline; margin: 0 0 0 10px; font-size: 13px; }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-eta { grid-column: 2; grid-row: 3; justify-self: end; font-size: 13px; }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-extra { grid-template-columns: minmax(0, 1fr) minmax(0, clamp(240px, 40%, 300px)); grid-template-rows: var(--fact-h); }
+  html:not(.tv) .p-wait.first.nomean:has(> .mark) .p-extra, html:not(.tv) .p-wait.first.nofacts:has(> .mark) .p-extra { grid-template-columns: minmax(0, 1fr); }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-glass, html:not(.tv) .p-wait.first:has(> .mark) .p-glass[hidden] { padding: 10px 14px; row-gap: 6px; }
+  html:not(.tv) .p-wait.first:has(> .mark) .p-glass p { font-size: 13px; }
+  html:not(.tv) .p-mslot .p-mean { padding: 8px 12px; column-gap: 12px; row-gap: 5px; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; }
+  html:not(.tv) .p-mslot .p-mean img { grid-row: 1 / -1; align-self: stretch; width: calc((var(--fact-h) - 16px) * 2 / 3); height: auto; aspect-ratio: auto; }
+  html:not(.tv) .p-mslot .p-mean .pm-t { align-self: end; }
+  html:not(.tv) .p-mslot .p-mean .btn { align-self: start; }
+  html:not(.tv) .p-mslot .p-mean small { font-size: 10.5px; }
+  html:not(.tv) .p-mslot .p-mean b { font-size: 14px; } html:not(.tv) .p-mslot .p-mean span { font-size: 12px; }
+}
 @media (prefers-reduced-motion: reduce) { .p-wait.first:has(> .mark) .p-glass, .p-mslot .p-mean { animation: none; } .p-wait.first:has(> .mark) .p-frame, .p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-bar, .p-wait.first:has(> .mark) .p-eta { animation: none; } }
 
 /* The trailer's own <video> (videoTrailer) is a picture, not a player: no media controls of the browser's, whatever it

@@ -244,6 +244,7 @@ function friendly(msg, onDisk = false) {
   if (/went wrong playing this/i.test(msg)) return 'This episode stopped playing. Try again and it carries on from where it stopped.'
   if (!onDisk && /nobody is sharing|no other source|timed out|seeders|metadata|swarm|not downloading/i.test(msg)) return 'This episode isn’t ready to play yet. Try again in a little while, or pick something else.'
   if (/ffmpeg|ffprobe|transcode|timed out|not downloading|did not answer|took too long|segment/i.test(msg)) return 'Flix couldn’t open this episode just now. Try again.'
+  if (/^Flix answered 5\d\d\b/i.test(msg)) return 'Flix took too long to answer. Try again in a moment.'
   if (/qbittorrent|download engine/i.test(msg)) return 'The download engine isn’t answering right now. Try again in a minute, or let whoever runs Flix know.'
   // Anything else that reads like a machine wrote it (Node's "fetch failed", an HTTP status, an errno, a decoder code) is
   // never shown to the family as it is: a sentence the server wrote for people is, everything else gets this one.
@@ -1667,7 +1668,19 @@ export function playView(seriesId, season, label) {
           if (!alive || !s || s.error || started) return
           showWaiting(s, Date.now() - t0)
         }, 1000)
-        await loadInfo(0, play.position)
+        // Opening a file that is still arriving can take longer than a proxy in front of Flix will hold a request open
+        // (Cloudflare gives up at 100 s with a 524) while the download itself carries on fine. That is a wait, not a fault:
+        // asked again, for as long as the file is still being fetched, rather than putting "Flix answered 524" over a bar
+        // that is still moving.
+        for (let n = 0; ; n++) {
+          try { await loadInfo(0, play.position); break } catch (e) {
+            const slow = e.gateway || e.status === 503 || /did not answer|took too long/i.test(e.message)
+            if (!alive || started || !slow || !(fetching || play.firstTime) || n >= 40) throw e
+            clog('inforetry', {}, { n, status: e.status ?? null, message: String(e.message).slice(0, 120) })
+            await new Promise((r) => setTimeout(r, 3000))
+            if (!alive || started) return
+          }
+        }
       } catch (e) {
         // No room for this episode: offer to make some ("running low" when it was the next episode starting on its own), then try again.
         if (e.space && !play && alive) { if (await spaceModal({ need: e.need, auto: autoRun > 0 }) && alive) return begin() }

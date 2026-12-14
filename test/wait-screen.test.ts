@@ -57,6 +57,7 @@ let status: Record<string, unknown> = {}
 let facts: Record<string, unknown> = { facts: [{ tag: 'Cast', text: 'A fact about the show.' }], source: { name: 'Wikipedia' } }
 const INFO = { url: '/media.mp4', mode: 'direct', duration: 1400, seekable: true, audio: [], audioIndex: 0, subs: [], qualities: [1080], quality: 1080 }
 
+let infoFails = 0
 let server: Server | null = null, base = '', browser: Browser | null = null
 before(async () => {
   if (skip) return
@@ -74,7 +75,11 @@ before(async () => {
       if (p === '/api/series/5/facts') return json(facts)
       if (p === '/api/meanwhile') return json({ item: { seriesId: 6, series: 'Other Show', season: 1, label: 'S01E02', title: 'Two', left: 0 } })
       if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: [] })
-      if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) return json(INFO)
+      if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) {
+        // A proxy giving up on a slow answer (Cloudflare's 524): its own HTML page, not Flix's JSON.
+        if (infoFails > 0) { infoFails--; res.writeHead(524, { 'content-type': 'text/html' }); res.end('<html>A timeout occurred</html>'); return }
+        return json(INFO)
+      }
       if (/^\/api\/stream\/\d+\/\d+\/status$/.test(p)) return json(status)
       return json({})
     }
@@ -247,4 +252,20 @@ test('the opening keeps its work off the main thread, and leaves nothing running
     const left = await page.evaluate(() => ((window as any).__warp as Animation[]).filter((a) => a.playState !== 'idle').length)
     assert.equal(left, 0, 'every streak was cancelled')
   } finally { await page.close() }
+})
+
+test('a proxy timing out the opening of a file still arriving is waited out, never shown as "Flix answered 524"', { skip }, async () => {
+  watch = { torrentId: 9006, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.2, dlspeed: 1e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  infoFails = 2
+  const page = await open()
+  try {
+    await run(page, 15_000)
+    assert.equal(infoFails, 0, 'the opening was asked again after each timeout')
+    assert.equal(await page.evaluate(() => !!document.querySelector('#again')), false, 'no error screen')
+    assert.equal((await screen(page)).bar, true, 'the download screen is still up')
+    await release(page)
+    await run(page, 8000)
+    assert.equal(await page.evaluate(() => document.querySelector('#wait')?.classList.contains('gone')), true, 'the episode plays')
+  } finally { infoFails = 0; await page.close() }
 })
