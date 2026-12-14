@@ -149,6 +149,11 @@ export function probeSource(torrentId: number, fileIndex: number, opts: ProbeOpt
   return rawUrl(torrentId, fileIndex)
 }
 
+/** The file's length in seconds when a probe of it has already answered (nothing is read for it), else null. */
+export function knownDuration(torrentId: number, fileIndex: number): number | null {
+  return probes.get(`${torrentId}:${fileIndex}`)?.p.duration ?? null
+}
+
 /** ffprobe the file -- from the disk when it is whole, through our own range endpoint when it is not -- then decide: serve raw bytes or remux/transcode to HLS. */
 export async function probe(torrentId: number, fileIndex: number, opts: ProbeOptions = {}): Promise<Probe> {
   const key = `${torrentId}:${fileIndex}`

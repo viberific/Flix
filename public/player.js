@@ -1604,8 +1604,28 @@ export function playView(seriesId, season, label) {
     // What the engine says while it is really fetching a file. Anything else -- re-checking a finished file after a restart
     // (checking*), reading it back in (checkingResumeData), moving it, stopped -- is an episode that is already here.
     const FETCHING = /^(downloading|forcedDL|metaDL|forcedMetaDL|stalledDL|queuedDL)$/
+    let rate = 0, barAt = 0 // the download speed, smoothed; how far the bar has got (it never goes back)
+    /**
+     * How much of the file has to be here before the episode can start and play to the end without catching up with the
+     * download. The engine fetches in order, so that is 1 - speed / bitrate, the bitrate being the file's size over how long
+     * it runs (the probe's length once the server has read the file, TMDB's runtime before that, 45 minutes when neither is
+     * known), with a margin for the speed dipping. Never less than the opening stretch the player needs in hand.
+     */
+    function playableAt(s) {
+      const size = s.size || 0
+      if (!size) return 1
+      const secs = s.duration > 0 ? s.duration : play?.runtime > 0 ? play.runtime * 60 : 45 * 60
+      const head = Math.min(1, Math.max(0.02, (24 << 20) / size))
+      return Math.min(1, Math.max(head, 1 - (rate * 0.8) / (size / secs)))
+    }
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
+      // The bar runs to when the episode can START, not to the whole file: Brian, "the progress bar for the download should
+      // not be the progress bar until the download is 100%. It should be the progress bar until the show can play".
+      rate = rate ? rate * 0.75 + (s.dlspeed || 0) * 0.25 : (s.dlspeed || 0)
+      const goal = playableAt(s)
+      barAt = Math.max(barAt, Math.min(1, frac / goal))
+      const barPct = Math.round(barAt * 100)
       if (frac >= 0.999) seenWhole = true
       // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
       // screen with a full bar and "Ready — opening it now" over it.
@@ -1622,12 +1642,13 @@ export function playView(seriesId, season, label) {
         if (++shortSeen < 3) return
       }
       fetching = true
-      const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
+      // How long until it can start: the rest of the way to that point, at the smoothed speed.
+      const left = rate > 0 ? Math.max(0, goal - frac) * (s.size ?? 0) / rate : 0
       // What the viewer reads: what is happening, then how long. A bar frozen at nothing reads as broken, so until bytes
       // arrive it drifts instead of sitting still.
       let head
-      if (frac >= 1) head = 'Ready — opening it now'
-      else if (pct >= 92) head = 'Almost there'
+      if (barAt >= 1) head = 'Ready — opening it now'
+      else if (barPct >= 92) head = 'Almost there'
       else if (frac === 0 && waited > 20000) head = 'Still finding this one — fewer people are sharing it, so it is slower than usual'
       else if (frac === 0 && waited > 6000) head = 'Looking for a source'
       else head = play?.firstTime ? 'Downloading this episode for the first time' : 'Getting your episode ready'
@@ -1642,10 +1663,10 @@ export function playView(seriesId, season, label) {
       if (frac < 1) { startWhileYouWait(); if (!meanwhileAsked) offerMeanwhile() }
       $('#pnow').hidden = false
       $('#pbar').classList.toggle('wait', frac <= 0)
-      $('#pfill').style.width = pct + '%'
-      $('#peta').textContent = frac >= 1 ? '' : left > 0 ? niceLeft(left * 1000) : frac > 0 ? 'Just a moment' : ''
+      $('#pfill').style.width = barPct + '%'
+      $('#peta').textContent = barAt >= 1 ? '' : left > 0 ? niceLeft(left * 1000) : frac > 0 ? 'Just a moment' : ''
       $('#pmore').hidden = frac >= 1
-      const stats = [`${pct}%`]
+      const stats = [`${pct}% downloaded`]
       if (s.dlspeed > 0) stats.push(mbps(s.dlspeed))
       stats.push(s.seeds > 0 ? `${s.seeds} ${s.seeds === 1 ? 'person' : 'people'} sharing it` : 'nobody sharing it right now')
       $('#pstats').textContent = stats.join(' · ')

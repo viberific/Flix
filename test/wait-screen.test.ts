@@ -300,6 +300,30 @@ test('a partly downloaded episode the server cannot read yet is waited for, neve
   } finally { infoArriving = 0; await page.close() }
 })
 
+test('the bar runs to when the episode can start, not to the whole file', { skip }, async () => {
+  // 2 GB, 20 minutes long: 1.67 MB/s of picture. At 1 MB/s it can start once 1 - 0.8 / 1.67 = 52% is here, so a file 26%
+  // downloaded is halfway along the bar, and the time shown is to that point, not to the end.
+  watch = { torrentId: 9009, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true, runtime: 20 }
+  status = { fileProgress: 0.26, dlspeed: 1e6, seeds: 9, peers: 2, size: 2e9, state: 'downloading' }
+  const page = await open()
+  try {
+    await run(page, 6000)
+    const bar = await page.evaluate("Math.round(parseFloat(document.querySelector('#pfill').style.width))") as number
+    assert.ok(bar >= 48 && bar <= 52, `the bar is about halfway (${bar}%)`)
+    assert.match(await page.evaluate("document.querySelector('#pstats').textContent"), /^26% downloaded/)
+    assert.match(await page.evaluate("document.querySelector('#peta').textContent"), /About (8|9) minutes to go/) // 26% of 2 GB at 1 MB/s
+    // Fast enough to keep ahead of the picture: the bar is full though most of the file has still to come.
+    status = { ...status, fileProgress: 0.3, dlspeed: 4e6 }
+    await run(page, 8000)
+    assert.equal(await page.evaluate("document.querySelector('#pfill').style.width"), '100%')
+    assert.equal(await page.evaluate("document.querySelector('#msg').textContent"), 'Ready — opening it now')
+    // It never runs backwards when the speed drops again.
+    status = { ...status, fileProgress: 0.31, dlspeed: 2e5 }
+    await run(page, 4000)
+    assert.equal(await page.evaluate("document.querySelector('#pfill').style.width"), '100%')
+  } finally { await page.close() }
+})
+
 test('no room for the episode: "Whoa there, tiger!" comes up over the player, fullscreen or not, not behind it', { skip }, async () => {
   watch = { noRoom: true }
   const page = await browser!.newPage({ viewport: { width: 1000, height: 445 } })

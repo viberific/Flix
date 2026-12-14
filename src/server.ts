@@ -22,7 +22,7 @@ import { recoverPace, setWatching, tick as paceTick } from './pace.ts'
 import { manualOffset, needsMeasure, offsetAsk, setManualOffset, shiftFor, shiftVtt, startSync, syncRow } from './subsync.ts'
 import { fileProgress, fileWasDone, wantedBytes, withFileProgress } from './wanted.ts'
 import { bestOnlineSubVtt, findOnlineSubs, forgetOnlineSubs } from './onlinesubs.ts'
-import { SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt } from './transcode.ts'
+import { knownDuration, SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt } from './transcode.ts'
 import { offlineCopy, offlineReadyPath, startOfflineSweeper } from './offline.ts'
 import { noteStall, prebuildHead, startPrebuild } from './prebuild.ts'
 import { copyPictureFor, ensureHls, hlsBuild, hlsLateness, jobDir, keyframes, notePlayOpen, QUALITIES, qualityOf, subtitleCachePath, touchHls, vodPlaylist, vodSegment, warming } from './transcode.ts'
@@ -819,7 +819,11 @@ app.post('/api/watch', auth, async (req) => {
   diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: onDisk, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
   return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep),
     // For the wait screen: whether this is the first time the episode is fetched (it is not on the box yet), and what it is about.
-    firstTime: !onDisk, overview: (ep as any).overview ?? null, next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
+    firstTime: !onDisk, overview: (ep as any).overview ?? null,
+    // Minutes, from TMDB or TVmaze: how long the episode runs, which is what the wait screen's bar needs to say when it can
+    // start (see showWaiting in player.js) before the file has been read.
+    runtime: ep.season !== null && ep.episode !== null ? titles.get(`${ep.season}|${ep.episode}`)?.runtime ?? null : null,
+    next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
 })
 
 /**
@@ -1023,7 +1027,7 @@ app.get('/api/stream/:t/:f/status', guarded, async (req) => {
   // A cold play is handed pieces as ffmpeg cuts them, and the player gives up on a slow one long before the box has stopped
   // working (2026-11-05 13:44:46: Try again two seconds after a recovery). How far the pieces have got says whether waiting
   // is worth it: the player reads this before spending its last retry.
-  return 'error' in s ? s : { ...s, hls: hlsBuild(+t, +f) }
+  return 'error' in s ? s : { ...s, hls: hlsBuild(+t, +f), duration: knownDuration(+t, +f) }
 })
 
 /**

@@ -2693,3 +2693,16 @@ html .tile.wide:is(.pv-grow, .pv-shut) .poster::after { display: none; }
 .pv-ghost { position: absolute; left: 0; top: 0; z-index: 3; border-radius: inherit; background: center / cover no-repeat; pointer-events: none; }
 .tile.wide .pv-ghost::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(to top, rgba(0,0,0,.5), transparent 50%); }
 .pv-ring { position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none; opacity: 0; }
+
+/* The first-download screen, brought forward: Brian, "the elements on the screen during the download process ... look kind
+   of dark. They should be on the top layer." The trailer played under the frame's own film (a 40% black fade from the
+   bottom and a white sheen across the top), which greyed it out; while a trailer is really playing the film goes, so the
+   picture is as bright as it is on YouTube. The words under the bar and in the cards were 55-62% white over black, which
+   reads as dimmed on a TV across a room: they are lifted to stay clearly secondary without looking switched off. */
+.p-frame::after { transition: opacity .8s ease; }
+.p-frame:has(.pf-tr.on)::after { opacity: 0; }
+.p-wait:has(> .mark) .p-eta, .p-wait:has(> .mark) #msg { color: rgba(255,255,255,.84); }
+.p-wait:has(> .mark) .p-stats { color: rgba(255,255,255,.74); }
+.p-wait.first:has(> .mark) .p-glass p { color: rgba(255,255,255,.94); }
+.p-wait:has(> .mark) .p-mean span { color: rgba(255,255,255,.86); }
+.p-wait:has(> .mark) .p-hint { color: rgba(255,255,255,.7); }
