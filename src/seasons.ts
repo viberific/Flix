@@ -15,6 +15,10 @@ import { copyOnly } from './settings.ts'
  * - Single episodes are preferred over a pack: a whole season of living, playable singles is played from them even when a
  *   pack is alive too, because one episode is fetched at a time instead of a season's worth of disk. The pack carries the
  *   season only when the singles do not cover it -- or when we already hold the pack, so nothing is downloaded twice.
+ * - Dead releases (BTN no longer serves them, or nobody seeds them) carry no season unless they are already on the box: a
+ *   dead pack lists nothing, and a season of singles needs at least one living one. A show with a dead season 1 is gone.
+ * - In copy-only mode a release whose picture would have to be converted (H.265, 10-bit, 4K: most anime) carries no
+ *   season, because pickRelease never chooses it and the season would open on nothing.
  * - The newest season may be partial: one still airing (or still being uploaded) that has only single episodes, unbroken
  *   from E01, is listed with the episodes there are, and ends the list. Season 1 is never listed partial.
  */
@@ -25,26 +29,38 @@ export interface SeasonRow { season: number | null; episode: number | null; epis
   held?: boolean
   /** A single: whether it could be played as the season's source (not 4K, and needing no conversion in copy-only mode).
    *  Left out = yes. */
-  playable?: boolean }
+  playable?: boolean
+  /** Whether pickRelease could ever choose it: false only for one needing its picture converted in copy-only mode, which
+   *  is never downloaded. Such a release carries no season. Left out = yes. */
+  usable?: boolean }
 export type SeasonSource = 'episodes' | 'pack'
 
 export function visibleSeasons(rows: SeasonRow[], expected?: Map<number, number>): Map<number, SeasonSource> {
   const covered = new Map<number, Set<number>>()
   /** Episodes covered by singles that can actually be fetched and played: what beats a living pack. */
   const good = new Map<number, Set<number>>()
-  const packs = new Set<number>()
+  // Only sources that could ever play count (see SeasonRow.usable). Anime in particular is mostly H.265 or 10-bit: in
+  // copy-only mode pickRelease never chooses such a release, so a season carried by one was listed and then opened on
+  // nothing, or on a lone pack entry that could not play.
   const livePacks = new Set<number>()
   const heldPacks = new Set<number>()
+  /** Seasons with at least one living single: a season whose singles are all dead is a dead season, not a listed one. */
+  const anyGood = new Set<number>()
+  /** The last episode any single names, playable or not: how long the season is when nobody has told us. */
+  const named = new Map<number, number>()
   for (const r of rows) {
     if (r.season === null || r.season < 1) continue // specials and unnumbered releases never count
     if (r.is_pack) {
-      packs.add(r.season)
-      if (r.alive !== false) livePacks.add(r.season)
+      if (r.usable === false) continue
       if (r.held) heldPacks.add(r.season)
+      else if (r.alive !== false) livePacks.add(r.season)
       continue
     }
     if (r.episode === null) continue // date-named releases carry no episode number, so completeness can't be judged
+    named.set(r.season, Math.max(named.get(r.season) ?? 0, r.episode, r.episode_end ?? r.episode))
+    if (r.usable === false) continue
     const sets = [covered.get(r.season) ?? covered.set(r.season, new Set()).get(r.season)!]
+    if (r.alive !== false) anyGood.add(r.season)
     if (r.alive !== false && r.playable !== false) sets.push(good.get(r.season) ?? good.set(r.season, new Set()).get(r.season)!)
     for (const set of sets) for (let e = r.episode; e <= Math.max(r.episode, r.episode_end ?? r.episode); e++) set.add(e)
   }
@@ -57,7 +73,7 @@ export function visibleSeasons(rows: SeasonRow[], expected?: Map<number, number>
     if (!eps?.size) return null
     const last = Math.max(...eps)
     for (let e = 1; e <= last; e++) if (!eps.has(e)) return null
-    const want = expected?.get(n) ?? Math.max(...covered.get(n)!)
+    const want = expected?.get(n) ?? named.get(n)!
     return last < want ? 'partial' : 'whole'
   }
   const out = new Map<number, SeasonSource>()
@@ -66,9 +82,10 @@ export function visibleSeasons(rows: SeasonRow[], expected?: Map<number, number>
     if (heldPacks.has(n)) out.set(n, 'pack') // already on disk: playing it costs nothing, singles would fetch it again
     else if (run(n, good.get(n)) === 'whole') out.set(n, 'episodes')
     else if (livePacks.has(n)) out.set(n, 'pack')
-    // A dead pack (nobody seeding, nothing on disk) gives way to whole single episodes; with no such singles it stays listed.
-    else if (all === 'whole') out.set(n, 'episodes')
-    else if (packs.has(n)) out.set(n, 'pack')
+    // Whole as singles with some of them unseeded right now: listed, as long as one of them can be fetched. A season where
+    // nothing can be (every pack and every single dead, nothing on the box) ends the list, and a show whose season 1 is
+    // like that is not listed at all: nobody wants a show offered that opens on a page of locked episodes.
+    else if (all === 'whole' && anyGood.has(n)) out.set(n, 'episodes')
     else if (n > 1 && run(n, good.get(n)) === 'partial') { out.set(n, 'episodes'); break } // the newest season, still arriving
     else break
   }
@@ -78,7 +95,7 @@ export function visibleSeasons(rows: SeasonRow[], expected?: Map<number, number>
 // ---- which shows are listable -----------------------------------------------------------------
 
 /** Bumped whenever the network crawler learns something new about how a show is read (see networks.ts); older rows are read again. */
-export const NET_VER = 4
+export const NET_VER = 5
 
 let version = 0
 let cache: { v: number; map: Map<number, Map<number, SeasonSource>> } | null = null
@@ -138,7 +155,7 @@ export function isAnime(genres: string[], lang?: string | null): boolean {
 function seasonRow(r: any): SeasonRow {
   const cost = convertCost(r)
   return { season: r.season, episode: r.episode, episode_end: r.episode_end, is_pack: r.is_pack, alive: !!r.alive, held: !!r.held,
-    playable: copyOnly() ? cost === 0 : cost < 2 }
+    playable: copyOnly() ? cost === 0 : cost < 2, usable: !copyOnly() || cost === 0 }
 }
 
 /** A WHERE clause keeping only these ids (one `?` each), or none at all when no ids are given. */

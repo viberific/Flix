@@ -22,7 +22,7 @@ import { recoverPace, setWatching, tick as paceTick } from './pace.ts'
 import { manualOffset, needsMeasure, offsetAsk, setManualOffset, shiftFor, shiftVtt, startSync, syncRow } from './subsync.ts'
 import { fileProgress, fileWasDone, wantedBytes, withFileProgress } from './wanted.ts'
 import { bestOnlineSubVtt, findOnlineSubs, forgetOnlineSubs } from './onlinesubs.ts'
-import { SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt } from './transcode.ts'
+import { knownDuration, SUBFILE, audioDirect, beginPlayback, bestEnglishSub, directPlay, dropHls, evictHls, fileSubtitleVtt, guessSubLang, hlsSummary, probe, releaseHls, subtitleVtt } from './transcode.ts'
 import { offlineCopy, offlineReadyPath, startOfflineSweeper } from './offline.ts'
 import { noteStall, prebuildHead, startPrebuild } from './prebuild.ts'
 import { copyPictureFor, ensureHls, hlsBuild, hlsLateness, jobDir, keyframes, notePlayOpen, QUALITIES, qualityOf, subtitleCachePath, touchHls, vodPlaylist, vodSegment, warming } from './transcode.ts'
@@ -68,7 +68,7 @@ app.setErrorHandler((err: any, req: any, reply) => {
   // Into Flix's own log as well, with where it was thrown: the request log alone said a 500 happened, not why.
   req.flixErr = { ...errInfo(err), status }
   // Out of room says so, and how much was wanted, so the page can offer to make room rather than only report it.
-  reply.code(status).send({ error: err.message, ...(err.space ? { space: true, need: Number(err.need) || 0 } : {}) })
+  reply.code(status).send({ error: err.message, ...(err.space ? { space: true, need: Number(err.need) || 0 } : {}), ...(err.arriving ? { arriving: true } : {}) })
 })
 
 /*
@@ -605,29 +605,39 @@ app.post('/api/mylist', auth, async (req) => {
 app.get('/api/continue', auth, async (req) => ({ items: continueWatching(req.user!, hiddenSeries()) }))
 
 /**
- * Something to watch while an episode downloads for the first time: one episode that is already whole on the box, from a
- * show other than `not`. A show being watched comes first (its next or part-watched episode), then one that is ready to
- * watch (the newest download first). { item: null } when there is nothing on the box to offer.
+ * Something to watch while an episode downloads for the first time: episodes already whole on the box, one per show, from
+ * shows other than `not`, for the wait screen's carousel. Shows being watched come first (their next or part-watched
+ * episode), then ones that are ready to watch (the newest download first); at most eight. `item` is the first of them, or
+ * null when there is nothing on the box to offer.
  */
+const MEANWHILE_MAX = 8
 app.get('/api/meanwhile', auth, async (req) => {
   const user = req.user!, not = Number((req.query as any).not)
   const hidden = hiddenSeries(), finished = finishedShows(user.id)
   const whole = (e: any) => e && e.onServer && e.available !== false && (e.fileIndex == null || !e.isPack || fileWasDone(e.torrentId, e.fileIndex))
-  const offer = (seriesId: number, series: string, e: any) => ({ item: { seriesId, series, season: e.season, label: e.label, title: (e as any).title ?? null,
-    left: !e.watched && e.position > 30 && e.duration ? Math.max(1, Math.ceil((e.duration - e.position) / 60)) : 0 } })
+  const items: any[] = [], seen = new Set<number>([not])
+  const offer = (seriesId: number, series: string, e: any) => {
+    seen.add(seriesId)
+    items.push({ seriesId, series, season: e.season, label: e.label, title: (e as any).title ?? null,
+      left: !e.watched && e.position > 30 && e.duration ? Math.max(1, Math.ceil((e.duration - e.position) / 60)) : 0 })
+  }
   for (const c of continueWatching(user, hidden)) {
-    if (c.seriesId === not) continue
+    if (items.length >= MEANWHILE_MAX) break
+    if (seen.has(c.seriesId)) continue
     const e = buildEpisodes(c.seriesId, user.id).find((x) => x.label === c.label && x.season === c.season)
-    if (whole(e)) return offer(c.seriesId, c.series, e)
+    if (whole(e)) offer(c.seriesId, c.series, e)
   }
-  const ready = db.prepare(`SELECT r.series_id AS id, MAX(r.series) AS name, MAX(d.added_at) AS at FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id
-    WHERE d.state = 'active' AND r.series_id IS NOT NULL GROUP BY r.series_id ORDER BY at DESC LIMIT 25`).all() as { id: number; name: string }[]
-  for (const r of ready) {
-    if (r.id === not || hidden.has(r.id) || finished.has(r.id) || !canViewSeries(user, r.id)) continue
-    const eps = buildEpisodes(r.id, user.id), k = currentEpisode(eps)
-    if (k >= 0 && whole(eps[k])) return offer(r.id, r.name, eps[k])
+  if (items.length < MEANWHILE_MAX) {
+    const ready = db.prepare(`SELECT r.series_id AS id, MAX(r.series) AS name, MAX(d.added_at) AS at FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id
+      WHERE d.state = 'active' AND r.series_id IS NOT NULL GROUP BY r.series_id ORDER BY at DESC LIMIT 25`).all() as { id: number; name: string }[]
+    for (const r of ready) {
+      if (items.length >= MEANWHILE_MAX) break
+      if (seen.has(r.id) || hidden.has(r.id) || finished.has(r.id) || !canViewSeries(user, r.id)) continue
+      const eps = buildEpisodes(r.id, user.id), k = currentEpisode(eps)
+      if (k >= 0 && whole(eps[k])) offer(r.id, r.name, eps[k])
+    }
   }
-  return { item: null }
+  return { item: items[0] ?? null, items }
 })
 
 /** Season packs already watched by others and about to be removed, which this person never opened (see updateLeaving in retention.ts). */
@@ -680,8 +690,9 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
   let d = getDetails(id)
   if (!d) { await Promise.race([queueDetails(id).catch(() => {}), new Promise((r) => setTimeout(r, 8000).unref())]); d = getDetails(id) } // BTN's own link is never served unchecked
   const ids = d ? d.trailers : []
-  // Still being looked up: said so, so the page asks again rather than deciding this show has no trailer.
-  return { ids: ids.slice(0, 3), pending: !d && detailsPending(id) }
+  // Still being looked up: said so, so the page asks again rather than deciding this show has no trailer. `clips` are the
+  // cast and makers talking about the show, played after the trailers while a first download is waited for.
+  return { ids: ids.slice(0, 3), clips: d?.clips ?? [], pending: !d && detailsPending(id) }
 })
 
 /**
@@ -692,7 +703,8 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
  */
 app.get('/api/trailer/:id/video', auth, async (req, reply) => {
   const id = Number((req.params as any).id), v = String((req.query as any).v ?? '')
-  if (!canViewSeries(req.user, id) || !(getDetails(id)?.trailers ?? []).includes(v)) return reply.code(404).send({ error: 'no trailer' })
+  const dv = getDetails(id)
+  if (!canViewSeries(req.user, id) || ![...(dv?.trailers ?? []), ...(dv?.clips ?? [])].includes(v)) return reply.code(404).send({ error: 'no trailer' })
   const span = (total: number) => {
     const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''))
     if (!m || (m[1] === '' && m[2] === '')) return { a: 0, b: total - 1, partial: false }
@@ -729,9 +741,13 @@ app.get('/api/trailer/:id/video', auth, async (req, reply) => {
 app.get('/api/trailer/:id/prep', auth, async (req, reply) => {
   const id = Number((req.params as any).id)
   if (!canViewSeries(req.user, id)) return reply.code(404).send({ error: 'no trailer' })
-  const first = getDetails(id)?.trailers?.[0]
-  // Kept on the box: passed through from YouTube, or else downloaded by yt-dlp itself (keepTrailer tries both).
-  if (first) void keepTrailer(first).catch(() => null)
+  const dp = getDetails(id)
+  const first = dp?.trailers?.[0]
+  // all=1: the first-download screen, which plays every trailer and then the clips, one after another for as long as the
+  // download takes: each is kept in turn (keepTrailer runs one at a time), so each plays sharp from the box.
+  if ((req.query as any).all === '1' && dp) for (const v of [...dp.trailers.slice(0, 3), ...dp.clips]) void keepTrailer(v).catch(() => null)
+  // Kept on the box: downloaded sharp by yt-dlp, or else passed through from YouTube (keepTrailer tries both).
+  else if (first) void keepTrailer(first).catch(() => null)
   // Not looked up yet: look it up, then get its video ready, both in the background.
   else void queueDetails(id).then(async () => { const v = getDetails(id)?.trailers?.[0]; if (v) return keepTrailer(v) }).catch(() => null)
   return { ok: !!first }
@@ -809,7 +825,11 @@ app.post('/api/watch', auth, async (req) => {
   diag('play', 'opened an episode', { user: req.user!.id, series: Number(seriesId), label: ep.label, season: ep.season, torrent: ep.torrentId, file: play.fileIndex, quality: ep.quality, onServer: onDisk, pack: !!ep.isPack, avoid: [...avoid], position: Math.round(position), next: next?.label ?? null, ms: Math.round((Date.now() - (req as any).flixT0) || 0) })
   return { ...play, position, seriesName, quality: ep.quality, title: ep.label, episodeTitle: nameOf(ep),
     // For the wait screen: whether this is the first time the episode is fetched (it is not on the box yet), and what it is about.
-    firstTime: !onDisk, overview: (ep as any).overview ?? null, next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
+    firstTime: !onDisk, overview: (ep as any).overview ?? null,
+    // Minutes, from TMDB or TVmaze: how long the episode runs, which is what the wait screen's bar needs to say when it can
+    // start (see showWaiting in player.js) before the file has been read.
+    runtime: ep.season !== null && ep.episode !== null ? titles.get(`${ep.season}|${ep.episode}`)?.runtime ?? null : null,
+    next: next ? { season: next.season, label: next.label, title: nameOf(next) } : null }
 })
 
 /**
@@ -1013,7 +1033,7 @@ app.get('/api/stream/:t/:f/status', guarded, async (req) => {
   // A cold play is handed pieces as ffmpeg cuts them, and the player gives up on a slow one long before the box has stopped
   // working (2026-11-05 13:44:46: Try again two seconds after a recovery). How far the pieces have got says whether waiting
   // is worth it: the player reads this before spending its last retry.
-  return 'error' in s ? s : { ...s, hls: hlsBuild(+t, +f) }
+  return 'error' in s ? s : { ...s, hls: hlsBuild(+t, +f), duration: knownDuration(+t, +f) }
 })
 
 /**

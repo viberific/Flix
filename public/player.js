@@ -38,7 +38,6 @@ import {
   spaceModal,
   store,
   top,
-  trailerIdsOf,
   trailerSound,
   ytApi,
   ytIdentity,
@@ -386,7 +385,7 @@ function startWarp(intro) {
 }
 
 function warpIntro() {
-  if (calmIntro()) return `<div class="p-intro still" id="pintro" aria-hidden="true"><i class="pi-glow"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
+  if (calmIntro()) return `<div class="p-intro still" id="pintro" aria-hidden="true"><i class="pi-glow"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}<i class="sweep"></i></span></div>`
   const warm = ['rgba(255,61,113,.9)', 'rgba(255,107,74,.9)', 'rgba(255,150,90,.85)', 'rgba(255,90,140,.85)', 'rgba(255,220,200,.9)']
   const n = isTv ? 56 : 140
   let fx = ''
@@ -394,7 +393,7 @@ function warpIntro() {
     const t = 1 + Math.random() * 1.2, first = i < n / 2
     fx += `<i style="--a:${(Math.random() * 360).toFixed(1)}deg;--h:${(1.5 + Math.random() * 4.5).toFixed(1)}px;--w:${(14 + Math.random() * 34).toFixed(1)}vmax;--c:${warm[i % warm.length]};--t:${t.toFixed(2)}s;--d:${(first ? .45 + Math.random() * .25 : .45 + Math.random() * t).toFixed(2)}s"></i>`
   }
-  return `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><i class="pi-win"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}</span></div>`
+  return `<div class="p-intro" id="pintro" aria-hidden="true"><i class="pi-glow"></i><div class="pi-fx">${fx}</div><i class="pi-flash"></i><i class="pi-win"></i><span class="pi-logo">${I.logo.replace(/fxl-/g, 'fxi-')}<i class="sweep"></i></span></div>`
 }
 
 /**
@@ -806,13 +805,17 @@ export function playView(seriesId, season, label) {
       if (b) setTimeout(() => { const m = b.parentElement.querySelector('.menu'); (m?.querySelector('button[aria-current]') || m?.querySelector('button'))?.focus() }, 0)
     })
     // What a remote can reach on the black screen (Details and Cancel while it waits, Try again and Back when it failed) and in the top bar.
-    const waitBtns = () => [...pl.querySelectorAll('#wait a[href], #wait button')].filter((x) => !x.closest('[hidden]') && x.offsetParent !== null && getComputedStyle(x).visibility !== 'hidden')
+    const waitBtns = () => [...pl.querySelectorAll('#wait a[href], #wait button:not(.pm-arrow)')].filter((x) => !x.closest('[hidden]') && x.offsetParent !== null && getComputedStyle(x).visibility !== 'hidden')
     const topBtns = () => [...pl.querySelectorAll('.p-top a, .p-top button')].filter((x) => !x.closest('[hidden]') && !x.closest('.menu'))
     const key = (e) => {
       if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || document.querySelector('.pin-modal')) return
       const k = e.key
       // On the black screen the arrows walk its buttons instead of seeking a picture that is not there: on the failure card
       // Right went 10 seconds forward instead of reaching Back. Up from the first one reaches the top bar.
+      // On "watch this while you wait", Left and Right turn its carousel; Up and Down walk on as below.
+      if ((k === 'ArrowLeft' || k === 'ArrowRight') && e.target.closest?.('#pmean.many') && meanStep) {
+        e.preventDefault(); meanStep(k === 'ArrowRight' ? 1 : -1); wake(); return
+      }
       if (/^Arrow/.test(k) && e.target.closest?.('#wait') && !$('#wait').classList.contains('gone')) {
         const b = waitBtns(), i = b.indexOf(e.target.closest('a, button'))
         if (i >= 0) {
@@ -1346,6 +1349,10 @@ export function playView(seriesId, season, label) {
     })
     /** Android's Back button (see MainActivity): an open list closes first; otherwise Back leaves for the show's page. */
     const onBack = () => {
+      // A box over the player ("Whoa there, tiger!", a confirmation) closes first, as everywhere else: Back used to leave the
+      // player underneath it, and the box stayed up over whatever came next with nothing behind it to answer.
+      const box = document.querySelector('.pin-modal')
+      if (box) { box.querySelector('#pc')?.click(); return true }
       const open = pl.querySelector('.p-menu .menu:not(.out)')
       if (open) { closePlayerMenu(open, open.parentElement.querySelector('button')); return true }
       leavePlayer()
@@ -1483,72 +1490,212 @@ export function playView(seriesId, season, label) {
       meanP ??= api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
       meanP.then((r) => { if (alive && !started && !r?.item) $('#wait')?.classList.add('nomean') })
     }
+    /**
+     * The first download's window: the show's trailers, then its clips (the cast and makers talking about it, looks behind
+     * it), one after another and round again for as long as the download takes -- all English (the server sees to that).
+     * Each one fades into the next instead of dropping back to the banner between them:
+     * - elsewhere, two YouTube players take turns: the next is loaded (cued, paused, unseen) while the one showing plays,
+     *   started a couple of seconds before that one ends, and once its picture is really moving (ytSettled) it fades in over
+     *   it as the sound passes across;
+     * - on a television, which may not decode two videos at once, the last frame of the one ending is held (drawn onto a
+     *   canvas, its video let go), and the next fades in over that still.
+     * YouTube picks its picture by the size of its player, and the window is small, so its player is laid out at 720p or
+     * more and scaled down to fit (sharp, where a player the window's own size was given 360p).
+     */
     function frameTrailer() {
       const frame = $('#pframe'); if (!frame) return
-      let dead = false, player = null, sound = null, settling = null, last = -1, box = null, ok = [], n = 0, events = null
-      const fade = (on) => box?.classList.toggle('on', on)
-      // now: a television takes it away at once, as it is about to start the episode's own decoder.
+      let dead = false, reel = [], n = 0, cur = null, next = null, watch = null, ro = null, k = 0
+      const LEAD = 2.2 // seconds before the end that the next one is started
+      const CUE = 9 // seconds before the end that the next one is loaded
+      const FADE_MS = 900
       frameTr = (now = false) => {
         if (dead) return
-        dead = true; frameTr = null; settling?.(); settling = null; fade(false)
-        const p = player, b = box; player = null
-        const end = () => { sound?.cancel(); try { p?.destroy?.() } catch { /* already gone */ } b?.remove() }
-        if (now || !sound) end(); else sound.down(TRAILER_SOUND_OUT_MS, end)
+        dead = true; frameTr = null; clearInterval(watch); ro?.disconnect()
+        for (const sl of [next, cur]) if (sl) drop(sl, now)
+        cur = next = null
       }
-      // The TV plays Flix's own copy of each trailer in a plain <video> (YouTube's player never plays in its WebView), made
-      // afresh for each one; elsewhere YouTube's player is handed the next one.
-      const play1 = () => {
-        last = -1; settling?.(); settling = null; fade(false)
-        if (!isTv) { try { player.loadVideoById({ videoId: ok[n % ok.length] }) } catch { /* gone */ } return }
-        try { player?.destroy?.() } catch { /* gone */ }
-        sound?.cancel(); sound = null
-        const ph = document.createElement('div'); box.appendChild(ph)
-        player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(ok[n % ok.length])}`, events)
+      /** Take a slot away: its sound eased out (at once when `now`), then its player and box. */
+      const drop = (sl, now = false) => {
+        sl.gone = true; sl.settling?.(); sl.box.classList.remove('on')
+        const end = () => { sl.sound?.cancel(); try { sl.player?.destroy?.() } catch { /* gone */ } setTimeout(() => sl.box.remove(), now ? 0 : FADE_MS) }
+        if (now || !sl.sound) end(); else sl.sound.down(TRAILER_SOUND_OUT_MS, end)
+      }
+      /** YouTube's player laid out big enough to be given a sharp picture, scaled down to cover the window. */
+      const fit = () => {
+        const fw = frame.clientWidth, fh = frame.clientHeight
+        if (!fw || !fh) return
+        const w = Math.round(Math.max(1280, Math.min(1920, fw * (devicePixelRatio || 1))))
+        const h = Math.round(w * 9 / 16)
+        frame.style.setProperty('--trw', w + 'px'); frame.style.setProperty('--trh', h + 'px')
+        frame.style.setProperty('--trs', String(Math.max(fw / w, fh / h) * 1.04))
+      }
+      /** A player for reel[i] in a box of its own, unseen until it is shown. `go`: play at once (else loaded and held). */
+      const slot = (i, go) => {
+        const id = reel[i % reel.length], sl = { i: i % reel.length, id, box: document.createElement('div'), player: null, sound: null, last: -1, settled: false, settling: null, gone: false, go }
+        sl.box.className = 'pf-tr'; frame.appendChild(sl.box)
+        const ph = document.createElement('div'); ph.id = 'pftp' + (++k); sl.box.appendChild(ph)
+        const events = {
+          onReady: (e) => {
+            if (dead || sl.gone) return
+            e.target.mute(); sl.sound = trailerSound(e.target)
+            try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ }
+            if (sl.go) e.target.playVideo()
+          },
+          onStateChange: (e) => {
+            if (dead || sl.gone) return
+            sl.last = e.data
+            if (e.data === 2 && sl.sound?.refused()) return
+            if (e.data === 1 && !sl.settled) sl.settling ??= ytSettled(sl.player, () => sl.last, () => { sl.settling = null; if (!dead && !sl.gone) { sl.settled = true; shown(sl) } })
+            else if (e.data === 0 && sl === cur) ended()
+          },
+          // Private, removed or not embeddable: out of the reel, and the next one tried; with none left the banner stays.
+          onError: () => {
+            if (dead || sl.gone) return
+            const at = reel.indexOf(sl.id)
+            if (at >= 0) reel.splice(at, 1)
+            drop(sl, true)
+            if (sl === next) next = null
+            if (!reel.length) { frameTr?.(true); return }
+            if (sl === cur) { cur = null; begin(next ? null : Math.max(0, at) % reel.length) }
+          },
+        }
+        if (isTv) { $('#' + ph.id, sl.box)?.remove(); const h = document.createElement('div'); sl.box.appendChild(h); sl.player = videoTrailer(h, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(id)}`, events); if (!go) try { sl.player.pauseVideo() } catch { /* fine */ } }
+        else sl.player = new YT.Player(ph.id, { videoId: id, host: 'https://www.youtube-nocookie.com',
+          playerVars: { ...ytIdentity(), autoplay: go ? 1 : 0, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+          events })
+        return sl
+      }
+      /** A slot's picture is really moving: it fades in (over the one before, which then goes), its sound swelling in. */
+      const shown = (sl) => {
+        if (sl === next) {
+          const was = cur; cur = sl; next = null
+          if (was) { was.sound?.down(FADE_MS); setTimeout(() => { if (!was.gone) drop(was, true) }, FADE_MS + 60) }
+        }
+        if (sl !== cur) return
+        sl.box.classList.add('on'); ambEnd(); sl.sound?.up()
+      }
+      /** Where in the reel the one after this slot is (by its video, since a video that fails is taken out of the reel). */
+      const after = (sl) => { const at = reel.indexOf(sl.id); return at < 0 ? sl.i % reel.length : (at + 1) % reel.length }
+      /** Start with reel[i] (or whatever comes next when `i` is null). */
+      const begin = (i) => {
+        if (dead || !reel.length) return
+        if (i == null) { if (next) { next.go = true; try { next.player.playVideo() } catch { /* not ready */ } return } i = n }
+        n = i % reel.length
+        if (next) { drop(next, true); next = null }
+        cur = slot(n, true)
+      }
+      /** The one showing came to its end before the next was moving: the next starts now; on a TV its last frame holds meanwhile. */
+      const ended = () => {
+        if (!cur) return
+        if (isTv) hold(cur)
+        if (!next) next = slot(after(cur), true)
+        else { next.go = true; try { next.player.playVideo() } catch { /* not ready */ } }
+      }
+      /** A television's ended video, its last frame kept on a canvas in its place and the video itself let go. */
+      const hold = (sl) => {
+        if (sl.held) return
+        sl.held = true
+        try {
+          const v = sl.player.getIframe(), c = document.createElement('canvas')
+          c.width = v.videoWidth || 640; c.height = v.videoHeight || 360; c.className = 'pv-vid'
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height)
+          sl.box.appendChild(c)
+        } catch { /* no frame to keep: the banner shows through for a moment */ }
+        sl.sound?.cancel()
+        try { sl.player.destroy() } catch { /* gone */ }
       }
       ;(async () => {
-        let ids; try { ids = await trailerIdsOf(seriesId) } catch { return }
-        if (dead || !ids?.length) return
-        if (!isTv) try { await ytApi() } catch { return }
-        if (dead || !frame.isConnected) return
-        ok = [...ids]
-        box = document.createElement('div'); box.className = 'pf-tr'; box.innerHTML = '<div id="pftp"></div>'
-        frame.appendChild(box)
-        events = {
-            onReady: (e) => { if (dead) return; e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
-            // Shown only once it has played for a moment, so YouTube's own play mark is never seen (see ytSettled).
-            onStateChange: (e) => {
-              if (dead) return
-              last = e.data
-              if (e.data === 2 && sound?.refused()) return
-              if (e.data === 1 && !box.classList.contains('on')) settling ??= ytSettled(player, () => last, () => { settling = null; if (dead) return; fade(true); ambEnd(); sound?.up() })
-              else if (e.data === 0) { n++; play1() } // the next trailer, round and round until the episode is ready
-            },
-            // Private, removed or not embeddable: dropped, and the next one tried; with none left the banner stays.
-            onError: () => { if (dead) return; ok.splice(n % ok.length, 1); if (ok.length) play1(); else frameTr?.(true) },
+        // Still being looked up on the box (a show nobody has opened before): asked again for a few seconds.
+        let r = null
+        for (let tries = 0; tries < 4 && !dead; tries++) {
+          try { r = await api(`/api/trailer/${seriesId}`) } catch { return }
+          if (!r?.pending) break
+          await new Promise((res) => setTimeout(res, 4000))
         }
-        player = isTv ? null : new YT.Player('pftp', { videoId: ok[0], host: 'https://www.youtube-nocookie.com',
-          playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
-          events })
-        if (isTv) { $('#pftp', box)?.remove(); play1() }
+        reel = [...new Set([...(r?.ids ?? []), ...(r?.clips ?? [])])]
+        if (dead || !reel.length) return
+        // The television plays the box's own copies: every one of them is fetched ahead, sharp, while the first plays.
+        if (isTv) api(`/api/trailer/${seriesId}/prep?all=1`).catch(() => {})
+        else try { await ytApi() } catch { return }
+        if (dead || !frame.isConnected) return
+        fit(); ro = new ResizeObserver(fit); ro.observe(frame)
+        begin(0)
+        // Each quarter second: the next one loaded a few seconds before the end of the one showing, and started just before it.
+        watch = setInterval(() => {
+          if (dead || !cur?.settled || cur.held || reel.length < 1) return
+          let d = 0, t = 0
+          try { d = Number(cur.player.getDuration()) || 0; t = Number(cur.player.getCurrentTime()) || 0 } catch { return }
+          if (!d) return
+          const left = d - t
+          // (A television loads nothing ahead: its <video> plays as soon as it is made, and it may not decode two at once.
+          // It starts the next one at the end, over the held last frame: see ended.)
+          if (isTv) return
+          if (!next && left <= CUE) next = slot(after(cur), false)
+          if (next && !next.go && left <= LEAD) { next.go = true; try { next.player.playVideo() } catch { /* not ready yet: onReady plays it */ } }
+        }, 250)
       })()
     }
+    /**
+     * The facts card. Where the layout lets the text fill its card (a screen wider than it is tall, where the card is as tall
+     * as the window beside it), it holds as many whole facts as fit, one paragraph each, never scrolling; when not even one
+     * fits it shows the one, cut to the whole lines there is room for, ending in an ellipsis. Elsewhere (an upright phone's
+     * short card) one fact at a time, cut by the stylesheet. Whenever there are facts not on the card, it moves on to the
+     * next ones every twenty seconds. Laid out again (from the same fact) whenever the card changes size.
+     */
+    const FACT_TURN = 20_000
     function showFacts(r) {
       const w = $('#pwhile'); if (!w) return
-      const f = r.facts; let n = 0
+      const f = r.facts; let at = 0, shown = 1
       w.hidden = false
       w.classList.add('facts'); $('#phint').classList.add('src')
-      const put = () => {
-        const x = f[n % f.length]
-        $('#pwt').textContent = x.tag === 'This episode' ? 'About this episode' : `Did you know · ${x.tag}`
-        $('#pwo').hidden = false; $('#pwo').textContent = x.text
-        $('#phint').textContent = f.length > 1 ? `${r.source?.name ? r.source.name + ' · ' : ''}${(n % f.length) + 1} of ${f.length}` : r.source?.name ?? ''; $('#phint').classList.add('in')
-        n++
+      const p = $('#pwo')
+      const tagOf = (x) => x.tag === 'This episode' ? 'About this episode' : `Did you know · ${x.tag}`
+      const one = (x) => {
+        p.style.display = ''; p.style.maxHeight = ''; p.style.webkitLineClamp = ''
+        p.textContent = x.text
+        const cs = getComputedStyle(p)
+        if (cs.alignSelf !== 'stretch' || !p.clientHeight) return
+        const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5 || 20
+        const lines = Math.max(1, Math.floor((p.clientHeight + 1) / lh))
+        p.style.webkitLineClamp = String(lines); p.style.maxHeight = Math.floor(lines * lh) + 'px'
       }
-      put()
+      /** Lay the card out from fact `at`: how many whole facts it holds (at least the one). */
+      const fill = () => {
+        p.hidden = false
+        let k = 0
+        if (f.length > 1 && getComputedStyle(p).alignSelf === 'stretch') {
+          p.style.maxHeight = ''; p.style.webkitLineClamp = 'none'; p.style.display = 'block'
+          p.textContent = ''
+          if (p.clientHeight) {
+            for (; k < f.length; k++) {
+              const el = document.createElement('span'); el.className = 'fx'; el.textContent = f[(at + k) % f.length].text
+              p.append(el)
+              if (p.scrollHeight > p.clientHeight + 1) { el.remove(); break }
+            }
+          }
+        }
+        if (k < 2) { one(f[at % f.length]); k = 1 }
+        shown = k
+        $('#pwt').textContent = k > 1 ? (f.slice(at, at + k).concat(f.slice(0, Math.max(0, at + k - f.length))).every((x) => x.tag === 'This episode') ? 'About this episode' : 'Did you know') : tagOf(f[at % f.length])
+        const from = (at % f.length) + 1, to = ((at + k - 1) % f.length) + 1
+        const where = k >= f.length || f.length < 2 ? '' : k > 1 ? `${from}–${to} of ${f.length}` : `${from} of ${f.length}`
+        $('#phint').textContent = [r.source?.name, where].filter(Boolean).join(' · ')
+        $('#phint').classList.add('in')
+      }
+      fill()
+      if (window.ResizeObserver) {
+        let size = ''
+        new ResizeObserver(() => {
+          if (!alive) return
+          const now = `${w.clientWidth}x${w.clientHeight}`
+          if (now !== size) { size = now; fill() }
+        }).observe(w)
+      }
       tipT = setInterval(() => {
         if (!alive || started) { clearInterval(tipT); return }
-        w.classList.add('swap'); setTimeout(() => { put(); w.classList.remove('swap') }, 320)
-      }, 11000)
+        if (shown >= f.length) return // every fact is on the card already
+        w.classList.add('swap'); setTimeout(() => { at = (at + shown) % f.length; fill(); w.classList.remove('swap') }, 320)
+      }, FACT_TURN)
     }
     let fetching = false // the file has been seen short of complete on this opening
     let shortSeen = 0 // how many answers in a row have said the file is being fetched
@@ -1556,8 +1703,29 @@ export function playView(seriesId, season, label) {
     // What the engine says while it is really fetching a file. Anything else -- re-checking a finished file after a restart
     // (checking*), reading it back in (checkingResumeData), moving it, stopped -- is an episode that is already here.
     const FETCHING = /^(downloading|forcedDL|metaDL|forcedMetaDL|stalledDL|queuedDL)$/
+    let rate = 0, barAt = 0 // the download speed, smoothed; how far the bar has got (it never goes back)
+    let fetchSeenAt = null, fetchSeenFrac = 0 // when the engine first said it was fetching this file, and how much was here then
+    /**
+     * How much of the file has to be here before the episode can start and play to the end without catching up with the
+     * download. The engine fetches in order, so that is 1 - speed / bitrate, the bitrate being the file's size over how long
+     * it runs (the probe's length once the server has read the file, TMDB's runtime before that, 45 minutes when neither is
+     * known), with a margin for the speed dipping. Never less than the opening stretch the player needs in hand.
+     */
+    function playableAt(s) {
+      const size = s.size || 0
+      if (!size) return 1
+      const secs = s.duration > 0 ? s.duration : play?.runtime > 0 ? play.runtime * 60 : 45 * 60
+      const head = Math.min(1, Math.max(0.02, (24 << 20) / size))
+      return Math.min(1, Math.max(head, 1 - (rate * 0.8) / (size / secs)))
+    }
     function showWaiting(s, waited) {
       const frac = Math.max(0, Math.min(1, s.fileProgress ?? 0)), pct = Math.round(frac * 100)
+      // The bar runs to when the episode can START, not to the whole file: Brian, "the progress bar for the download should
+      // not be the progress bar until the download is 100%. It should be the progress bar until the show can play".
+      rate = rate ? rate * 0.75 + (s.dlspeed || 0) * 0.25 : (s.dlspeed || 0)
+      const goal = playableAt(s)
+      barAt = Math.max(barAt, Math.min(1, frac / goal))
+      const barPct = Math.round(barAt * 100)
       if (frac >= 0.999) seenWhole = true
       // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
       // screen with a full bar and "Ready — opening it now" over it.
@@ -1569,17 +1737,26 @@ export function playView(seriesId, season, label) {
       // A first download only gets it once the engine is really fetching the file, three answers in a row (three seconds):
       // the server says "first time" whenever it could not confirm the file was whole at that moment (the engine slow to
       // answer, or re-checking a finished file), and the engine can report a finished file below 100% while it re-checks it.
+      // And only once bytes of THIS file are seen arriving: its own progress has to grow. The engine says "downloading"
+      // (stalledDL, metaDL, queuedDL...) about a torrent it is re-adding, re-reading or busy with other files of, and the
+      // download screen came up over an episode that was already here while the server was only slow to open it (Brian:
+      // "it's STILL showing the download screen sometimes when it's just fetching a show"). A real download that cannot
+      // get going (nobody sharing it yet) gets the screen after half a minute all the same, to say so.
       if (!fetching) {
-        if (!play?.firstTime || !FETCHING.test(s.state ?? '')) { shortSeen = 0; return }
-        if (++shortSeen < 3) return
+        if (!play?.firstTime || !FETCHING.test(s.state ?? '')) { shortSeen = 0; fetchSeenAt = null; return }
+        if (fetchSeenAt == null) { fetchSeenAt = Date.now(); fetchSeenFrac = frac }
+        const grew = frac > fetchSeenFrac + 0.0002
+        if (!grew && Date.now() - fetchSeenAt < 30_000) return
+        if (!grew && ++shortSeen < 3) return
       }
       fetching = true
-      const left = s.dlspeed > 0 ? (1 - frac) * (s.size ?? 0) / s.dlspeed : 0
+      // How long until it can start: the rest of the way to that point, at the smoothed speed.
+      const left = rate > 0 ? Math.max(0, goal - frac) * (s.size ?? 0) / rate : 0
       // What the viewer reads: what is happening, then how long. A bar frozen at nothing reads as broken, so until bytes
       // arrive it drifts instead of sitting still.
       let head
-      if (frac >= 1) head = 'Ready — opening it now'
-      else if (pct >= 92) head = 'Almost there'
+      if (barAt >= 1) head = 'Ready — opening it now'
+      else if (barPct >= 92) head = 'Almost there'
       else if (frac === 0 && waited > 20000) head = 'Still finding this one — fewer people are sharing it, so it is slower than usual'
       else if (frac === 0 && waited > 6000) head = 'Looking for a source'
       else head = play?.firstTime ? 'Downloading this episode for the first time' : 'Getting your episode ready'
@@ -1594,10 +1771,10 @@ export function playView(seriesId, season, label) {
       if (frac < 1) { startWhileYouWait(); if (!meanwhileAsked) offerMeanwhile() }
       $('#pnow').hidden = false
       $('#pbar').classList.toggle('wait', frac <= 0)
-      $('#pfill').style.width = pct + '%'
-      $('#peta').textContent = frac >= 1 ? '' : left > 0 ? niceLeft(left * 1000) : frac > 0 ? 'Just a moment' : ''
+      $('#pfill').style.width = barPct + '%'
+      $('#peta').textContent = barAt >= 1 ? '' : left > 0 ? niceLeft(left * 1000) : frac > 0 ? 'Just a moment' : ''
       $('#pmore').hidden = frac >= 1
-      const stats = [`${pct}%`]
+      const stats = [`${pct}% downloaded`]
       if (s.dlspeed > 0) stats.push(mbps(s.dlspeed))
       stats.push(s.seeds > 0 ? `${s.seeds} ${s.seeds === 1 ? 'person' : 'people'} sharing it` : 'nobody sharing it right now')
       $('#pstats').textContent = stats.join(' · ')
@@ -1605,23 +1782,74 @@ export function playView(seriesId, season, label) {
       $('#cnc').hidden = waited < 20000
     }
     /**
-     * "Watch this while you wait": one episode already whole on the box, from another show (a show being watched first). Play
-     * leaves for it; the download carries on, and when it is done a card says so wherever the viewer is (readyWatch,
-     * registered as the player is left).
+     * "Watch this while you wait": episodes already whole on the box, one per show, from other shows (shows being watched
+     * first), as a carousel. The one showing is played with Play; the others are reached with the arrows beside the dots,
+     * a swipe or a sideways scroll over the card, or Left and Right on a remote while Play has the highlight. Each turn
+     * slides the poster and its words out one way and the next in from the other. Play leaves for the one showing; the
+     * download carries on, and when it is done a card says so wherever the viewer is (readyWatch, registered as the player
+     * is left).
      */
-    let meanwhileAsked = false, meanP = null
+    let meanwhileAsked = false, meanP = null, meanStep = null
     async function offerMeanwhile() {
       meanwhileAsked = true
       const r = await (meanP ?? api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null))
-      const x = r?.item
-      if (!x || !alive || started || $('#pmean')) return
+      const list = (r?.items?.length ? r.items : r?.item ? [r.item] : []).filter(Boolean)
+      if (!list.length || !alive || started || $('#pmean')) return
+      let at = 0, busy = null
+      const many = list.length > 1
       const el = document.createElement('div')
-      el.className = 'p-mean'; el.id = 'pmean'
-      el.innerHTML = `<img alt="" src="/api/art/${x.seriesId}/poster"><div class="pm-t"><small>Watch this while you wait</small><b>${esc(x.series)}</b><span>${esc(epName(x.label))}${x.title ? ' · ' + esc(x.title) : ''}${x.left ? ` · ${x.left} min left` : ''}</span></div><button class="btn primary" type="button" id="pmgo">${I.play} Play</button>`
+      el.className = 'p-mean pm-car' + (many ? ' many' : ''); el.id = 'pmean'
+      el.setAttribute('role', 'group'); el.setAttribute('aria-roledescription', 'carousel'); el.setAttribute('aria-label', 'Watch this while you wait')
+      const item = (x) => {
+        const it = document.createElement('div'); it.className = 'pm-item'
+        it.innerHTML = `<img alt="" src="/api/art/${x.seriesId}/poster"><div class="pm-t"><b>${esc(x.series)}</b><span>${esc(epName(x.label))}${x.title ? ' · ' + esc(x.title) : ''}${x.left ? ` · ${x.left} min left` : ''}</span></div>`
+        $('img', it).onerror = function () { this.style.visibility = 'hidden' }
+        return it
+      }
+      el.innerHTML = `<small class="pm-h">Watch this while you wait</small><div class="pm-stage" aria-live="polite"></div>
+        <button class="btn primary" type="button" id="pmgo">${I.play} Play</button>
+        ${many ? `<div class="pm-nav"><button type="button" class="pm-arrow" data-d="-1" tabindex="-1" aria-label="Previous">${I.back}</button><span class="pm-dots">${list.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</span><button type="button" class="pm-arrow" data-d="1" tabindex="-1" aria-label="Next">${I.next}</button></div>` : ''}`
+      const stage = $('.pm-stage', el)
+      stage.appendChild(item(list[0]))
+      // the other posters fetched now, so each turn slides in a picture rather than an empty frame
+      list.slice(1).forEach((x) => { const im = new Image(); im.src = `/api/art/${x.seriesId}/poster` })
       // Into its kept place under the facts (nothing moves), rising in there (style.css).
       const slot = $('#pmslot'); if (slot) slot.appendChild(el); else $('#pnow')?.after(el)
-      $('#pmgo').onclick = () => { location.hash = playHref(x.seriesId, x) }
-      $('img', el).onerror = function () { this.style.visibility = 'hidden' }
+      $('#pmgo').onclick = () => { location.hash = playHref(list[at].seriesId, list[at]) }
+      /** Turn the carousel by d (+1 the next, -1 the one before), round and round. */
+      const step = (d) => {
+        if (!many || !alive || started) return
+        const was = stage.lastElementChild
+        at = (at + d + list.length) % list.length
+        const now = item(list[at]); stage.appendChild(now)
+        el.querySelectorAll('.pm-dots i').forEach((dot, i) => dot.classList.toggle('on', i === at))
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+        busy?.finish?.()
+        if (still || !now.animate) { was?.remove(); return }
+        const ease = 'cubic-bezier(.22,.8,.24,1)', ms = 420
+        was?.animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-d * 55}%) scale(.9) rotateY(${d * 18}deg)`, opacity: 0 }], { duration: ms, easing: ease, fill: 'forwards' })
+          .finished.then(() => was.remove(), () => was.remove())
+        busy = now.animate([{ transform: `translateX(${d * 55}%) scale(.9) rotateY(${-d * 18}deg)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: ms, easing: ease })
+      }
+      meanStep = step
+      el.querySelectorAll('.pm-arrow').forEach((b) => b.onclick = (e) => { e.stopPropagation(); step(+b.dataset.d) })
+      // a swipe across the card, or a sideways scroll over it (a trackpad, a mouse's tilt wheel or shift + wheel)
+      let x0 = null, y0 = 0
+      el.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) { x0 = e.clientX; y0 = e.clientY } })
+      el.addEventListener('pointerup', (e) => {
+        if (x0 == null) return
+        const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null
+        if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1)
+      })
+      el.addEventListener('pointercancel', () => { x0 = null })
+      let wheelAt = 0
+      el.addEventListener('wheel', (e) => {
+        const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0
+        if (!many || Math.abs(dx) < 4) return
+        e.preventDefault()
+        if (Date.now() - wheelAt < 450) return
+        wheelAt = Date.now(); step(dx > 0 ? 1 : -1)
+      }, { passive: false })
       // The remote lands on it, so OK plays it -- once it can take the highlight: the screen under the logo is still hidden
       // while the logo hands over to it (introOff), and a hidden button cannot be focused.
       if (isTv) {
@@ -1672,10 +1900,13 @@ export function playView(seriesId, season, label) {
         // (Cloudflare gives up at 100 s with a 524) while the download itself carries on fine. That is a wait, not a fault:
         // asked again, for as long as the file is still being fetched, rather than putting "Flix answered 524" over a bar
         // that is still moving.
+        // The same goes for a file the server could not read yet because the part it needs has not arrived (`arriving`:
+        // ffprobe's "End of file" on a partly downloaded episode). That one is asked again for as long as it takes: the
+        // wait screen, its bar and its Back button stay up, and the episode opens once enough of it is here.
         for (let n = 0; ; n++) {
           try { await loadInfo(0, play.position); break } catch (e) {
             const slow = e.gateway || e.status === 503 || /did not answer|took too long/i.test(e.message)
-            if (!alive || started || !slow || !(fetching || play.firstTime) || n >= 40) throw e
+            if (!alive || started || (!e.arriving && (!slow || !(fetching || play.firstTime) || n >= 40))) throw e
             clog('inforetry', {}, { n, status: e.status ?? null, message: String(e.message).slice(0, 120) })
             await new Promise((r) => setTimeout(r, 3000))
             if (!alive || started) return

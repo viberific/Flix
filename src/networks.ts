@@ -27,6 +27,8 @@ const PATTERNS: [string, RegExp][] = [['HBO', /\bhbo\b|^max$/i], ['Crave', /\bcr
  * Services Flix recognises and keeps in the library, but never lists: the person watches these in the
  * service's own app, and Flix is there to supplement them. Netflix, Disney+ and Prime Video are those. Their shows still
  * open, play, and stay in My List and Continue watching; they get no row, no billboard and no place in Discover or search.
+ * A show counts as theirs when it streams on one of them in the watch region (config.tmdb.watchRegion, Canada by default)
+ * as well as when it is their own original: see lookup().
  */
 export const HIDDEN_STREAMERS: readonly string[] = ['Netflix', 'Disney+', 'Prime Video']
 /** True for a show on a service the home screen leaves out (see HIDDEN_STREAMERS). */
@@ -41,6 +43,12 @@ export function isHiddenService(streamer?: string | null): boolean {
  */
 export function isBrowsableService(streamer?: string | null): boolean {
   return !isHiddenService(streamer)
+}
+
+/** The subscription services TMDB (from JustWatch) says carry a show in one country: provider names, as TMDB spells them. */
+export function streamsOn(providers: any, region: string): string[] {
+  const r = providers?.results?.[region]
+  return Array.isArray(r?.flatrate) ? r.flatrate.map((p: any) => String(p?.provider_name ?? '')).filter(Boolean) : []
 }
 
 /** A network name as TMDB or TVmaze spells it, mapped onto one of our rows ('Disney Plus' and 'Disney+' are the same row). */
@@ -84,10 +92,16 @@ async function lookup(seriesId: number): Promise<Net> {
     const key = `api_key=${encodeURIComponent(apiKey)}`
     const id = (await getJson(`${apiUrl}/find/${t.tvdb_id}?external_source=tvdb_id&${key}`)).tv_results?.[0]?.id
     if (id) {
-      const d = await getJson(`${apiUrl}/tv/${id}?${key}`)
+      const d = await getJson(`${apiUrl}/tv/${id}?append_to_response=watch%2Fproviders&${key}`)
       const names: string[] = (d.networks ?? []).map((n: any) => String(n.name))
       out.tmdb_id = id; out.network = names[0] ?? null
       out.streamer = names.map(normalizeStreamer).find(Boolean) ?? null
+      // Where it streams HERE, not who first aired it: an ABC or BBC show that Disney+ or Netflix carries in Canada is one
+      // to watch there, and was showing up on the home screen as if Flix were the place for it. A subscription service
+      // that Flix hides wins over the network's own name. "Netflix basic with Ads" and "Amazon Prime Video with Ads" match too.
+      const here = streamsOn(d['watch/providers'], config.tmdb.watchRegion)
+      const hidden = here.map(normalizeStreamer).find((s) => isHiddenService(s))
+      if (hidden) out.streamer = hidden
       out.first_air = d.first_air_date || null
       out.popularity = typeof d.popularity === 'number' ? d.popularity : null
       out.notable = (out.popularity ?? 0) >= 20

@@ -139,7 +139,7 @@ async function apiFetch(path, body, method, timeoutMs) {
   const took = Date.now() - apiT0
   if (res.status >= 500) clog('apierror', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took, said: String(data.error ?? '').slice(0, 200) })
   else if (took > 5000 && !path.startsWith('/api/diag')) clog('slowapi', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took })
-  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, pin: !!data.pin, gated: !!data.gated, after: data.after ?? null, space: !!data.space, need: Number(data.need) || 0 })
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, pin: !!data.pin, gated: !!data.gated, after: data.after ?? null, space: !!data.space, need: Number(data.need) || 0, arriving: !!data.arriving })
   return data
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -627,12 +627,23 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
       <div class="sp-meter" id="spm"></div>
       <div class="sp-list" id="spl"><div class="dl-load">Looking for what can go…</div></div>
       <div class="row-form"><button type="button" class="btn" id="pc">Not now</button><button type="button" class="btn primary" id="pok" disabled>${interrupt ? 'Get the next episode' : auto ? 'Try again' : 'Download it'}</button></div></div>`
-    document.body.appendChild(m)
-    const end = (v) => { m.remove(); done(v) }
+    // Into the fullscreen player when there is one: added to the page under it, it sat out of sight behind the opening's
+    // streaks, and only showed once the player was left.
+    ;(document.fullscreenElement || document.body).appendChild(m)
+    m.classList.add('sp-modal')
+    let closing = null, removed = false
+    const end = (v) => { if (!m.isConnected) return; clearTimeout(closing); document.removeEventListener('keydown', onKey, true); m.remove(); done(v) }
     $('#pc', m).onclick = () => end(false)
     $('#pok', m).onclick = () => end(true)
     m.addEventListener('click', (e) => { if (e.target === m) end(false) })
-    m.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); end(false) } })
+    // On the document, not the box: removing a show takes its button (and the focus) away, and a key pressed then went to
+    // the page under the box, so Back and Escape did nothing and the box could not be left. Focus that has fallen out of
+    // the box is put back in it.
+    const onKey = (e) => {
+      if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') { e.preventDefault(); e.stopImmediatePropagation(); end(false); return }
+      if (!m.contains(document.activeElement)) { e.preventDefault(); e.stopImmediatePropagation(); (($('#pok', m)?.disabled ? null : $('#pok', m)) || $('[data-rm]:not(:disabled)', m) || $('#pc', m))?.focus({ preventScroll: true }) }
+    }
+    document.addEventListener('keydown', onKey, true)
     const size = (b) => b >= TIB ? (b / TIB).toFixed(b >= 10 * TIB ? 0 : 1).replace(/\.0$/, '') + ' TB' : (b >= 10 * GIB ? Math.round(b / GIB) : (b / GIB).toFixed(1)) + ' GB'
     const eps = (n) => `${n} episode${n === 1 ? '' : 's'}`
     const meter = (sp) => {
@@ -646,9 +657,20 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
     }
     const draw = (r) => {
       const fits = meter(r.space)
+      // Room enough now: the box says so for a moment and closes by itself, and the episode carries on (the same as pressing
+      // the button). Brian: "once you have enough space it should just close ... and then start downloading the episode".
+      // Only after something was removed here: room at the first look means the server and its advice disagree, and closing
+      // then would bring the box straight back.
+      if (fits && removed) {
+        m.classList.add('sp-done')
+        $('#spl', m).innerHTML = `<div class="sp-ready">${I.check}<span>${interrupt ? 'Room made. Getting your next episode' : 'Room made. Starting your episode'}</span></div>`
+        $('#pok', m).focus({ preventScroll: true })
+        closing = setTimeout(() => end(true), 1100)
+        return
+      }
       const list = $('#spl', m)
       if (!r.shows.length) { list.innerHTML = `<div class="sp-none">Nothing can safely go yet: everything here is still seeding, or someone is partway through it.</div>`; ((fits && $('#pok', m)) || $('#pc', m)).focus({ preventScroll: true }); return }
-      list.innerHTML = `<div class="sp-h">${fits ? 'Room made. More you could clear' : 'Top picks to remove'}</div>` + r.shows.map((x, i) => `<div class="sp-item" data-i="${i}">
+      list.innerHTML = `<div class="sp-h">${fits ? 'Room enough now. More you could clear' : 'Top picks to remove'}</div>` + r.shows.map((x, i) => `<div class="sp-item" data-i="${i}">
           <span class="sp-pic"><img src="/api/art/${x.seriesId}/poster" alt="" onerror="this.remove()"></span>
           <span class="sp-t"><b>${esc(x.name)}</b><small>${x.tier === 'watched' ? 'Everyone has watched it' : `Done seeding · Flix can fetch it again${x.waiting.length ? ` · not watched yet by ${esc(x.waiting.join(', '))}` : ''}`}</small><small class="sp-sz">${size(x.bytes)} · ${eps(x.episodes)}</small></span>
           ${r.canFree ? `<button type="button" class="btn sm" data-rm="${i}">Remove</button>` : ''}</div>`).join('')
@@ -658,8 +680,10 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
         b.disabled = true; b.textContent = 'Removing…'
         try {
           const res = await api('/api/space/free', { seriesId: x.seriesId, tier: x.tier })
-          row.classList.add('gone')
+          row.classList.add('gone'); removed = true
           flashNote(`${x.name} removed · ${size(res.freed)} freed`)
+          // the focus goes to the next thing to press, not to the page under the box with the button just taken away
+          ;($('[data-rm]:not(:disabled)', m) || $('#pc', m)).focus({ preventScroll: true })
           setTimeout(() => load(), 320)
         } catch (e) { b.disabled = false; b.textContent = 'Remove'; flashNote(e.message) }
       })
@@ -679,7 +703,7 @@ function askConfirm({ title, body, confirm }) {
     const m = document.createElement('div'); m.className = 'pin-modal'
     m.innerHTML = `<div class="pin-box confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="cft"><b id="cft">${esc(title)}</b><div class="confirm-body">${body}</div>
       <div class="row-form"><button type="button" class="btn" id="pc">Cancel</button><button type="button" class="btn danger" id="pok">${esc(confirm)}</button></div></div>`
-    document.body.appendChild(m)
+    ;(document.fullscreenElement || document.body).appendChild(m)
     const end = (v) => { m.remove(); done(v) }
     $('#pc', m).onclick = () => end(false)
     $('#pok', m).onclick = () => end(true)
@@ -4079,6 +4103,13 @@ function focusRows(stops) {
     holding an arrow key is one continuous slide. The page glides #app (the header is outside it and stays put); a rail
     glides its cards together. */
 const GLIDE_MS = 280, GLIDE_EASE = 'cubic-bezier(.2,.8,.2,1)'
+/**
+ * The page's own Up and Down glide is slower and gentler than a rail's sideways one. A row on a television is most of a screen
+ * away, and the rail's quick, front-loaded curve covered a quarter of that in the first frame and crept the rest: a jump and a
+ * crawl on every press. This one starts at about twice its average speed and settles, and a longer way takes a little longer.
+ */
+const PAGE_GLIDE_EASE = 'cubic-bezier(.3,.6,.25,1)'
+const pageGlideMs = (d) => Math.round(Math.min(420, Math.max(300, 240 + Math.abs(d) * 0.4)))
 const glides = new WeakMap()
 /**
  * The glide moves things with the `translate` property, not `transform`, wherever the WebView has it. A rail's own children
@@ -4125,7 +4156,8 @@ function easeScroll(box, prop, to) {
     if (near.length) els = near
   }
   if (rmq.matches || Math.abs(start) < 2 || !els.length || !els[0].animate) return
-  const anims = els.map((el) => el.animate([glideFrame(axis, start), glideFrame(axis, 0)], { duration: GLIDE_MS, easing: GLIDE_EASE }))
+  const page = box === window
+  const anims = els.map((el) => el.animate([glideFrame(axis, start), glideFrame(axis, 0)], { duration: page ? pageGlideMs(start) : GLIDE_MS, easing: page ? PAGE_GLIDE_EASE : GLIDE_EASE }))
   const g = { els, anims, axis }
   glides.set(sc, g)
   anims[0].onfinish = () => { if (glides.get(sc) === g) glides.delete(sc) }
@@ -4165,6 +4197,14 @@ function revealStop(el, dir = [0, 1]) {
   // Left and Right stay on the row: the page never moves under them, unless the row is not wholly on screen at all.
   if (dir[0]) {
     if (a.top >= barH && a.bottom <= innerHeight) return
+  } else if (isTv && band.matches('.rowwrap')) {
+    // Up and Down through a television's rails: the highlighted rail always comes to the same place, its name just under the
+    // top bar and the next rail showing below it, so every press moves the page by one rail and the highlight stays put
+    // while the rows go by -- a TV home screen's rhythm. Moving only near an edge, and then to the middle, left some presses
+    // still and others sliding most of a screen, the highlight jumping about between them.
+    const head = band.previousElementSibling?.matches?.('h2.sec') ? band.previousElementSibling.getBoundingClientRect().top - pageOff : a.top
+    glide(scrollY + head - barH - 26)
+    return
   } else {
     // Up and Down: only when the row is near an edge, and then by enough to put it a little above the middle, with room for
     // its title below -- rather than the least that shows it, which left the row jammed against the bottom.
@@ -4180,6 +4220,9 @@ function revealStop(el, dir = [0, 1]) {
 // The column the highlight was last moved along, kept across Up and Down so a trip over a short row and back lands where
 // it started instead of drifting toward the middle. Cleared by any sideways move or by focus arriving from elsewhere.
 let stickyX = null, stickyEl = null
+/** When Up or Down last moved the highlight, so a held key walks the rows at ROW_REPEAT_MS rather than the remote's repeat rate. */
+let lastRowStep = 0
+const ROW_REPEAT_MS = 200
 
 addEventListener('keydown', (e) => {
   // Already handled where it happened (the PIN box closing itself on Escape): going back a page as well was a second action.
@@ -4196,6 +4239,11 @@ addEventListener('keydown', (e) => {
   if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing && backToTop()) { e.preventDefault(); return }
   if ((e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing && location.hash.length > 2) { history.back(); return }
   const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]
+  // A held Up or Down on a remote repeats twenty times a second, and each repeat was a row: the page shot past half a dozen
+  // rails in a blur and stopped wherever the key came up. Held, it moves a row at a steady walk instead.
+  if (isTv && dir && dir[1] && e.repeat && !typing) {
+    if (performance.now() - lastRowStep < ROW_REPEAT_MS) { e.preventDefault(); return }
+  }
   // A remote's Up and Down must be able to leave a text field (to the next field or the button under it); Left and Right stay
   // with the caret. A dropdown keeps both, because Up and Down change its value.
   // Left and Right leave it too once the caret has nowhere left to go, or the logo beside the search bar could never be reached.
@@ -4275,8 +4323,12 @@ addEventListener('keydown', (e) => {
       if (chosen) best = chosen.el
     }
   }
-  if (!best) return
+  // Nowhere further down the rails: on a television the press is used up here, or the WebView scrolled the page a notch by
+  // itself at the last rail -- a little jolt under a highlight that had not moved. (Elsewhere it still scrolls, so text below
+  // the last button can be read.)
+  if (!best) { if (isTv && dy && el?.closest?.('.rowwrap')) e.preventDefault(); return }
   e.preventDefault()
+  if (dy) lastRowStep = performance.now()
   best.focus({ preventScroll: true })
   // The remembered column carries a round trip over a short row, but it never STARTS at the top bar or the billboard: from the avatar
   // in the far corner it sent the next Down to the card at the far right of the first rail.

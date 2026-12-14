@@ -4,8 +4,8 @@
 // nobody is seeding (seeders 0), opens onto a page where every episode says it cannot be played -- so it comes off the
 // home rows and off Discover.
 //
-// What it must NOT do is take away the person's own things: a show already downloaded or seeding, one in My List, and one
-// they are part-way through all stay exactly where they are. Measured against the endpoints themselves, so a surface that
+// A show already downloaded or seeding is alive whatever the tracker says, so it stays. A dead one in My List, or one the
+// person was part-way through, does not: it comes back by itself once it can be played again. Measured against the endpoints themselves, so a surface that
 // forgets to apply the rule fails here.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -125,23 +125,25 @@ test('Discover lists what can be watched, and nothing else', async () => {
   assert.ok(!listed.has(UNSOWN), 'the unseeded show is not in Discover')
 })
 
-test('a dead show on My List stays on My List, though it is recommended nowhere', async () => {
+// Brian, after the dead pages were kept for the person's own lists: "I don't want dead shows showing up." A show with
+// nothing anyone can fetch and nothing on the box is gone everywhere, My List and Continue watching included: all it
+// could offer was a page of locked episodes. It comes back by itself once a copy is seeded again or its file arrives.
+test('a dead show is gone from My List too', async () => {
   const body = await get('/api/home')
-  assert.ok(ids(body.myList).has(OURS), 'the show the person added is still in My List')
-  assert.ok(!homeRows(body).has(OURS), 'and it is not offered as a pick at the same time')
+  assert.ok(!ids(body.myList).has(OURS), 'not in My List')
+  assert.ok(!homeRows(body).has(OURS), 'and not offered as a pick')
 })
 
-test('a dead show the person is part-way through stays in Continue watching', async () => {
+test('a dead show the person was part-way through is gone from Continue watching', async () => {
   const body = await get('/api/continue')
   const watching = new Set<number>(body.items.map((c: any) => c.seriesId))
-  assert.ok(watching.has(WATCHING), 'Continue watching is the person\'s own history, not a recommendation')
+  assert.ok(!watching.has(WATCHING))
 })
 
-test('the show itself is not taken away, only its listing', async () => {
-  // A poster is not a dead end for the person who searches for the name: the page opens and says so plainly.
+test('a dead show\'s page says it is not available, rather than opening on locked episodes', async () => {
   const page = await app.inject({ method: 'GET', url: `/api/series/${DEAD}`, headers: { cookie } })
-  assert.equal(page.statusCode, 200)
-  assert.equal(page.json().series.name, NAMES[DEAD])
+  assert.equal(page.statusCode, 404)
+  assert.match(page.json().error, /not available yet/i)
 })
 
 test('a download starting puts the show back on the listings', async () => {

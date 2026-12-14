@@ -280,11 +280,31 @@ test('seasons: with the real season length known, one episode is not a season, a
   assert.deepEqual(withLen([ep(1, 1, 2)], { 1: 2 }), [[1, 'episodes']]) // a double episode covers both
 })
 
-test('seasons: a dead pack gives way to whole singles, but stays when there is nothing else', () => {
+test('seasons: dead shows are not listed: a dead pack carries nothing, and a season needs something alive', () => {
   const dead = { ...pack(1), alive: false }
   assert.deepEqual(seasons([dead, ep(1, 1), ep(1, 2)]), [[1, 'episodes']])
-  assert.deepEqual(seasons([dead, ep(1, 1), ep(1, 3)]), [[1, 'pack']]) // singles have a hole
+  assert.deepEqual(seasons([dead, ep(1, 1), ep(1, 3)]), []) // singles have a hole, and nothing living fills it
+  assert.deepEqual(seasons([dead]), []) // nothing to fetch: the show is not offered
+  assert.deepEqual(seasons([{ ...ep(1, 1), alive: false }, { ...ep(1, 2), alive: false }]), []) // every single dead too
+  assert.deepEqual(seasons([ep(1, 1), ep(1, 2), { ...pack(2), alive: false }]), [[1, 'episodes']]) // a dead season 2 ends the list
+  assert.deepEqual(seasons([{ ...pack(1), alive: false, held: true }]), [[1, 'pack']]) // on the box: it plays, whoever seeds it
   assert.deepEqual(seasons([dead, { ...pack(1), alive: true }, ep(1, 1), ep(1, 3)]), [[1, 'pack']]) // one live pack is enough when singles have a hole
+})
+
+test('seasons: a release that could never be chosen (a conversion in copy-only mode) carries no season', () => {
+  const never = { usable: false, playable: false }
+  // Mostly anime: every copy H.265 or 10-bit. Listed, the season opened on nothing at all.
+  assert.deepEqual(seasons([{ ...pack(1), ...never }]), [])
+  assert.deepEqual(seasons([{ ...ep(1, 1), ...never }, { ...ep(1, 2), ...never }]), [])
+  // A season 2 like that ends the list after season 1.
+  assert.deepEqual(seasons([ep(1, 1), ep(1, 2), { ...pack(2), ...never }]), [[1, 'episodes']])
+  // One such episode leaves a hole the others cannot fill...
+  assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), ...never }]), [])
+  // ...unless a copy that can play covers it, or a pack that can.
+  assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), ...never }, ep(1, 2)]), [[1, 'episodes']])
+  assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), ...never }, pack(1)]), [[1, 'pack']])
+  // A 4K-only season outside copy-only mode still lists: 4K is the fallback when nothing else is there.
+  assert.deepEqual(seasons([{ ...ep(1, 1), playable: false }, { ...ep(1, 2), playable: false }]), [[1, 'episodes']])
 })
 
 test('seasons: single episodes are preferred over a pack, unless the singles cannot carry the season or the pack is already here', () => {
@@ -299,7 +319,7 @@ test('seasons: single episodes are preferred over a pack, unless the singles can
   assert.deepEqual(seasons([pack(1), ep(1, 1), { ...ep(1, 2), alive: false }]), [[1, 'pack']])
   // ...nor one that could not be played as the source (4K, or a conversion in copy-only mode).
   assert.deepEqual(seasons([pack(1), ep(1, 1), { ...ep(1, 2), playable: false }]), [[1, 'pack']])
-  // With no pack to fall back on, those singles still list the season, as before.
+  // With no pack to fall back on, a dead single still fills its hole beside living ones (it shows as locked).
   assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), alive: false }]), [[1, 'episodes']])
 })
 
@@ -504,7 +524,7 @@ test('library: only English-language shows, and a season is judged against its r
   const { db } = await import('../src/db.ts')
   const { listable, catalogChanged, isEnglish } = await import('../src/seasons.ts')
   assert.ok(isEnglish('en') && isEnglish('English') && isEnglish(null) && !isEnglish('ko') && !isEnglish('Korean'))
-  const rel = db.prepare(`INSERT INTO releases (torrent_id, series_id, series, group_name, season, episode, episode_end, is_pack, info_hash, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,0)`)
+  const rel = db.prepare(`INSERT INTO releases (torrent_id, series_id, series, group_name, season, episode, episode_end, is_pack, info_hash, fetched_at, seeders, codec) VALUES (?,?,?,?,?,?,?,?,?,0,5,'H.264')`)
   let t = 1
   const show = (id: number, eps: number[], opts: { pack?: boolean; lang?: string | null; counts?: Record<number, number>; read?: boolean } = {}) => {
     for (const e of eps) rel.run(t++, id, `S${id}`, `S${id} - S01E${e}`, 1, e, e, 0, `h${t}`)
@@ -561,7 +581,16 @@ test('networks: a show\'s service, language and season lengths are read (the air
   const srv = createServer((req, res) => {
     res.setHeader('content-type', 'application/json')
     if (req.url!.startsWith('/find/900')) return void res.end(JSON.stringify({ tv_results: [{ id: 5 }] }))
+    // ABC first aired it, Disney+ carries it in Canada (and Crave in the US, which is not where Flix is): it is Disney+'s.
+    if (req.url!.startsWith('/find/901')) return void res.end(JSON.stringify({ tv_results: [{ id: 6 }] }))
+    if (req.url!.startsWith('/tv/6?')) return void res.end(JSON.stringify({ original_language: 'en', networks: [{ name: 'ABC' }], seasons: [{ season_number: 1, episode_count: 8 }],
+      'watch/providers': { results: { CA: { flatrate: [{ provider_name: 'Disney Plus' }], buy: [{ provider_name: 'Netflix' }] }, US: { flatrate: [{ provider_name: 'Crave' }] } } } }))
+    // HBO's own, streaming in Canada on Crave and on "Netflix basic with Ads": Netflix carries it here, so it is hidden too.
+    if (req.url!.startsWith('/find/902')) return void res.end(JSON.stringify({ tv_results: [{ id: 7 }] }))
+    if (req.url!.startsWith('/tv/7?')) return void res.end(JSON.stringify({ original_language: 'en', networks: [{ name: 'HBO' }], seasons: [{ season_number: 1, episode_count: 8 }],
+      'watch/providers': { results: { CA: { flatrate: [{ provider_name: 'Crave' }, { provider_name: 'Netflix basic with Ads' }] } } } }))
     if (req.url!.startsWith('/tv/5')) return void res.end(JSON.stringify({ original_language: 'en', networks: [{ name: 'Cinemax' }, { name: 'HBO' }], first_air_date: '2024-02-02', popularity: 80,
+      'watch/providers': { results: { CA: { flatrate: [{ provider_name: 'Crave' }] }, US: { flatrate: [{ provider_name: 'Netflix' }] } } },
       seasons: [{ season_number: 0, episode_count: 3 }, { season_number: 1, episode_count: 8 }, { season_number: 2, episode_count: 10 }],
       last_episode_to_air: { season_number: 2, episode_number: 4 } }))
     res.statusCode = 404; res.end('{}')
@@ -576,6 +605,14 @@ test('networks: a show\'s service, language and season lengths are read (the air
     assert.equal(r.streamer, 'HBO'); assert.equal(r.lang, 'en'); assert.equal(r.ver, NET_VER)
     assert.deepEqual(JSON.parse(r.season_counts), { 1: 8, 2: 4 })
     assert.equal(netInfo().get(90)!.popularity, 80)
+    // Where a show streams in the watch region (Canada) decides, whoever first aired it: Netflix, Disney+ and Prime Video are hidden.
+    db.prepare(`INSERT INTO releases (torrent_id, series_id, series, tvdb_id, group_name, info_hash, fetched_at) VALUES (9011, 91, 'ABC Show', 901, 'ABC Show - S01E01', 'h91', 0)`).run()
+    db.prepare(`INSERT INTO releases (torrent_id, series_id, series, tvdb_id, group_name, info_hash, fetched_at) VALUES (9021, 92, 'Both Show', 902, 'Both Show - S01E01', 'h92', 0)`).run()
+    await ensureNet(91); await ensureNet(92)
+    const { isBrowsableService } = await import('../src/networks.ts')
+    const streamer = (id: number) => (db.prepare('SELECT streamer FROM series_net WHERE series_id = ?').get(id) as any).streamer
+    assert.equal(streamer(91), 'Disney+'); assert.equal(isBrowsableService(streamer(91)), false)
+    assert.equal(streamer(92), 'Netflix'); assert.equal(isBrowsableService(streamer(92)), false)
   } finally { config.tmdb.apiUrl = old.apiUrl; config.tmdb.apiKey = old.apiKey; config.art.tvmazeUrl = old.tvmaze; srv.close() }
 })
 
@@ -602,7 +639,7 @@ test('episode pictures: gaps in TMDB are patched from TVmaze, then TMDB\'s other
   const old = { api: config.tmdb.apiUrl, key: config.tmdb.apiKey, tv: config.art.tvmazeUrl, img: config.art.tmdbImages }
   Object.assign(config.tmdb, { apiUrl: `${base}/tmdb`, apiKey: 'k' }); config.art.tvmazeUrl = `${base}/tvmaze`; config.art.tmdbImages = `${base}/img`
   try {
-    db.prepare(`INSERT INTO releases (torrent_id, series_id, series, tvdb_id, group_name, season, episode, episode_end, is_pack, info_hash, fetched_at) VALUES (7001, 70, 'Pic Show', 700, 'Pic Show - Season 1', 1, NULL, NULL, 1, 'pp', 0)`).run()
+    db.prepare(`INSERT INTO releases (torrent_id, series_id, series, tvdb_id, group_name, season, episode, episode_end, is_pack, info_hash, fetched_at, seeders, codec) VALUES (7001, 70, 'Pic Show', 700, 'Pic Show - Season 1', 1, NULL, NULL, 1, 'pp', 0, 5, 'H.264')`).run()
     db.prepare('INSERT INTO series_sync VALUES (70, 0)').run()
     db.prepare(`INSERT INTO series_net (series_id, fetched_at, lang, season_counts, ver) VALUES (70,0,'en','{}',3)`).run()
     catalogChanged()
@@ -1713,4 +1750,26 @@ test('a play that turns an engine-held torrent back on counts the bytes it will 
   assert.equal(addedBytes(files, new Set([0, 1, 2]), false), GB, 'turning E03 on adds its gigabyte; a running E02 is already counted by the engine')
   assert.equal(addedBytes(files, new Set([0, 1, 2]), true), 2 * GB, 'a stopped torrent resuming adds what E02 still has to fetch')
   assert.equal(addedBytes(files, new Set([0]), false), 0, 'playing a finished episode fetches nothing')
+})
+
+test('trailers and clips: only English ones, and clips must be the cast or makers on this show', async () => {
+  const { looksEnglish, clipTitleFits } = await import('../src/details.ts')
+  assert.equal(looksEnglish('Severance — Official Trailer | Apple TV+'), true)
+  assert.equal(looksEnglish('Jujutsu Kaisen Season 2 | OFFICIAL TRAILER | English Dub'), true)
+  assert.equal(looksEnglish('呪術廻戦 第2期 PV'), false)
+  assert.equal(looksEnglish('Jujutsu Kaisen Season 2 PV2'), false)
+  assert.equal(looksEnglish('Jujutsu Kaisen Season 2 Trailer [English Sub]'), false) // still Japanese
+  assert.equal(looksEnglish('Severance | Tráiler oficial | Apple TV+'), false)
+  assert.equal(looksEnglish('Severance - Bande annonce VOSTFR'), false)
+  assert.equal(looksEnglish('Severance Trailer (Deutsch)'), false)
+  assert.equal(looksEnglish('Сериал Разделение трейлер'), false)
+  assert.equal(looksEnglish(null), true) // nothing to go on
+  assert.equal(clipTitleFits('Severance: Adam Scott and Britt Lower Cast Interview', 'Severance', { year: 2022 }), true)
+  assert.equal(clipTitleFits('Severance — Inside the Episode | Apple TV+', 'Severance', { year: 2022 }), true)
+  assert.equal(clipTitleFits('Severance Behind the Scenes Featurette', 'Severance', { year: 2022 }), true)
+  assert.equal(clipTitleFits('Severance Season 2 Reaction and Review', 'Severance', { year: 2022 }), false) // someone else's opinion
+  assert.equal(clipTitleFits('Severance Ending Explained', 'Severance', { year: 2022 }), false)
+  assert.equal(clipTitleFits('Severance Official Trailer', 'Severance', { year: 2022 }), false) // a trailer, not a clip
+  assert.equal(clipTitleFits('Dark Matter Cast Interview', 'Dark', { year: 2017 }), false) // another show
+  assert.equal(clipTitleFits('Severance Cast Interview (Entrevista en español)', 'Severance', { year: 2022 }), false)
 })

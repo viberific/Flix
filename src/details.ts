@@ -9,8 +9,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS series_details (
 try { db.exec('ALTER TABLE series_details ADD COLUMN trailers TEXT') } catch { /* already present */ }
 // Which version of the lookup wrote the row; older rows are read again (2 added the cast's photos, 3 checks that a trailer is the show's own, 4 tells it from another show of the same name, 5 from a film of the same name).
 try { db.exec('ALTER TABLE series_details ADD COLUMN v INTEGER NOT NULL DEFAULT 0') } catch { /* already present */ }
+// Clips to play after the trailers while a first download is waited for: featurettes, behind the scenes, the cast talking
+// about the show (a JSON array of YouTube ids, English only, each checked to play). NULL = not looked up yet (version 7).
+try { db.exec('ALTER TABLE series_details ADD COLUMN clips TEXT') } catch { /* already present */ }
+/** The lookup's version: 7 keeps only English videos and finds clips too. Rows written by an older one are read again. */
+const DETAILS_V = 7
 
-export interface Details { overview: string | null; cast: { name: string; role: string; photo?: string | null }[]; trailer: string | null; trailers: string[]; year: number | null }
+export interface Details { overview: string | null; cast: { name: string; role: string; photo?: string | null }[]; trailer: string | null; trailers: string[]; clips: string[]; year: number | null }
 
 const YT_ID = /^[\w-]{11}$/
 /** The 11-character YouTube video id out of a bare id or any youtube URL; null when it isn't one. */
@@ -21,14 +26,16 @@ export function youtubeId(v?: string | null): string | null {
 }
 
 export function getDetails(seriesId: number): Details | null {
-  const r = db.prepare('SELECT overview, cast_json, trailer, trailers, year FROM series_details WHERE series_id = ?').get(seriesId) as any
+  const r = db.prepare('SELECT overview, cast_json, trailer, trailers, clips, year FROM series_details WHERE series_id = ?').get(seriesId) as any
   if (!r) return null
   let cast: Details['cast'] = []
   try { cast = JSON.parse(r.cast_json ?? '[]') } catch { /* keep empty */ }
   let trailers: string[] = []
   // A row from before trailers were listed has only its one trailer.
   try { trailers = (r.trailers === null ? [youtubeId(r.trailer)] : JSON.parse(r.trailers) as unknown[]).filter((x): x is string => typeof x === 'string' && YT_ID.test(x)) } catch { /* keep empty */ }
-  return { overview: r.overview, cast, trailer: r.trailer, trailers, year: r.year }
+  let clips: string[] = []
+  try { clips = (JSON.parse(r.clips ?? '[]') as unknown[]).filter((x): x is string => typeof x === 'string' && YT_ID.test(x) && !trailers.includes(x)) } catch { /* keep empty */ }
+  return { overview: r.overview, cast, trailer: r.trailer, trailers, clips, year: r.year }
 }
 
 async function tmdb(path: string): Promise<any> {
@@ -46,6 +53,37 @@ export function bareName(series: string): string {
 const words = (s: string) => ` ${s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `
 /** Videos about a show that are not its trailer. */
 const NOT_A_TRAILER = / (?:reaction|reacts?|review|explained|ending|recap|breakdown|fan ?made|concept|parody|analysis|theories|theory|easter eggs?|behind the scenes|interview|clip|scene|full episode|music video|lyrics?|movie|film|full movie|in theaters|in theatres|theatrical|cinemas?|box office|imax|dvd|blu ray) /
+
+/**
+ * Whether a video's title reads as an English one: the only videos Flix plays are in English (Brian: "the only videos that
+ * should play for trailers are English"). Written in another script (Japanese, Korean, Cyrillic, Arabic...), or saying it
+ * is dubbed, subtitled or in another language -- or an English-subtitled one, which is still in another language, and a
+ * Japanese "PV" -- it is not. An English dub is.
+ */
+const OTHER_SCRIPT = /[\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0900-\u0dff\u0e00-\u0e7f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f]/
+const OTHER_LANGUAGE = / (?:sub(?:s|bed|titled|titles)?|eng ?subs?|english sub(?:s|bed|titled|titles)?|subtitulad[oa]|legendad[oa]|doblad[oa]|dublad[oa]|dublado|vostfr|vost|vf|vo|vose|deutsch|german|francais|french|espanol|spanish|latino|castellano|italiano|italian|portugues|portuguese|brasil|hindi|tamil|telugu|japanese|korean|chinese|mandarin|cantonese|russian|turkish|arabic|polish|dutch|nederlands|svenska|swedish|norsk|danish|dansk|thai|tagalog|indonesian|pv\d*|cm\d*|trailer oficial|trailer officiel|bande annonce|avance|teaser oficial) /
+export function looksEnglish(title: string | null | undefined): boolean {
+  if (!title) return true // nothing to go on: given the benefit of the doubt, as for playing
+  if (OTHER_SCRIPT.test(title)) return false
+  const t = words(title).replace(/ english dub(?:bed)? /g, ' ')
+  return !OTHER_LANGUAGE.test(t)
+}
+
+/** Words that say a video is the cast or the makers talking about the show, or a look behind it: what plays after the trailers. */
+const CLIP_WORDS = /\b(?:interviews?|cast|behind[- ]the[- ]scenes|featurettes?|first look|sneak peek|inside|making of|bts|panel|comic[- ]?con|sdcc|talks?|discuss(?:es)?|on set|exclusive|bloopers?|gag reel|clips?)\b/i
+/** Videos about a show that the clips leave out all the same: other people's opinions of it, and anything that gives it away. */
+const NOT_A_CLIP = / (?:reaction|reacts?|review|explained|ending|recap|breakdown|fan ?made|concept|parody|analysis|theories|theory|easter eggs?|full episode|music video|lyrics?|spoilers?|ranking|ranked|vs|podcast|live stream|livestream) /
+/**
+ * Whether a video's YouTube title says it is this show's cast or makers talking about it, or a look behind the scenes: the
+ * same test of the show's own name as a trailer's (another show or film of the same name is told apart the same way), with
+ * one of the clip words in place of "trailer", nothing that is someone else's opinion of it, and in English.
+ */
+export function clipTitleFits(title: string, series: string, facts: ShowFacts | number | null = null): boolean {
+  if (!CLIP_WORDS.test(title) || NOT_A_CLIP.test(words(title)) || !looksEnglish(title)) return false
+  // Read as a trailer's title with its clip words standing in for "trailer", so the name, year, network and country rules
+  // are the trailer's own: "Severance Cast Interview" becomes "Severance Trailer Trailer".
+  return trailerTitleFits(title.replace(new RegExp(CLIP_WORDS.source, 'gi'), 'trailer'), series, facts)
+}
 
 /** What tells one show from another of the same name: the years it ran, where it was made and who showed it. */
 export interface ShowFacts {
@@ -140,6 +178,18 @@ async function searchYoutube(name: string, facts: ShowFacts): Promise<string[]> 
   return [...new Set([...(await res.text()).matchAll(/"videoRenderer":\{"videoId":"([\w-]{11})"/g)].map((m) => m[1]))].slice(0, 8)
 }
 
+/** YouTube's top hits for "<name> [network] cast interview", best first: what the cast and makers have said about the show. */
+async function searchYoutubeClips(name: string, facts: ShowFacts): Promise<string[]> {
+  if (!config.art.youtubeSearch) return []
+  const q = [bareName(name), facts.ambiguous ? facts.network : null, facts.movieNamed ? 'tv series' : null, 'cast interview'].filter(Boolean).join(' ')
+  const res = await fetch(`${config.art.youtubeSearch}?search_query=${encodeURIComponent(q)}&sp=EgIQAQ%253D%253D`, {
+    headers: { 'accept-language': 'en-US,en;q=0.9', cookie: 'CONSENT=YES+1', 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' },
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (!res.ok) throw new Error(`YouTube HTTP ${res.status}`)
+  return [...new Set([...(await res.text()).matchAll(/"videoRenderer":\{"videoId":"([\w-]{11})"/g)].map((m) => m[1]))].slice(0, 12)
+}
+
 /**
  * Whether a video can be played in an embedded player: YouTube's oEmbed answers 401/403/404 for private, removed and
  * embedding-disabled videos. If YouTube can't be reached the video gets the benefit of the doubt (the player tries the next one if it fails).
@@ -170,7 +220,7 @@ export function queueDetails(seriesId: number): Promise<void> {
   const have = db.prepare('SELECT fetched_at, trailers, v FROM series_details WHERE series_id = ?').get(seriesId) as any
   // Version 6 looks in more places (the IMDb id, season trailers, videos with no language): a show that came up empty under
   // version 5 is looked at again, one that already has trailers keeps them until its usual refresh.
-  if (have && have.fetched_at > now() - 14 * 86400 && have.trailers !== null && (have.v >= 6 || (have.v >= 5 && have.trailers !== '[]'))) return Promise.resolve()
+  if (have && have.fetched_at > now() - 14 * 86400 && have.trailers !== null && have.v >= DETAILS_V) return Promise.resolve()
   if ((failedAt.get(seriesId) ?? 0) > Date.now() - 6 * 3600_000) return Promise.resolve()
   const p = (async () => {
     try {
@@ -183,8 +233,13 @@ export function queueDetails(seriesId: number): Promise<void> {
       // Videos with no language set are asked for too: many shows' only trailers carry none, and were never seen.
       if (id) d = await tmdb(`/tv/${id}?append_to_response=aggregate_credits,videos&include_video_language=en,null`)
       const cast = (d?.aggregate_credits?.cast ?? []).slice(0, 12).map((c: any) => ({ name: String(c.name), role: String(c.roles?.[0]?.character ?? ''), photo: c.profile_path ? `${config.art.tmdbImages}/w185${c.profile_path}` : null }))
-      const isClip = (v: any) => v.site === 'YouTube' && YT_ID.test(v.key) && (v.type === 'Trailer' || v.type === 'Teaser')
-      let vids = (d?.videos?.results ?? []).filter((v: any) => v.site === 'YouTube' && YT_ID.test(v.key))
+      // English only. TMDB marks most videos with their language; one marked with none is let through when its name reads as
+      // English (anime's Japanese trailers often carry no language and a Japanese name).
+      const english = (v: any) => (v.iso_639_1 === 'en' || !v.iso_639_1 || v.iso_639_1 === 'xx') && looksEnglish(v.name) && (v.iso_639_1 === 'en' || !/^(?:jp|kr|cn|tw|hk)$/i.test(String(v.iso_3166_1 ?? '')))
+      const isClip = (v: any) => v.site === 'YouTube' && YT_ID.test(v.key) && (v.type === 'Trailer' || v.type === 'Teaser') && english(v)
+      /** The cast and makers talking about it, or a look behind it: TMDB files those under these types. */
+      const isExtra = (v: any) => v.site === 'YouTube' && YT_ID.test(v.key) && ['Featurette', 'Behind the Scenes', 'Clip', 'Bloopers'].includes(v.type) && english(v)
+      let vids = (d?.videos?.results ?? []).filter((v: any) => v.site === 'YouTube' && YT_ID.test(v.key) && english(v))
       // TMDB files many shows' trailers under a season rather than the show: the first season's (what a new viewer starts
       // on) and then the latest one's are added when the show's own list is thin. Still found by the show's own id, so trusted.
       if (id && vids.filter(isClip).length < 3) {
@@ -218,9 +273,29 @@ export function queueDetails(seriesId: number): Promise<void> {
         if (!c.playable) continue
         // No title means YouTube could not be asked: the video gets the benefit of the doubt, as for playing.
         if (!trusted.has(id) && t.series && c.title && !trailerTitleFits(c.title, t.series, facts)) continue
+        // English, whoever found it: TMDB's language mark is not always right, and a search finds every dub.
+        if (!looksEnglish(c.title)) continue
         trailers.push(id)
       }
-      db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, v) VALUES (?,?,?,?,?,?,?,6)').run(seriesId, d?.overview || null, JSON.stringify(cast), trailers[0] ?? null, year, now(), JSON.stringify(trailers))
+      // After the trailers, while a first download is waited for: the cast and makers talking about the show, and looks
+      // behind it. TMDB's first (its own, by the show's id: Featurette, Behind the Scenes...), Featurettes and interviews
+      // ahead of plain scenes; then, when that is thin, a YouTube search for the cast's interviews, each kept only when its
+      // title says it is this show's (clipTitleFits) and it is in English. As many as there are, up to eight, so there is
+      // something playing for as long as the wait goes on.
+      const extraRank = (v: any) => ({ Featurette: 0, 'Behind the Scenes': 1, Clip: 2, Bloopers: 3 } as Record<string, number>)[v.type] ?? 4
+      const ownClips = new Set<string>([...vids].filter(isExtra).sort((a: any, b: any) => extraRank(a) - extraRank(b) || Number(!b.official) - Number(!a.official)).map((v: any) => v.key as string))
+      const clipCands: string[] = [...ownClips]
+      if (ownClips.size < 5 && t.series) clipCands.push(...await searchYoutubeClips(t.series, facts).catch((e) => { console.warn(`[details] clip search for series ${seriesId}: ${e.message}`); return [] as string[] }))
+      const clips: string[] = []
+      for (const id of new Set(clipCands)) {
+        if (clips.length >= 8) break
+        if (trailers.includes(id)) continue
+        const c = await trailerCheck(id)
+        if (!c.playable || !looksEnglish(c.title)) continue
+        if (!ownClips.has(id) && (!c.title || !clipTitleFits(c.title, t.series, facts))) continue // a stranger's video needs its title to say so
+        clips.push(id)
+      }
+      db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, clips, v) VALUES (?,?,?,?,?,?,?,?,?)').run(seriesId, d?.overview || null, JSON.stringify(cast), trailers[0] ?? null, year, now(), JSON.stringify(trailers), JSON.stringify(clips), DETAILS_V)
     } catch (e: any) { failedAt.set(seriesId, Date.now()); console.warn(`[details] series ${seriesId}: ${e.message}`) }
   })().finally(() => { pending.delete(seriesId) }) // always after the set below: a finally never runs synchronously
   pending.set(seriesId, p)
