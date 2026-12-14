@@ -167,7 +167,11 @@ export function dropDirect(videoId: string) { cache.delete(videoId) }
 const PIECE = 2 * 1024 * 1024
 const TRAILER_DIR = join(config.dataDir, 'trailers')
 const KEEP = 200
-const fileOf = (videoId: string) => join(TRAILER_DIR, `${videoId}.mp4`)
+const KEEP_BYTES = 3 * 1024 ** 3
+// `.hd.mp4`: a copy up to 1080p. The copies kept before were YouTube's 360p file (sized for a 448-pixel card), which looked
+// soft in the first-download screen's window on a television ("the Flix trailer preview ... is very low resolution"); they
+// are no longer read, and go as the folder is pruned.
+const fileOf = (videoId: string) => join(TRAILER_DIR, `${videoId}.hd.mp4`)
 
 /** A trailer already kept on the box, or null. */
 export function keptTrailer(videoId: string): { path: string; size: number } | null {
@@ -244,9 +248,11 @@ export function keepTrailer(videoId: string): Promise<void> {
   const job = (saveChain = saveChain.catch(() => {}).then(async () => {
     if (keptTrailer(videoId)) return
     mkdirSync(TRAILER_DIR, { recursive: true })
+    // The sharp copy first: yt-dlp joins a 1080p picture to its sound. YouTube's one file with both is 360p, and is kept only
+    // when that cannot be had (no yt-dlp, or YouTube turned it away).
+    if (await downloadTrailer(videoId)) return
     let head
     try { head = await trailerHead(videoId) } catch (e: any) {
-      if (await downloadTrailer(videoId)) return // yt-dlp fetched it itself
       trailerState.keepError = { videoId, message: String(e?.message ?? e).slice(0, 300), at: Date.now() }
       throw e
     }
@@ -269,7 +275,6 @@ export function keepTrailer(videoId: string): Promise<void> {
       prune()
     } catch (e: any) {
       out.destroy(); rmSync(part, { force: true })
-      if (await downloadTrailer(videoId)) return // the pass-through broke off: yt-dlp fetched it itself
       console.warn(`[trailer] could not keep ${videoId}: ${e?.message ?? e}`)
       trailerState.keepError = { videoId, message: String(e?.message ?? e).slice(0, 300), at: Date.now() }
     }
@@ -282,8 +287,14 @@ export function keepTrailer(videoId: string): Promise<void> {
 function prune() {
   try {
     const all = readdirSync(TRAILER_DIR).filter((f) => f.endsWith('.mp4') && !f.includes('.dl.') && !f.endsWith('.level.mp4'))
-      .map((f) => ({ f, t: statSync(join(TRAILER_DIR, f)).mtimeMs })).sort((x, y) => y.t - x.t)
-    for (const { f } of all.slice(KEEP)) rmSync(join(TRAILER_DIR, f), { force: true })
+      .map((f) => { const st = statSync(join(TRAILER_DIR, f)); return { f, t: st.mtimeMs, size: st.size } }).sort((x, y) => y.t - x.t)
+    // The newest, up to KEEP of them and KEEP_BYTES in all (a 1080p copy is several times a 360p one); an old 360p copy
+    // (plain .mp4, no longer read) goes with them.
+    let bytes = 0
+    all.forEach(({ f, size }, i) => {
+      bytes += size
+      if (i >= KEEP || bytes > KEEP_BYTES || !f.endsWith('.hd.mp4')) rmSync(join(TRAILER_DIR, f), { force: true })
+    })
   } catch { /* nothing kept yet */ }
 }
 
@@ -315,7 +326,8 @@ export function downloadTrailer(videoId: string): Promise<boolean> {
       clean()
       const ok = await new Promise<boolean>((done) => {
         const p = spawn('nice', ['-n', '10', bin, '--no-playlist', '--no-warnings', '--no-progress', '--no-mtime', '--max-filesize', '200M',
-          '-f', 'b[ext=mp4][vcodec^=avc1][height<=720]/bv*[ext=mp4][vcodec^=avc1][height<=720]+ba[ext=m4a]/b[ext=mp4][height<=720]/bv*[height<=720]+ba/b',
+          // H.264 (every television decodes it) up to 1080p, picture and sound joined; YouTube's single files stop at 360p.
+          '-f', 'bv*[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc1][height<=1080]/bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b',
           '--merge-output-format', 'mp4', '--js-runtimes', `node:${process.execPath}`,
           '-o', `${base}.%(ext)s`, `https://www.youtube.com/watch?v=${videoId}`], { stdio: ['ignore', 'ignore', 'pipe'] })
         let err = ''

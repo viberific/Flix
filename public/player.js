@@ -38,7 +38,6 @@ import {
   spaceModal,
   store,
   top,
-  trailerIdsOf,
   trailerSound,
   ytApi,
   ytIdentity,
@@ -1491,53 +1490,149 @@ export function playView(seriesId, season, label) {
       meanP ??= api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
       meanP.then((r) => { if (alive && !started && !r?.item) $('#wait')?.classList.add('nomean') })
     }
+    /**
+     * The first download's window: the show's trailers, then its clips (the cast and makers talking about it, looks behind
+     * it), one after another and round again for as long as the download takes -- all English (the server sees to that).
+     * Each one fades into the next instead of dropping back to the banner between them:
+     * - elsewhere, two YouTube players take turns: the next is loaded (cued, paused, unseen) while the one showing plays,
+     *   started a couple of seconds before that one ends, and once its picture is really moving (ytSettled) it fades in over
+     *   it as the sound passes across;
+     * - on a television, which may not decode two videos at once, the last frame of the one ending is held (drawn onto a
+     *   canvas, its video let go), and the next fades in over that still.
+     * YouTube picks its picture by the size of its player, and the window is small, so its player is laid out at 720p or
+     * more and scaled down to fit (sharp, where a player the window's own size was given 360p).
+     */
     function frameTrailer() {
       const frame = $('#pframe'); if (!frame) return
-      let dead = false, player = null, sound = null, settling = null, last = -1, box = null, ok = [], n = 0, events = null
-      const fade = (on) => box?.classList.toggle('on', on)
-      // now: a television takes it away at once, as it is about to start the episode's own decoder.
+      let dead = false, reel = [], n = 0, cur = null, next = null, watch = null, ro = null, k = 0
+      const LEAD = 2.2 // seconds before the end that the next one is started
+      const CUE = 9 // seconds before the end that the next one is loaded
+      const FADE_MS = 900
       frameTr = (now = false) => {
         if (dead) return
-        dead = true; frameTr = null; settling?.(); settling = null; fade(false)
-        const p = player, b = box; player = null
-        const end = () => { sound?.cancel(); try { p?.destroy?.() } catch { /* already gone */ } b?.remove() }
-        if (now || !sound) end(); else sound.down(TRAILER_SOUND_OUT_MS, end)
+        dead = true; frameTr = null; clearInterval(watch); ro?.disconnect()
+        for (const sl of [next, cur]) if (sl) drop(sl, now)
+        cur = next = null
       }
-      // The TV plays Flix's own copy of each trailer in a plain <video> (YouTube's player never plays in its WebView), made
-      // afresh for each one; elsewhere YouTube's player is handed the next one.
-      const play1 = () => {
-        last = -1; settling?.(); settling = null; fade(false)
-        if (!isTv) { try { player.loadVideoById({ videoId: ok[n % ok.length] }) } catch { /* gone */ } return }
-        try { player?.destroy?.() } catch { /* gone */ }
-        sound?.cancel(); sound = null
-        const ph = document.createElement('div'); box.appendChild(ph)
-        player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(ok[n % ok.length])}`, events)
+      /** Take a slot away: its sound eased out (at once when `now`), then its player and box. */
+      const drop = (sl, now = false) => {
+        sl.gone = true; sl.settling?.(); sl.box.classList.remove('on')
+        const end = () => { sl.sound?.cancel(); try { sl.player?.destroy?.() } catch { /* gone */ } setTimeout(() => sl.box.remove(), now ? 0 : FADE_MS) }
+        if (now || !sl.sound) end(); else sl.sound.down(TRAILER_SOUND_OUT_MS, end)
+      }
+      /** YouTube's player laid out big enough to be given a sharp picture, scaled down to cover the window. */
+      const fit = () => {
+        const fw = frame.clientWidth, fh = frame.clientHeight
+        if (!fw || !fh) return
+        const w = Math.round(Math.max(1280, Math.min(1920, fw * (devicePixelRatio || 1))))
+        const h = Math.round(w * 9 / 16)
+        frame.style.setProperty('--trw', w + 'px'); frame.style.setProperty('--trh', h + 'px')
+        frame.style.setProperty('--trs', String(Math.max(fw / w, fh / h) * 1.04))
+      }
+      /** A player for reel[i] in a box of its own, unseen until it is shown. `go`: play at once (else loaded and held). */
+      const slot = (i, go) => {
+        const id = reel[i % reel.length], sl = { i: i % reel.length, id, box: document.createElement('div'), player: null, sound: null, last: -1, settled: false, settling: null, gone: false, go }
+        sl.box.className = 'pf-tr'; frame.appendChild(sl.box)
+        const ph = document.createElement('div'); ph.id = 'pftp' + (++k); sl.box.appendChild(ph)
+        const events = {
+          onReady: (e) => {
+            if (dead || sl.gone) return
+            e.target.mute(); sl.sound = trailerSound(e.target)
+            try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ }
+            if (sl.go) e.target.playVideo()
+          },
+          onStateChange: (e) => {
+            if (dead || sl.gone) return
+            sl.last = e.data
+            if (e.data === 2 && sl.sound?.refused()) return
+            if (e.data === 1 && !sl.settled) sl.settling ??= ytSettled(sl.player, () => sl.last, () => { sl.settling = null; if (!dead && !sl.gone) { sl.settled = true; shown(sl) } })
+            else if (e.data === 0 && sl === cur) ended()
+          },
+          // Private, removed or not embeddable: out of the reel, and the next one tried; with none left the banner stays.
+          onError: () => {
+            if (dead || sl.gone) return
+            const at = reel.indexOf(sl.id)
+            if (at >= 0) reel.splice(at, 1)
+            drop(sl, true)
+            if (sl === next) next = null
+            if (!reel.length) { frameTr?.(true); return }
+            if (sl === cur) { cur = null; begin(next ? null : Math.max(0, at) % reel.length) }
+          },
+        }
+        if (isTv) { $('#' + ph.id, sl.box)?.remove(); const h = document.createElement('div'); sl.box.appendChild(h); sl.player = videoTrailer(h, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(id)}`, events); if (!go) try { sl.player.pauseVideo() } catch { /* fine */ } }
+        else sl.player = new YT.Player(ph.id, { videoId: id, host: 'https://www.youtube-nocookie.com',
+          playerVars: { ...ytIdentity(), autoplay: go ? 1 : 0, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
+          events })
+        return sl
+      }
+      /** A slot's picture is really moving: it fades in (over the one before, which then goes), its sound swelling in. */
+      const shown = (sl) => {
+        if (sl === next) {
+          const was = cur; cur = sl; next = null
+          if (was) { was.sound?.down(FADE_MS); setTimeout(() => { if (!was.gone) drop(was, true) }, FADE_MS + 60) }
+        }
+        if (sl !== cur) return
+        sl.box.classList.add('on'); ambEnd(); sl.sound?.up()
+      }
+      /** Where in the reel the one after this slot is (by its video, since a video that fails is taken out of the reel). */
+      const after = (sl) => { const at = reel.indexOf(sl.id); return at < 0 ? sl.i % reel.length : (at + 1) % reel.length }
+      /** Start with reel[i] (or whatever comes next when `i` is null). */
+      const begin = (i) => {
+        if (dead || !reel.length) return
+        if (i == null) { if (next) { next.go = true; try { next.player.playVideo() } catch { /* not ready */ } return } i = n }
+        n = i % reel.length
+        if (next) { drop(next, true); next = null }
+        cur = slot(n, true)
+      }
+      /** The one showing came to its end before the next was moving: the next starts now; on a TV its last frame holds meanwhile. */
+      const ended = () => {
+        if (!cur) return
+        if (isTv) hold(cur)
+        if (!next) next = slot(after(cur), true)
+        else { next.go = true; try { next.player.playVideo() } catch { /* not ready */ } }
+      }
+      /** A television's ended video, its last frame kept on a canvas in its place and the video itself let go. */
+      const hold = (sl) => {
+        if (sl.held) return
+        sl.held = true
+        try {
+          const v = sl.player.getIframe(), c = document.createElement('canvas')
+          c.width = v.videoWidth || 640; c.height = v.videoHeight || 360; c.className = 'pv-vid'
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height)
+          sl.box.appendChild(c)
+        } catch { /* no frame to keep: the banner shows through for a moment */ }
+        sl.sound?.cancel()
+        try { sl.player.destroy() } catch { /* gone */ }
       }
       ;(async () => {
-        let ids; try { ids = await trailerIdsOf(seriesId) } catch { return }
-        if (dead || !ids?.length) return
-        if (!isTv) try { await ytApi() } catch { return }
-        if (dead || !frame.isConnected) return
-        ok = [...ids]
-        box = document.createElement('div'); box.className = 'pf-tr'; box.innerHTML = '<div id="pftp"></div>'
-        frame.appendChild(box)
-        events = {
-            onReady: (e) => { if (dead) return; e.target.mute(); sound = trailerSound(e.target); try { e.target.getIframe?.()?.setAttribute('tabindex', '-1') } catch { /* fine */ } e.target.playVideo() },
-            // Shown only once it has played for a moment, so YouTube's own play mark is never seen (see ytSettled).
-            onStateChange: (e) => {
-              if (dead) return
-              last = e.data
-              if (e.data === 2 && sound?.refused()) return
-              if (e.data === 1 && !box.classList.contains('on')) settling ??= ytSettled(player, () => last, () => { settling = null; if (dead) return; fade(true); ambEnd(); sound?.up() })
-              else if (e.data === 0) { n++; play1() } // the next trailer, round and round until the episode is ready
-            },
-            // Private, removed or not embeddable: dropped, and the next one tried; with none left the banner stays.
-            onError: () => { if (dead) return; ok.splice(n % ok.length, 1); if (ok.length) play1(); else frameTr?.(true) },
+        // Still being looked up on the box (a show nobody has opened before): asked again for a few seconds.
+        let r = null
+        for (let tries = 0; tries < 4 && !dead; tries++) {
+          try { r = await api(`/api/trailer/${seriesId}`) } catch { return }
+          if (!r?.pending) break
+          await new Promise((res) => setTimeout(res, 4000))
         }
-        player = isTv ? null : new YT.Player('pftp', { videoId: ok[0], host: 'https://www.youtube-nocookie.com',
-          playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
-          events })
-        if (isTv) { $('#pftp', box)?.remove(); play1() }
+        reel = [...new Set([...(r?.ids ?? []), ...(r?.clips ?? [])])]
+        if (dead || !reel.length) return
+        // The television plays the box's own copies: every one of them is fetched ahead, sharp, while the first plays.
+        if (isTv) api(`/api/trailer/${seriesId}/prep?all=1`).catch(() => {})
+        else try { await ytApi() } catch { return }
+        if (dead || !frame.isConnected) return
+        fit(); ro = new ResizeObserver(fit); ro.observe(frame)
+        begin(0)
+        // Each quarter second: the next one loaded a few seconds before the end of the one showing, and started just before it.
+        watch = setInterval(() => {
+          if (dead || !cur?.settled || cur.held || reel.length < 1) return
+          let d = 0, t = 0
+          try { d = Number(cur.player.getDuration()) || 0; t = Number(cur.player.getCurrentTime()) || 0 } catch { return }
+          if (!d) return
+          const left = d - t
+          // (A television loads nothing ahead: its <video> plays as soon as it is made, and it may not decode two at once.
+          // It starts the next one at the end, over the held last frame: see ended.)
+          if (isTv) return
+          if (!next && left <= CUE) next = slot(after(cur), false)
+          if (next && !next.go && left <= LEAD) { next.go = true; try { next.player.playVideo() } catch { /* not ready yet: onReady plays it */ } }
+        }, 250)
       })()
     }
     /**

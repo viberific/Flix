@@ -690,8 +690,9 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
   let d = getDetails(id)
   if (!d) { await Promise.race([queueDetails(id).catch(() => {}), new Promise((r) => setTimeout(r, 8000).unref())]); d = getDetails(id) } // BTN's own link is never served unchecked
   const ids = d ? d.trailers : []
-  // Still being looked up: said so, so the page asks again rather than deciding this show has no trailer.
-  return { ids: ids.slice(0, 3), pending: !d && detailsPending(id) }
+  // Still being looked up: said so, so the page asks again rather than deciding this show has no trailer. `clips` are the
+  // cast and makers talking about the show, played after the trailers while a first download is waited for.
+  return { ids: ids.slice(0, 3), clips: d?.clips ?? [], pending: !d && detailsPending(id) }
 })
 
 /**
@@ -702,7 +703,8 @@ app.get('/api/trailer/:id', auth, async (req, reply) => {
  */
 app.get('/api/trailer/:id/video', auth, async (req, reply) => {
   const id = Number((req.params as any).id), v = String((req.query as any).v ?? '')
-  if (!canViewSeries(req.user, id) || !(getDetails(id)?.trailers ?? []).includes(v)) return reply.code(404).send({ error: 'no trailer' })
+  const dv = getDetails(id)
+  if (!canViewSeries(req.user, id) || ![...(dv?.trailers ?? []), ...(dv?.clips ?? [])].includes(v)) return reply.code(404).send({ error: 'no trailer' })
   const span = (total: number) => {
     const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''))
     if (!m || (m[1] === '' && m[2] === '')) return { a: 0, b: total - 1, partial: false }
@@ -739,9 +741,13 @@ app.get('/api/trailer/:id/video', auth, async (req, reply) => {
 app.get('/api/trailer/:id/prep', auth, async (req, reply) => {
   const id = Number((req.params as any).id)
   if (!canViewSeries(req.user, id)) return reply.code(404).send({ error: 'no trailer' })
-  const first = getDetails(id)?.trailers?.[0]
-  // Kept on the box: passed through from YouTube, or else downloaded by yt-dlp itself (keepTrailer tries both).
-  if (first) void keepTrailer(first).catch(() => null)
+  const dp = getDetails(id)
+  const first = dp?.trailers?.[0]
+  // all=1: the first-download screen, which plays every trailer and then the clips, one after another for as long as the
+  // download takes: each is kept in turn (keepTrailer runs one at a time), so each plays sharp from the box.
+  if ((req.query as any).all === '1' && dp) for (const v of [...dp.trailers.slice(0, 3), ...dp.clips]) void keepTrailer(v).catch(() => null)
+  // Kept on the box: downloaded sharp by yt-dlp, or else passed through from YouTube (keepTrailer tries both).
+  else if (first) void keepTrailer(first).catch(() => null)
   // Not looked up yet: look it up, then get its video ready, both in the background.
   else void queueDetails(id).then(async () => { const v = getDetails(id)?.trailers?.[0]; if (v) return keepTrailer(v) }).catch(() => null)
   return { ok: !!first }

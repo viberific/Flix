@@ -60,6 +60,7 @@ const INFO = { url: '/media.mp4', mode: 'direct', duration: 1400, seekable: true
 let infoFails = 0
 let infoArriving = 0
 let freed = false
+let trailerReel: Record<string, unknown> = {}
 let meanCount = 3
 let server: Server | null = null, base = '', browser: Browser | null = null
 before(async () => {
@@ -89,6 +90,7 @@ before(async () => {
           { seriesId: 8, series: 'Fourth Show', season: 1, label: 'S01E01', title: 'Pilot', left: 0 }].slice(0, meanCount)
         return json({ item: items[0] ?? null, items })
       }
+      if (p === '/api/trailer/5') return json(trailerReel)
       if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: [] })
       if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) {
         // A proxy giving up on a slow answer (Cloudflare's 524): its own HTML page, not Flix's JSON.
@@ -387,6 +389,52 @@ test('"Whoa there, tiger!": removing enough closes it by itself and the episode 
     await run(page, 4000)
     assert.equal(await page.evaluate("!!document.querySelector('#wait.first')"), true, 'and the episode went ahead: its download screen is up')
   } finally { watch = {}; freed = false; await page.close() }
+})
+
+/** YouTube's player API, faked: each player plays a 12-second video on the page's clock once asked, and says so. */
+const FAKE_YT = `(() => {
+  window.__ytLog = []
+  window.YT = { Player: function (id, o) {
+    const el = document.getElementById(id), f = document.createElement('iframe'); f.dataset.v = o.videoId; el.replaceWith(f)
+    let state = -1, t = 0, iv = null, vid = o.videoId
+    const set = (x) => { state = x; o.events.onStateChange?.({ data: x, target: api }) }
+    const api = {
+      mute() {}, unMute() {}, isMuted() { return true }, setVolume() {}, getVolume() { return 0 },
+      getIframe() { return f }, getPlayerState() { return state }, getCurrentTime() { return t }, getDuration() { return 12 },
+      playVideo() { if (iv) return; window.__ytLog.push(vid); set(1); iv = setInterval(() => { t += 0.25; if (t >= 12) { clearInterval(iv); iv = null; set(0) } }, 250) },
+      pauseVideo() { clearInterval(iv); iv = null; set(2) }, destroy() { clearInterval(iv); f.remove() },
+    }
+    setTimeout(() => { o.events.onReady?.({ target: api }); if (o.playerVars?.autoplay) api.playVideo() }, 50)
+    return api
+  } }
+})()`
+
+test('the first download plays the trailer, then the clips, each fading into the next, round and round, at 720p or more', { skip }, async () => {
+  trailerReel = { ids: ['TRAILER0001'], clips: ['CLIPCLIP001', 'CLIPCLIP002'] }
+  watch = { torrentId: 9012, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.1, dlspeed: 1e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  const page = await browser!.newPage({ viewport: { width: 1280, height: 800 } })
+  try {
+    await page.clock.install()
+    await page.addInitScript({ content: MEDIA }); await page.addInitScript({ content: AUDIO }); await page.addInitScript({ content: FAKE_YT }); await page.addInitScript({ content: 'window.__hold = true' })
+    await page.goto(`${base}/`); await page.clock.runFor(500)
+    await page.waitForFunction(() => !!document.getElementById('av'), null, { timeout: 15_000 })
+    await page.evaluate(`location.hash = '#/play/5/1/S01E01'`)
+    await page.clock.runFor(500)
+    await page.waitForSelector('#pl video', { timeout: 15_000 })
+    // Watched every quarter second for 45 s: what is showing, and whether the window ever dropped back to the banner.
+    const seen: string[] = []
+    let gaps = 0, wasOn = false
+    for (let i = 0; i < 180; i++) {
+      await page.clock.runFor(250)
+      const on = await page.evaluate("[...document.querySelectorAll('#pframe .pf-tr.on iframe')].map((f) => f.dataset.v)") as string[]
+      if (on.length) { wasOn = true; const last = on[on.length - 1]; if (seen[seen.length - 1] !== last) seen.push(last) } else if (wasOn) gaps++
+    }
+    assert.deepEqual(seen.slice(0, 4), ['TRAILER0001', 'CLIPCLIP001', 'CLIPCLIP002', 'TRAILER0001'], 'the trailer, then the clips, then round again')
+    assert.equal(gaps, 0, 'never back to the banner between them: each fades in over the one before')
+    const w = await page.evaluate("getComputedStyle(document.querySelector('#pframe .pf-tr iframe')).width") as string
+    assert.ok(parseFloat(w) >= 1280, `YouTube's player is laid out at 720p or more (${w}), scaled down to fit`)
+  } finally { trailerReel = {}; await page.close() }
 })
 
 test('the facts card holds as many whole facts as fit, and turns to the next ones every twenty seconds', { skip }, async () => {

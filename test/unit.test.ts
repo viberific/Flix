@@ -1751,3 +1751,25 @@ test('a play that turns an engine-held torrent back on counts the bytes it will 
   assert.equal(addedBytes(files, new Set([0, 1, 2]), true), 2 * GB, 'a stopped torrent resuming adds what E02 still has to fetch')
   assert.equal(addedBytes(files, new Set([0]), false), 0, 'playing a finished episode fetches nothing')
 })
+
+test('trailers and clips: only English ones, and clips must be the cast or makers on this show', async () => {
+  const { looksEnglish, clipTitleFits } = await import('../src/details.ts')
+  assert.equal(looksEnglish('Severance — Official Trailer | Apple TV+'), true)
+  assert.equal(looksEnglish('Jujutsu Kaisen Season 2 | OFFICIAL TRAILER | English Dub'), true)
+  assert.equal(looksEnglish('呪術廻戦 第2期 PV'), false)
+  assert.equal(looksEnglish('Jujutsu Kaisen Season 2 PV2'), false)
+  assert.equal(looksEnglish('Jujutsu Kaisen Season 2 Trailer [English Sub]'), false) // still Japanese
+  assert.equal(looksEnglish('Severance | Tráiler oficial | Apple TV+'), false)
+  assert.equal(looksEnglish('Severance - Bande annonce VOSTFR'), false)
+  assert.equal(looksEnglish('Severance Trailer (Deutsch)'), false)
+  assert.equal(looksEnglish('Сериал Разделение трейлер'), false)
+  assert.equal(looksEnglish(null), true) // nothing to go on
+  assert.equal(clipTitleFits('Severance: Adam Scott and Britt Lower Cast Interview', 'Severance', { year: 2022 }), true)
+  assert.equal(clipTitleFits('Severance — Inside the Episode | Apple TV+', 'Severance', { year: 2022 }), true)
+  assert.equal(clipTitleFits('Severance Behind the Scenes Featurette', 'Severance', { year: 2022 }), true)
+  assert.equal(clipTitleFits('Severance Season 2 Reaction and Review', 'Severance', { year: 2022 }), false) // someone else's opinion
+  assert.equal(clipTitleFits('Severance Ending Explained', 'Severance', { year: 2022 }), false)
+  assert.equal(clipTitleFits('Severance Official Trailer', 'Severance', { year: 2022 }), false) // a trailer, not a clip
+  assert.equal(clipTitleFits('Dark Matter Cast Interview', 'Dark', { year: 2017 }), false) // another show
+  assert.equal(clipTitleFits('Severance Cast Interview (Entrevista en español)', 'Severance', { year: 2022 }), false)
+})
