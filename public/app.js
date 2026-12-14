@@ -139,7 +139,7 @@ async function apiFetch(path, body, method, timeoutMs) {
   const took = Date.now() - apiT0
   if (res.status >= 500) clog('apierror', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took, said: String(data.error ?? '').slice(0, 200) })
   else if (took > 5000 && !path.startsWith('/api/diag')) clog('slowapi', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took })
-  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, pin: !!data.pin, gated: !!data.gated, after: data.after ?? null, space: !!data.space, need: Number(data.need) || 0 })
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, pin: !!data.pin, gated: !!data.gated, after: data.after ?? null, space: !!data.space, need: Number(data.need) || 0, arriving: !!data.arriving })
   return data
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))

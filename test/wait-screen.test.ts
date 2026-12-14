@@ -58,6 +58,7 @@ let facts: Record<string, unknown> = { facts: [{ tag: 'Cast', text: 'A fact abou
 const INFO = { url: '/media.mp4', mode: 'direct', duration: 1400, seekable: true, audio: [], audioIndex: 0, subs: [], qualities: [1080], quality: 1080 }
 
 let infoFails = 0
+let infoArriving = 0
 let meanCount = 3
 let server: Server | null = null, base = '', browser: Browser | null = null
 before(async () => {
@@ -87,6 +88,7 @@ before(async () => {
       if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: [] })
       if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) {
         // A proxy giving up on a slow answer (Cloudflare's 524): its own HTML page, not Flix's JSON.
+        if (infoArriving > 0) { infoArriving--; res.writeHead(503, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'Still arriving: ffprobe failed (code=1 signal=null killed=false budgetMs=900000): http://127.0.0.1:8096/api/stream/1/1/raw?k=***: End of file', arriving: true })); return }
         if (infoFails > 0) { infoFails--; res.writeHead(524, { 'content-type': 'text/html' }); res.end('<html>A timeout occurred</html>'); return }
         return json(INFO)
       }
@@ -112,7 +114,7 @@ before(async () => {
 after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
 
 /** Open the episode with its start held back (window.__hold), on Playwright's clock. */
-async function open(viewport = { width: 1280, height: 800 }): Promise<Page> {
+async function open(viewport = { width: 1280, height: 800 }, ready = '#pl video'): Promise<Page> {
   const page = await browser!.newPage({ viewport })
   await page.clock.install()
   await page.addInitScript({ content: MEDIA })
@@ -123,7 +125,7 @@ async function open(viewport = { width: 1280, height: 800 }): Promise<Page> {
   await page.waitForFunction(() => !!document.getElementById('av'), null, { timeout: 15_000 })
   await page.evaluate(() => { location.hash = '#/play/5/1/S01E01' })
   await page.clock.runFor(500)
-  await page.waitForSelector('#pl video', { timeout: 15_000 })
+  await page.waitForSelector(ready, { timeout: 15_000 })
   return page
 }
 /** The held start goes ahead: the picture plays. */
@@ -278,6 +280,24 @@ test('a proxy timing out the opening of a file still arriving is waited out, nev
     await run(page, 8000)
     assert.equal(await page.evaluate(() => document.querySelector('#wait')?.classList.contains('gone')), true, 'the episode plays')
   } finally { infoFails = 0; await page.close() }
+})
+
+test('a partly downloaded episode the server cannot read yet is waited for, never "Flix couldn\'t open this episode"', { skip }, async () => {
+  watch = { torrentId: 9007, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.3, dlspeed: 1e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  infoArriving = 50 // past the 40 asks a proxy timeout gets: this one is waited out for as long as it takes
+  const page = await open(undefined, '#wait.first').catch(async (e) => { infoArriving = 0; throw e })
+  try {
+    await run(page, 160_000)
+    assert.equal(infoArriving, 0, 'asked again after every "still arriving"')
+    assert.equal(await page.evaluate(() => !!document.querySelector('#again')), false, 'no error screen')
+    assert.equal((await screen(page)).bar, true, 'the download screen is still up')
+    await run(page, 4000)
+    await page.waitForSelector('#pl video', { timeout: 15_000 })
+    await release(page)
+    await run(page, 8000)
+    assert.equal(await page.evaluate(() => document.querySelector('#wait')?.classList.contains('gone')), true, 'the episode plays')
+  } finally { infoArriving = 0; await page.close() }
 })
 
 test('no room for the episode: "Whoa there, tiger!" comes up over the player, fullscreen or not, not behind it', { skip }, async () => {

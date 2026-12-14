@@ -161,7 +161,15 @@ export async function probe(torrentId: number, fileIndex: number, opts: ProbeOpt
   // The disk when the file is whole, /raw when it is not (see probeSource above): this is the one read that walks it.
   const input = probeSource(torrentId, fileIndex, opts)
   const ask = (ms: number) => execFileP('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-show_chapters', input], { timeout: ms, maxBuffer: 8 << 20 })
-  const failed = (e: any, ms: number) => new Error(`ffprobe failed (code=${e.code} signal=${e.signal} killed=${e.killed} budgetMs=${ms}): ${String(e.stderr || e.message).replace(config.internalKey, '***').trim().slice(0, 500)}`)
+  const failed = (e: any, ms: number) => {
+    const err: any = new Error(`ffprobe failed (code=${e.code} signal=${e.signal} killed=${e.killed} budgetMs=${ms}): ${String(e.stderr || e.message).replace(config.internalKey, '***').trim().slice(0, 500)}`)
+    // A file still arriving that cannot be read yet is a wait, not a fault. The read through /raw ends early when a piece it
+    // needs has not come in time (an MKV's index sits at its far end, and ffprobe seeks there), and ffprobe calls that "End
+    // of file". The play showed "Flix couldn't open this episode" over a bar that was still moving. Said as a 503 with
+    // `arriving`, the player keeps its wait screen up and asks again, and nothing is remembered from the failed read.
+    if (!opts.complete) { err.statusCode = 503; err.arriving = true; err.message = `Still arriving: ${err.message}` }
+    return err
+  }
   // A probe that ran out of time is asked once more with room to finish, and only then does the play see an error.
   const { stdout } = await ask(probeMs()).catch((e) => {
     const ms = probeMs() * 3

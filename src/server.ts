@@ -68,7 +68,7 @@ app.setErrorHandler((err: any, req: any, reply) => {
   // Into Flix's own log as well, with where it was thrown: the request log alone said a 500 happened, not why.
   req.flixErr = { ...errInfo(err), status }
   // Out of room says so, and how much was wanted, so the page can offer to make room rather than only report it.
-  reply.code(status).send({ error: err.message, ...(err.space ? { space: true, need: Number(err.need) || 0 } : {}) })
+  reply.code(status).send({ error: err.message, ...(err.space ? { space: true, need: Number(err.need) || 0 } : {}), ...(err.arriving ? { arriving: true } : {}) })
 })
 
 /*

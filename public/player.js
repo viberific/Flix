@@ -1771,10 +1771,13 @@ export function playView(seriesId, season, label) {
         // (Cloudflare gives up at 100 s with a 524) while the download itself carries on fine. That is a wait, not a fault:
         // asked again, for as long as the file is still being fetched, rather than putting "Flix answered 524" over a bar
         // that is still moving.
+        // The same goes for a file the server could not read yet because the part it needs has not arrived (`arriving`:
+        // ffprobe's "End of file" on a partly downloaded episode). That one is asked again for as long as it takes: the
+        // wait screen, its bar and its Back button stay up, and the episode opens once enough of it is here.
         for (let n = 0; ; n++) {
           try { await loadInfo(0, play.position); break } catch (e) {
             const slow = e.gateway || e.status === 503 || /did not answer|took too long/i.test(e.message)
-            if (!alive || started || !slow || !(fetching || play.firstTime) || n >= 40) throw e
+            if (!alive || started || (!e.arriving && (!slow || !(fetching || play.firstTime) || n >= 40))) throw e
             clog('inforetry', {}, { n, status: e.status ?? null, message: String(e.message).slice(0, 120) })
             await new Promise((r) => setTimeout(r, 3000))
             if (!alive || started) return
