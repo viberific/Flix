@@ -806,13 +806,17 @@ export function playView(seriesId, season, label) {
       if (b) setTimeout(() => { const m = b.parentElement.querySelector('.menu'); (m?.querySelector('button[aria-current]') || m?.querySelector('button'))?.focus() }, 0)
     })
     // What a remote can reach on the black screen (Details and Cancel while it waits, Try again and Back when it failed) and in the top bar.
-    const waitBtns = () => [...pl.querySelectorAll('#wait a[href], #wait button')].filter((x) => !x.closest('[hidden]') && x.offsetParent !== null && getComputedStyle(x).visibility !== 'hidden')
+    const waitBtns = () => [...pl.querySelectorAll('#wait a[href], #wait button:not(.pm-arrow)')].filter((x) => !x.closest('[hidden]') && x.offsetParent !== null && getComputedStyle(x).visibility !== 'hidden')
     const topBtns = () => [...pl.querySelectorAll('.p-top a, .p-top button')].filter((x) => !x.closest('[hidden]') && !x.closest('.menu'))
     const key = (e) => {
       if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || document.querySelector('.pin-modal')) return
       const k = e.key
       // On the black screen the arrows walk its buttons instead of seeking a picture that is not there: on the failure card
       // Right went 10 seconds forward instead of reaching Back. Up from the first one reaches the top bar.
+      // On "watch this while you wait", Left and Right turn its carousel; Up and Down walk on as below.
+      if ((k === 'ArrowLeft' || k === 'ArrowRight') && e.target.closest?.('#pmean.many') && meanStep) {
+        e.preventDefault(); meanStep(k === 'ArrowRight' ? 1 : -1); wake(); return
+      }
       if (/^Arrow/.test(k) && e.target.closest?.('#wait') && !$('#wait').classList.contains('gone')) {
         const b = waitBtns(), i = b.indexOf(e.target.closest('a, button'))
         if (i >= 0) {
@@ -1649,23 +1653,74 @@ export function playView(seriesId, season, label) {
       $('#cnc').hidden = waited < 20000
     }
     /**
-     * "Watch this while you wait": one episode already whole on the box, from another show (a show being watched first). Play
-     * leaves for it; the download carries on, and when it is done a card says so wherever the viewer is (readyWatch,
-     * registered as the player is left).
+     * "Watch this while you wait": episodes already whole on the box, one per show, from other shows (shows being watched
+     * first), as a carousel. The one showing is played with Play; the others are reached with the arrows beside the dots,
+     * a swipe or a sideways scroll over the card, or Left and Right on a remote while Play has the highlight. Each turn
+     * slides the poster and its words out one way and the next in from the other. Play leaves for the one showing; the
+     * download carries on, and when it is done a card says so wherever the viewer is (readyWatch, registered as the player
+     * is left).
      */
-    let meanwhileAsked = false, meanP = null
+    let meanwhileAsked = false, meanP = null, meanStep = null
     async function offerMeanwhile() {
       meanwhileAsked = true
       const r = await (meanP ?? api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null))
-      const x = r?.item
-      if (!x || !alive || started || $('#pmean')) return
+      const list = (r?.items?.length ? r.items : r?.item ? [r.item] : []).filter(Boolean)
+      if (!list.length || !alive || started || $('#pmean')) return
+      let at = 0, busy = null
+      const many = list.length > 1
       const el = document.createElement('div')
-      el.className = 'p-mean'; el.id = 'pmean'
-      el.innerHTML = `<img alt="" src="/api/art/${x.seriesId}/poster"><div class="pm-t"><small>Watch this while you wait</small><b>${esc(x.series)}</b><span>${esc(epName(x.label))}${x.title ? ' · ' + esc(x.title) : ''}${x.left ? ` · ${x.left} min left` : ''}</span></div><button class="btn primary" type="button" id="pmgo">${I.play} Play</button>`
+      el.className = 'p-mean pm-car' + (many ? ' many' : ''); el.id = 'pmean'
+      el.setAttribute('role', 'group'); el.setAttribute('aria-roledescription', 'carousel'); el.setAttribute('aria-label', 'Watch this while you wait')
+      const item = (x) => {
+        const it = document.createElement('div'); it.className = 'pm-item'
+        it.innerHTML = `<img alt="" src="/api/art/${x.seriesId}/poster"><div class="pm-t"><b>${esc(x.series)}</b><span>${esc(epName(x.label))}${x.title ? ' · ' + esc(x.title) : ''}${x.left ? ` · ${x.left} min left` : ''}</span></div>`
+        $('img', it).onerror = function () { this.style.visibility = 'hidden' }
+        return it
+      }
+      el.innerHTML = `<small class="pm-h">Watch this while you wait</small><div class="pm-stage" aria-live="polite"></div>
+        <button class="btn primary" type="button" id="pmgo">${I.play} Play</button>
+        ${many ? `<div class="pm-nav"><button type="button" class="pm-arrow" data-d="-1" tabindex="-1" aria-label="Previous">${I.back}</button><span class="pm-dots">${list.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</span><button type="button" class="pm-arrow" data-d="1" tabindex="-1" aria-label="Next">${I.next}</button></div>` : ''}`
+      const stage = $('.pm-stage', el)
+      stage.appendChild(item(list[0]))
+      // the other posters fetched now, so each turn slides in a picture rather than an empty frame
+      list.slice(1).forEach((x) => { const im = new Image(); im.src = `/api/art/${x.seriesId}/poster` })
       // Into its kept place under the facts (nothing moves), rising in there (style.css).
       const slot = $('#pmslot'); if (slot) slot.appendChild(el); else $('#pnow')?.after(el)
-      $('#pmgo').onclick = () => { location.hash = playHref(x.seriesId, x) }
-      $('img', el).onerror = function () { this.style.visibility = 'hidden' }
+      $('#pmgo').onclick = () => { location.hash = playHref(list[at].seriesId, list[at]) }
+      /** Turn the carousel by d (+1 the next, -1 the one before), round and round. */
+      const step = (d) => {
+        if (!many || !alive || started) return
+        const was = stage.lastElementChild
+        at = (at + d + list.length) % list.length
+        const now = item(list[at]); stage.appendChild(now)
+        el.querySelectorAll('.pm-dots i').forEach((dot, i) => dot.classList.toggle('on', i === at))
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+        busy?.finish?.()
+        if (still || !now.animate) { was?.remove(); return }
+        const ease = 'cubic-bezier(.22,.8,.24,1)', ms = 420
+        was?.animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-d * 55}%) scale(.9) rotateY(${d * 18}deg)`, opacity: 0 }], { duration: ms, easing: ease, fill: 'forwards' })
+          .finished.then(() => was.remove(), () => was.remove())
+        busy = now.animate([{ transform: `translateX(${d * 55}%) scale(.9) rotateY(${-d * 18}deg)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: ms, easing: ease })
+      }
+      meanStep = step
+      el.querySelectorAll('.pm-arrow').forEach((b) => b.onclick = (e) => { e.stopPropagation(); step(+b.dataset.d) })
+      // a swipe across the card, or a sideways scroll over it (a trackpad, a mouse's tilt wheel or shift + wheel)
+      let x0 = null, y0 = 0
+      el.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) { x0 = e.clientX; y0 = e.clientY } })
+      el.addEventListener('pointerup', (e) => {
+        if (x0 == null) return
+        const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null
+        if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1)
+      })
+      el.addEventListener('pointercancel', () => { x0 = null })
+      let wheelAt = 0
+      el.addEventListener('wheel', (e) => {
+        const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0
+        if (!many || Math.abs(dx) < 4) return
+        e.preventDefault()
+        if (Date.now() - wheelAt < 450) return
+        wheelAt = Date.now(); step(dx > 0 ? 1 : -1)
+      }, { passive: false })
       // The remote lands on it, so OK plays it -- once it can take the highlight: the screen under the logo is still hidden
       // while the logo hands over to it (introOff), and a hidden button cannot be focused.
       if (isTv) {

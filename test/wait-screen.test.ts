@@ -58,6 +58,7 @@ let facts: Record<string, unknown> = { facts: [{ tag: 'Cast', text: 'A fact abou
 const INFO = { url: '/media.mp4', mode: 'direct', duration: 1400, seekable: true, audio: [], audioIndex: 0, subs: [], qualities: [1080], quality: 1080 }
 
 let infoFails = 0
+let meanCount = 3
 let server: Server | null = null, base = '', browser: Browser | null = null
 before(async () => {
   if (skip) return
@@ -77,7 +78,12 @@ before(async () => {
       }
       if (p === '/api/space/advice') return json({ space: { total: 1e12, free: 1e9, floor: 5e10, room: 0 }, shows: [], canFree: true })
       if (p === '/api/series/5/facts') return json(facts)
-      if (p === '/api/meanwhile') return json({ item: { seriesId: 6, series: 'Other Show', season: 1, label: 'S01E02', title: 'Two', left: 0 } })
+      if (p === '/api/meanwhile') {
+        const items = [{ seriesId: 6, series: 'Other Show', season: 1, label: 'S01E02', title: 'Two', left: 0 },
+          { seriesId: 7, series: 'Third Show', season: 2, label: 'S02E05', title: 'Five', left: 12 },
+          { seriesId: 8, series: 'Fourth Show', season: 1, label: 'S01E01', title: 'Pilot', left: 0 }].slice(0, meanCount)
+        return json({ item: items[0] ?? null, items })
+      }
       if (p === '/api/series/5') return json({ series: { rating: 'TV-MA', ratingSource: 'imdb' }, seasons: [], episodes: [] })
       if (/^\/api\/stream\/\d+\/\d+\/info/.test(p)) {
         // A proxy giving up on a slow answer (Cloudflare's 524): its own HTML page, not Flix's JSON.
@@ -335,5 +341,44 @@ test('the facts card holds as many whole facts as fit, and turns to the next one
     assert.match(b.texts[0] ?? '', new RegExp(`^The ${next} fact`), 'after twenty seconds, the facts after the ones shown')
     assert.ok(b.whole || b.texts.length === 1, 'whole facts, or the one cut to whole lines')
   } finally { facts = kept; await page.close() }
+})
+
+test('"watch this while you wait" is a carousel: the arrows and a remote\'s Left and Right turn it, round and round, and Play plays the one showing', { skip }, async () => {
+  watch = { torrentId: 9011, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.1, dlspeed: 1e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  const page = await open({ width: 1000, height: 445 })
+  try {
+    await run(page, 5000)
+    const showing = () => page.evaluate(`(() => { const s = [...document.querySelectorAll('#pmean .pm-item')].pop()
+      return { name: s?.querySelector('b')?.textContent, dot: [...document.querySelectorAll('#pmean .pm-dots i')].findIndex((d) => d.classList.contains('on')) } })()`) as Promise<{ name: string, dot: number }>
+    assert.deepEqual(await showing(), { name: 'Other Show', dot: 0 })
+    assert.equal(await page.evaluate(`document.querySelectorAll('#pmean .pm-dots i').length`), 3, 'a dot for each')
+    await page.click('#pmean .pm-arrow[data-d="1"]')
+    assert.deepEqual(await showing(), { name: 'Third Show', dot: 1 })
+    await page.focus('#pmgo')
+    await page.keyboard.press('ArrowRight')
+    assert.deepEqual(await showing(), { name: 'Fourth Show', dot: 2 })
+    await page.keyboard.press('ArrowRight')
+    assert.deepEqual(await showing(), { name: 'Other Show', dot: 0 }, 'round to the first again')
+    await page.keyboard.press('ArrowLeft')
+    assert.deepEqual(await showing(), { name: 'Fourth Show', dot: 2 }, 'and back to the last')
+    assert.equal(await page.evaluate(`document.activeElement?.id`), 'pmgo', 'Play keeps the highlight')
+    await page.waitForTimeout(600)
+    assert.equal(await page.evaluate(`document.querySelectorAll('#pmean .pm-item').length`), 1, 'the ones slid away are gone')
+    await page.click('#pmgo')
+    assert.match(await page.evaluate(`location.hash`), /^#\/play\/8\//, 'Play plays the one showing')
+  } finally { await page.close() }
+})
+
+test('with one thing to watch meanwhile there are no arrows or dots', { skip }, async () => {
+  meanCount = 1
+  watch = { torrentId: 9012, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.1, dlspeed: 1e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  const page = await open({ width: 1000, height: 445 })
+  try {
+    await run(page, 5000)
+    assert.equal(await page.evaluate(`document.querySelector('#pmean b')?.textContent`), 'Other Show')
+    assert.equal(await page.evaluate(`document.querySelectorAll('#pmean .pm-arrow, #pmean .pm-dots').length`), 0)
+  } finally { meanCount = 3; await page.close() }
 })
 

@@ -2504,7 +2504,8 @@ html.tv .p-mean .btn:focus, html.tv .ready-card .btn:focus { box-shadow: var(--t
 .p-wait.first:has(> .mark) .p-glass b { grid-row: 1; grid-column: 1; align-self: center; font-size: 11px; line-height: 18px; }
 .p-wait.first:has(> .mark) .p-glass .p-hint { display: block; grid-row: 1; grid-column: 2; align-self: center; min-height: 0; padding: 0; border: 0; font-size: 11.5px; line-height: 18px; white-space: nowrap; }
 .p-wait.first:has(> .mark) .p-glass .p-hint::before { content: none; }
-.p-wait.first:has(> .mark) .p-glass p { grid-row: 2; grid-column: 1 / -1; font-size: 14px; line-height: 1.5; -webkit-line-clamp: var(--fact-lines); color: rgba(255,255,255,.84); }
+.p-wait.first:has(> .mark) .p-glass p { grid-row: 2; grid-column: 1 / -1; align-self: stretch; min-height: 0; overflow: hidden; font-size: 14px; line-height: 1.5; -webkit-line-clamp: var(--fact-lines); color: rgba(255,255,255,.84); }
+/* (stretched: the player cuts it to the whole lines its card holds, or fits several facts on it; see showFacts) */
 /* "watch this while you wait": its place beside the facts is kept empty until it comes. Beside them it is a tall card --
    the poster down the side, what it is, and Play under that. */
 .p-mslot { display: none; }
@@ -2538,7 +2539,7 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
   html:not(.car) .p-wait.first:has(> .mark) > .p-under { grid-row: 2; align-self: start; }
   .p-wait.first:has(> .mark) > .p-under { width: min(1120px, 92vw); min-width: 0; }
   .p-wait.first:has(> .mark) .p-frame { aspect-ratio: 16 / 9; }
-  .p-wait.first:has(> .mark) .p-extra { --xw: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--fact-h) 72px; }
+  .p-wait.first:has(> .mark) .p-extra { --xw: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--fact-h) auto; }
   .p-mslot .p-mean { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: none; padding: 10px 14px; }
   .p-mslot .p-mean img { grid-row: auto; align-self: center; width: 34px; aspect-ratio: 2 / 3; }
   .p-mslot .p-mean .pm-t { align-self: center; }
@@ -2638,6 +2639,35 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
 @media (orientation: landscape) and (min-width: 700px) and (max-height: 400px) {
   html:not(.tv):not(.car) .p-wait.first:has(> .mark) > .p-under { --fact-lines: 4; }
   html:not(.tv):not(.car) .p-wait.first:has(> .mark) .p-glass .p-hint { display: none; }
+}
+/* "Watch this while you wait" as a carousel (offerMeanwhile): its heading, then the one showing (poster, show, episode)
+   beside Play, and under them the arrows either side of a dot for each. A turn slides the poster and its words out one
+   way and the next in from the other, in the stage's own frame; Play and the heading stay where they are. The sizes of
+   the poster and the words are the card's own for each screen (above); only the arrangement is set here. */
+#pmean.pm-car { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: none; grid-template-areas: "h h" "s go"; align-items: center; align-content: center; row-gap: 6px; column-gap: 12px; }
+#pmean.pm-car.many { grid-template-areas: "h h" "s go" "n n"; }
+#pmean.pm-car .pm-h { grid-area: h; min-width: 0; }
+#pmean.pm-car .pm-stage { grid-area: s; display: grid; min-width: 0; overflow: hidden; perspective: 700px; border-radius: 8px; }
+#pmean.pm-car .pm-item { grid-area: 1 / 1; display: flex; align-items: center; gap: 12px; min-width: 0; transform-origin: 50% 50%; will-change: transform, opacity; }
+#pmean.pm-car .pm-item img { flex: none; grid-row: auto; align-self: center; }
+#pmean.pm-car .pm-item .pm-t { min-width: 0; align-self: center; }
+#pmean.pm-car #pmgo { grid-area: go; align-self: center; justify-self: end; }
+#pmean.pm-car .pm-nav { grid-area: n; display: flex; align-items: center; justify-content: center; gap: 10px; }
+.pm-arrow { flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #fff;
+  background: rgba(255,255,255,.09); transition: background .2s ease, transform .2s ease; -webkit-tap-highlight-color: transparent; }
+.pm-arrow svg { width: 14px; height: 14px; }
+.pm-arrow:hover { background: rgba(255,255,255,.2); }
+.pm-arrow:active { transform: scale(.9); }
+#pmean .pm-dots { display: flex; align-items: center; gap: 5px; overflow: visible; }
+.pm-dots i { display: block; flex: none; width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.28); transition: width .35s cubic-bezier(.22,.8,.24,1), background .35s ease; }
+.pm-dots i.on { width: 18px; background: var(--accent); }
+html.tv .pm-arrow { width: 30px; height: 30px; } html.tv .pm-arrow svg { width: 16px; height: 16px; }
+html.tv .pm-dots i { width: 8px; height: 8px; border-radius: 4px; } html.tv .pm-dots i.on { width: 22px; }
+/* a phone on its side: a smaller nav row */
+@media (orientation: landscape) and (max-height: 500px) {
+  html:not(.tv) .pm-arrow { width: 22px; height: 22px; } html:not(.tv) .pm-arrow svg { width: 12px; height: 12px; }
+  html:not(.tv) #pmean.pm-car { row-gap: 5px; } html:not(.tv) #pmean.pm-car .pm-item { gap: 10px; }
+  html:not(.tv) .pm-dots i { width: 5px; height: 5px; } html:not(.tv) .pm-dots i.on { width: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .p-wait.first:has(> .mark) .p-glass, .p-mslot .p-mean { animation: none; } .p-wait.first:has(> .mark) .p-frame, .p-wait.first:has(> .mark) .p-title, .p-wait.first:has(> .mark) .p-bar, .p-wait.first:has(> .mark) .p-eta { animation: none; } }
 
