@@ -106,8 +106,8 @@ before(async () => {
 after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
 
 /** Open the episode with its start held back (window.__hold), on Playwright's clock. */
-async function open(): Promise<Page> {
-  const page = await browser!.newPage({ viewport: { width: 1280, height: 800 } })
+async function open(viewport = { width: 1280, height: 800 }): Promise<Page> {
+  const page = await browser!.newPage({ viewport })
   await page.clock.install()
   await page.addInitScript({ content: MEDIA })
   await page.addInitScript({ content: AUDIO })
@@ -301,5 +301,39 @@ test('no room for the episode: "Whoa there, tiger!" comes up over the player, fu
     assert.equal(r.inPlayer, true, 'it is inside the fullscreen player, the only thing a fullscreen page shows')
     assert.equal(r.onTop, true, 'nothing of the player is drawn over it')
   } finally { watch = {}; await page.close() }
+})
+
+test('the facts card holds as many whole facts as fit, and turns to the next ones every twenty seconds', { skip }, async () => {
+  const kept = facts
+  facts = { facts: [
+    { tag: 'One', text: 'The first fact about the show, long enough to take a few lines of the card on its own.' },
+    { tag: 'Two', text: 'The second fact about the show, also long enough to take a few lines of the card.' },
+    { tag: 'Three', text: 'The third fact about the show.' },
+    { tag: 'Four', text: 'The fourth fact about the show, which runs on for a while so that it takes some room as well.' },
+    { tag: 'Five', text: 'The fifth fact about the show, the last of them, and as long as the others are.' },
+    { tag: 'Six', text: 'The sixth fact about the show, which there is no room for on a short screen at the same time as the rest.' },
+  ], source: { name: 'Wikipedia' } }
+  watch = { torrentId: 9010, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.1, dlspeed: 1e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading' }
+  // A phone on its side: room for some of the facts, not all.
+  const page = await open({ width: 1000, height: 445 })
+  try {
+    await run(page, 5000)
+    const card = () => page.evaluate(`(() => { const p = document.querySelector('#pwo')
+      const fx = [...p.querySelectorAll('.fx')].map((x) => x.textContent)
+      return { texts: fx.length ? fx : [p.textContent], whole: p.scrollHeight <= p.clientHeight + 1, hint: document.querySelector('#phint').textContent } })()`) as Promise<{ texts: string[], whole: boolean, hint: string }>
+    const a = await card()
+    assert.ok(a.texts.length >= 2 && a.texts.length < 6, `several facts, not all six (${a.texts.length})`)
+    assert.ok(a.whole, 'nothing is cut off or scrolls')
+    assert.match(a.texts[0], /^The first fact/)
+    assert.match(a.hint, new RegExp(`^Wikipedia · 1–${a.texts.length} of 6$`))
+    await run(page, 15_000)
+    assert.deepEqual((await card()).texts, a.texts, 'still the same facts at fifteen seconds')
+    await run(page, 6000); await page.waitForTimeout(500)
+    const b = await card()
+    const next = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'][a.texts.length]
+    assert.match(b.texts[0] ?? '', new RegExp(`^The ${next} fact`), 'after twenty seconds, the facts after the ones shown')
+    assert.ok(b.whole || b.texts.length === 1, 'whole facts, or the one cut to whole lines')
+  } finally { facts = kept; await page.close() }
 })
 

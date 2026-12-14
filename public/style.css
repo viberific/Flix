@@ -2584,6 +2584,9 @@ html.tv .p-mslot .p-mean img { width: calc((var(--fact-h) - 20px) * 2 / 3); }
   /* the text fills the room between the label and the source; the player cuts it to the whole lines that room holds,
      ending in an ellipsis (fitFacts), so it never runs over the source or shows half a line */
   html:not(.car) .p-wait.first:has(> .mark) .p-glass p { grid-column: 1; grid-row: 2; align-self: stretch; min-height: 0; overflow: hidden; font-size: 14px; line-height: 1.5; -webkit-line-clamp: var(--fact-lines); }
+  /* several facts on one card (showFacts): a paragraph each, a fine rule between them */
+  html:not(.car) .p-wait.first:has(> .mark) .p-glass p .fx { display: block; }
+  html:not(.car) .p-wait.first:has(> .mark) .p-glass p .fx + .fx { margin-top: .6em; padding-top: .6em; border-top: 1px solid rgba(255,255,255,.1); }
   html:not(.car) .p-wait.first:has(> .mark) .p-glass .p-hint { grid-column: 1; grid-row: 3; justify-self: start; font-size: 11.5px; color: rgba(255,255,255,.55); }
   /* the suggestion: poster down the side, what it is, and Play under it */
   html:not(.car) .p-mslot .p-mean { height: auto; padding: 12px 14px; column-gap: 14px; row-gap: 8px; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; }

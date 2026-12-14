@@ -1533,37 +1533,66 @@ export function playView(seriesId, season, label) {
       })()
     }
     /**
-     * The facts in whole lines: where the layout lets the text fill its card (a screen wider than it is tall, where the card
-     * is as tall as the window beside it), as many lines as that height holds, the last ending in an ellipsis. A count
-     * guessed per screen size cut a line in half on some of them. Measured again whenever the card changes size.
+     * The facts card. Where the layout lets the text fill its card (a screen wider than it is tall, where the card is as tall
+     * as the window beside it), it holds as many whole facts as fit, one paragraph each, never scrolling; when not even one
+     * fits it shows the one, cut to the whole lines there is room for, ending in an ellipsis. Elsewhere (an upright phone's
+     * short card) one fact at a time, cut by the stylesheet. Whenever there are facts not on the card, it moves on to the
+     * next ones every twenty seconds. Laid out again (from the same fact) whenever the card changes size.
      */
-    function fitFacts() {
-      const p = $('#pwo'); if (!p) return
-      p.style.maxHeight = ''; p.style.webkitLineClamp = ''
-      const cs = getComputedStyle(p)
-      if (cs.alignSelf !== 'stretch' || !p.clientHeight) return
-      const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5 || 20
-      const lines = Math.max(1, Math.floor((p.clientHeight + 1) / lh))
-      p.style.webkitLineClamp = String(lines); p.style.maxHeight = Math.floor(lines * lh) + 'px'
-    }
+    const FACT_TURN = 20_000
     function showFacts(r) {
       const w = $('#pwhile'); if (!w) return
-      const f = r.facts; let n = 0
+      const f = r.facts; let at = 0, shown = 1
       w.hidden = false
-      if (window.ResizeObserver) new ResizeObserver(() => { if (alive) fitFacts() }).observe(w)
       w.classList.add('facts'); $('#phint').classList.add('src')
-      const put = () => {
-        const x = f[n % f.length]
-        $('#pwt').textContent = x.tag === 'This episode' ? 'About this episode' : `Did you know · ${x.tag}`
-        $('#pwo').hidden = false; $('#pwo').textContent = x.text; fitFacts()
-        $('#phint').textContent = f.length > 1 ? `${r.source?.name ? r.source.name + ' · ' : ''}${(n % f.length) + 1} of ${f.length}` : r.source?.name ?? ''; $('#phint').classList.add('in')
-        n++
+      const p = $('#pwo')
+      const tagOf = (x) => x.tag === 'This episode' ? 'About this episode' : `Did you know · ${x.tag}`
+      const one = (x) => {
+        p.style.display = ''; p.style.maxHeight = ''; p.style.webkitLineClamp = ''
+        p.textContent = x.text
+        const cs = getComputedStyle(p)
+        if (cs.alignSelf !== 'stretch' || !p.clientHeight) return
+        const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5 || 20
+        const lines = Math.max(1, Math.floor((p.clientHeight + 1) / lh))
+        p.style.webkitLineClamp = String(lines); p.style.maxHeight = Math.floor(lines * lh) + 'px'
       }
-      put()
+      /** Lay the card out from fact `at`: how many whole facts it holds (at least the one). */
+      const fill = () => {
+        p.hidden = false
+        let k = 0
+        if (f.length > 1 && getComputedStyle(p).alignSelf === 'stretch') {
+          p.style.maxHeight = ''; p.style.webkitLineClamp = 'none'; p.style.display = 'block'
+          p.textContent = ''
+          if (p.clientHeight) {
+            for (; k < f.length; k++) {
+              const el = document.createElement('span'); el.className = 'fx'; el.textContent = f[(at + k) % f.length].text
+              p.append(el)
+              if (p.scrollHeight > p.clientHeight + 1) { el.remove(); break }
+            }
+          }
+        }
+        if (k < 2) { one(f[at % f.length]); k = 1 }
+        shown = k
+        $('#pwt').textContent = k > 1 ? (f.slice(at, at + k).concat(f.slice(0, Math.max(0, at + k - f.length))).every((x) => x.tag === 'This episode') ? 'About this episode' : 'Did you know') : tagOf(f[at % f.length])
+        const from = (at % f.length) + 1, to = ((at + k - 1) % f.length) + 1
+        const where = k >= f.length || f.length < 2 ? '' : k > 1 ? `${from}–${to} of ${f.length}` : `${from} of ${f.length}`
+        $('#phint').textContent = [r.source?.name, where].filter(Boolean).join(' · ')
+        $('#phint').classList.add('in')
+      }
+      fill()
+      if (window.ResizeObserver) {
+        let size = ''
+        new ResizeObserver(() => {
+          if (!alive) return
+          const now = `${w.clientWidth}x${w.clientHeight}`
+          if (now !== size) { size = now; fill() }
+        }).observe(w)
+      }
       tipT = setInterval(() => {
         if (!alive || started) { clearInterval(tipT); return }
-        w.classList.add('swap'); setTimeout(() => { put(); w.classList.remove('swap') }, 320)
-      }, 11000)
+        if (shown >= f.length) return // every fact is on the card already
+        w.classList.add('swap'); setTimeout(() => { at = (at + shown) % f.length; fill(); w.classList.remove('swap') }, 320)
+      }, FACT_TURN)
     }
     let fetching = false // the file has been seen short of complete on this opening
     let shortSeen = 0 // how many answers in a row have said the file is being fetched
