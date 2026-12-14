@@ -280,10 +280,14 @@ test('seasons: with the real season length known, one episode is not a season, a
   assert.deepEqual(withLen([ep(1, 1, 2)], { 1: 2 }), [[1, 'episodes']]) // a double episode covers both
 })
 
-test('seasons: a dead pack gives way to whole singles, but stays when there is nothing else', () => {
+test('seasons: dead shows are not listed: a dead pack carries nothing, and a season needs something alive', () => {
   const dead = { ...pack(1), alive: false }
   assert.deepEqual(seasons([dead, ep(1, 1), ep(1, 2)]), [[1, 'episodes']])
-  assert.deepEqual(seasons([dead, ep(1, 1), ep(1, 3)]), [[1, 'pack']]) // singles have a hole
+  assert.deepEqual(seasons([dead, ep(1, 1), ep(1, 3)]), []) // singles have a hole, and nothing living fills it
+  assert.deepEqual(seasons([dead]), []) // nothing to fetch: the show is not offered
+  assert.deepEqual(seasons([{ ...ep(1, 1), alive: false }, { ...ep(1, 2), alive: false }]), []) // every single dead too
+  assert.deepEqual(seasons([ep(1, 1), ep(1, 2), { ...pack(2), alive: false }]), [[1, 'episodes']]) // a dead season 2 ends the list
+  assert.deepEqual(seasons([{ ...pack(1), alive: false, held: true }]), [[1, 'pack']]) // on the box: it plays, whoever seeds it
   assert.deepEqual(seasons([dead, { ...pack(1), alive: true }, ep(1, 1), ep(1, 3)]), [[1, 'pack']]) // one live pack is enough when singles have a hole
 })
 
@@ -315,7 +319,7 @@ test('seasons: single episodes are preferred over a pack, unless the singles can
   assert.deepEqual(seasons([pack(1), ep(1, 1), { ...ep(1, 2), alive: false }]), [[1, 'pack']])
   // ...nor one that could not be played as the source (4K, or a conversion in copy-only mode).
   assert.deepEqual(seasons([pack(1), ep(1, 1), { ...ep(1, 2), playable: false }]), [[1, 'pack']])
-  // With no pack to fall back on, those singles still list the season, as before.
+  // With no pack to fall back on, a dead single still fills its hole beside living ones (it shows as locked).
   assert.deepEqual(seasons([ep(1, 1), { ...ep(1, 2), alive: false }]), [[1, 'episodes']])
 })
 
@@ -577,7 +581,16 @@ test('networks: a show\'s service, language and season lengths are read (the air
   const srv = createServer((req, res) => {
     res.setHeader('content-type', 'application/json')
     if (req.url!.startsWith('/find/900')) return void res.end(JSON.stringify({ tv_results: [{ id: 5 }] }))
+    // ABC first aired it, Disney+ carries it in Canada (and Crave in the US, which is not where Flix is): it is Disney+'s.
+    if (req.url!.startsWith('/find/901')) return void res.end(JSON.stringify({ tv_results: [{ id: 6 }] }))
+    if (req.url!.startsWith('/tv/6?')) return void res.end(JSON.stringify({ original_language: 'en', networks: [{ name: 'ABC' }], seasons: [{ season_number: 1, episode_count: 8 }],
+      'watch/providers': { results: { CA: { flatrate: [{ provider_name: 'Disney Plus' }], buy: [{ provider_name: 'Netflix' }] }, US: { flatrate: [{ provider_name: 'Crave' }] } } } }))
+    // HBO's own, streaming in Canada on Crave and on "Netflix basic with Ads": Netflix carries it here, so it is hidden too.
+    if (req.url!.startsWith('/find/902')) return void res.end(JSON.stringify({ tv_results: [{ id: 7 }] }))
+    if (req.url!.startsWith('/tv/7?')) return void res.end(JSON.stringify({ original_language: 'en', networks: [{ name: 'HBO' }], seasons: [{ season_number: 1, episode_count: 8 }],
+      'watch/providers': { results: { CA: { flatrate: [{ provider_name: 'Crave' }, { provider_name: 'Netflix basic with Ads' }] } } } }))
     if (req.url!.startsWith('/tv/5')) return void res.end(JSON.stringify({ original_language: 'en', networks: [{ name: 'Cinemax' }, { name: 'HBO' }], first_air_date: '2024-02-02', popularity: 80,
+      'watch/providers': { results: { CA: { flatrate: [{ provider_name: 'Crave' }] }, US: { flatrate: [{ provider_name: 'Netflix' }] } } },
       seasons: [{ season_number: 0, episode_count: 3 }, { season_number: 1, episode_count: 8 }, { season_number: 2, episode_count: 10 }],
       last_episode_to_air: { season_number: 2, episode_number: 4 } }))
     res.statusCode = 404; res.end('{}')
@@ -592,6 +605,14 @@ test('networks: a show\'s service, language and season lengths are read (the air
     assert.equal(r.streamer, 'HBO'); assert.equal(r.lang, 'en'); assert.equal(r.ver, NET_VER)
     assert.deepEqual(JSON.parse(r.season_counts), { 1: 8, 2: 4 })
     assert.equal(netInfo().get(90)!.popularity, 80)
+    // Where a show streams in the watch region (Canada) decides, whoever first aired it: Netflix, Disney+ and Prime Video are hidden.
+    db.prepare(`INSERT INTO releases (torrent_id, series_id, series, tvdb_id, group_name, info_hash, fetched_at) VALUES (9011, 91, 'ABC Show', 901, 'ABC Show - S01E01', 'h91', 0)`).run()
+    db.prepare(`INSERT INTO releases (torrent_id, series_id, series, tvdb_id, group_name, info_hash, fetched_at) VALUES (9021, 92, 'Both Show', 902, 'Both Show - S01E01', 'h92', 0)`).run()
+    await ensureNet(91); await ensureNet(92)
+    const { isBrowsableService } = await import('../src/networks.ts')
+    const streamer = (id: number) => (db.prepare('SELECT streamer FROM series_net WHERE series_id = ?').get(id) as any).streamer
+    assert.equal(streamer(91), 'Disney+'); assert.equal(isBrowsableService(streamer(91)), false)
+    assert.equal(streamer(92), 'Netflix'); assert.equal(isBrowsableService(streamer(92)), false)
   } finally { config.tmdb.apiUrl = old.apiUrl; config.tmdb.apiKey = old.apiKey; config.art.tvmazeUrl = old.tvmaze; srv.close() }
 })
 

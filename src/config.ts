@@ -45,7 +45,9 @@ export const config = {
     sweepBatch: num('RATINGS_SWEEP_BATCH', 20),
   },
   // Optional: also the source of networks, languages, season sizes, trending shows, summaries and artwork.
-  tmdb: { apiKey: env.TMDB_API_KEY ?? '', apiUrl: (env.TMDB_API_URL ?? 'https://api.themoviedb.org/3').replace(/\/$/, '') },
+  // watchRegion: the country whose streaming services decide what is hidden (see HIDDEN_STREAMERS in networks.ts). A show
+  // Netflix, Disney+ or Prime Video carries THERE is left off the home screen, whoever first aired it.
+  tmdb: { apiKey: env.TMDB_API_KEY ?? '', apiUrl: (env.TMDB_API_URL ?? 'https://api.themoviedb.org/3').replace(/\/$/, ''), watchRegion: (env.WATCH_REGION ?? 'CA').toUpperCase() },
   // Backup artwork when BTN has none (or its image host refuses us): TMDB (needs the key above), then TVmaze (no key).
   // Set TVMAZE_URL to an empty string to turn TVmaze off.
   // Where "did you know" facts for the first-download screen come from (Wikipedia's article on the show). Set WIKI_URL to an empty string to switch it off.
