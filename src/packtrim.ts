@@ -103,8 +103,12 @@ function matchByName(torrentId: number, idx: number, engine: EngineFile[]): Engi
  * `anyway`: an episode somebody watched may go even though other people allowed to see the show have not watched it (the
  * admin's "Remove anyway", never the automatic passes). Every other rule still holds: BTN's seeding goal, nobody playing or
  * holding it, and somebody really watched it.
+ * `strict`: the automatic pass that runs whatever the free space. An episode goes only when EVERY person allowed to see the
+ * show has watched it: letting it go does not count, and neither does the "Leaving soon" window running out. Never with
+ * `anyway`.
  */
-export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time' | 'downloaded' | 'progress'>, opts: { anyway?: boolean } = {}): Promise<TrimPlan> {
+export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time' | 'downloaded' | 'progress'>, opts: { anyway?: boolean; strict?: boolean } = {}): Promise<TrimPlan> {
+  if (opts.strict && opts.anyway) throw new Error('strict and anyway cannot be combined')
   const episodes = (db.prepare('SELECT COUNT(*) AS n FROM pack_files WHERE torrent_id = ?').get(torrentId) as { n: number }).n
   const watched = (db.prepare('SELECT COUNT(DISTINCT file_index) AS n FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').get(torrentId) as { n: number }).n
   const trimmedIdx = (db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ? ORDER BY file_index').all(torrentId) as { file_index: number }[]).map((r) => r.file_index)
@@ -167,8 +171,11 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
     if (db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND updated_at > ?').get(torrentId, i, since)) { skip('watched in the last half hour'); continue }
     if (held.get(torrentId, i, autoCutoff, cutoff)) { skip('somebody has it lined up to watch'); continue }
     // Everyone allowed to see it has watched or let go of this episode, unless the Leaving soon window already ran out.
-    const done = db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)')
-    const missing = windowPassed ? [] : users.filter((u) => !done.get(u.id, torrentId, i)).map((u) => u.name)
+    // Strict: everyone has actually watched it, window or not.
+    const done = opts.strict
+      ? db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND watched_at IS NOT NULL')
+      : db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)')
+    const missing = windowPassed && !opts.strict ? [] : users.filter((u) => !done.get(u.id, torrentId, i)).map((u) => u.name)
     const file = { index: ef.index, label: fileLabel(torrentId, i, rel.season), bytes: ef.size }
     if (missing.length) {
       skip(`not watched yet by ${missing.join(', ')}`)
@@ -192,7 +199,7 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
  * it. The files are switched off in the engine first (so it never goes looking for them or fetches them again), then removed from
  * disk, then the torrent is stopped and re-checked so its numbers match what is left.
  */
-export async function trimPack(torrentId: number, wanted: number[], reason: string, opts: { anyway?: boolean } = {}): Promise<{ trimmed: TrimFile[]; freed: number }> {
+export async function trimPack(torrentId: number, wanted: number[], reason: string, opts: { anyway?: boolean; strict?: boolean } = {}): Promise<{ trimmed: TrimFile[]; freed: number }> {
   const d = db.prepare("SELECT info_hash FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId) as { info_hash: string } | undefined
   if (!d) throw new Error('that download is not here any more')
   const t = await qb.info(d.info_hash) // fail closed: an engine that cannot answer proves nothing about seeding

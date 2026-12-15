@@ -64,11 +64,27 @@ export const isAlive = (c: Cand) => c.on_server || (!c.dead && (c.seeders ?? 0) 
 const SIZE_BIN = 25 * 1024 * 1024
 const sizeBin = (n: number | null | undefined) => (n == null ? Infinity : Math.floor(n / SIZE_BIN))
 
+/** Seeders past which more stop helping: the box's own line, not the swarm, is then the limit. */
+export const LINE_FULL_AT = 10
+
+/**
+ * How long this copy should take to download, as the size it would be if the box's line ran at full speed. A torrent
+ * with LINE_FULL_AT seeders or more fills the line, so its cost is its size; below that each seeder is assumed to give
+ * an equal share, so 2 seeders take five times as long as 10. So 8 GB with 99 seeders (8 GB) beats 3 GB with 2
+ * (15 GB), and 3 GB with 12 (3 GB) beats 8 GB with 99. One number per copy, so the sort is the same whatever order the
+ * rows come in. It is an estimate from BTN's cached seeder counts, not a measurement.
+ */
+export function downloadCost(c: { size?: number | null; seeders?: number | null }): number {
+  if (c.size == null) return Infinity
+  const s = Math.max(1, Math.min(LINE_FULL_AT, c.seeders ?? 0))
+  return c.size * (LINE_FULL_AT / s)
+}
+
 /**
  * Best source for one episode:
  * a living source beats a dead one; then 1080p beats 720p beats the rest, and 4K is only chosen when nothing else is alive;
- * then what we already have on disk (instant start); then H.264 (plays without heavy transcoding); then the smaller file
- * of the same resolution, because there is nothing to wait for in the larger one; then most seeders; then the newest.
+ * then what we already have on disk (instant start); then H.264 (plays without heavy transcoding); then the copy that
+ * should download fastest (downloadCost: size and seeders together); then most seeders; then the newest.
  */
 export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
   // In copy-only mode a release that would need the picture re-encoded is not a candidate at all: it is never
@@ -91,11 +107,10 @@ export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
     Number(!saysEnglish(a.release_name)) - Number(!saysEnglish(b.release_name)) ||
     Number(!a.on_server) - Number(!b.on_server) ||
     (off ? 0 : convertCost(a) - convertCost(b)) ||
-    // Same resolution and same English question: the smaller file wins, because it is here sooner and this box's line
-    // is what stalls a play --
-    // but only when it really is smaller. Two copies a few KB apart are the same download, so the swarm decides:
+    // Same resolution and same English question: the copy that should arrive soonest wins (downloadCost) --
+    // but only when it really is sooner. Estimates in the same 25 MB bin are the same download, so the swarm decides:
     // most seeders first, then the newest release (a stale listing is the one whose torrent has quietly been deleted).
-    sizeBin(a.size) - sizeBin(b.size) ||
+    sizeBin(downloadCost(a)) - sizeBin(downloadCost(b)) ||
     (b.seeders ?? 0) - (a.seeders ?? 0) ||
     (b.time ?? 0) - (a.time ?? 0) ||
     (a.size ?? Infinity) - (b.size ?? Infinity) ||
