@@ -99,7 +99,13 @@ test('source pick tie-breaks: on-server, then H.264, then the fastest download',
   assert.equal(pickRelease([c(1, '1080p', { size: 8e9, seeders: 99 }), c(2, '1080p', { size: 3e9, seeders: 2 })])!.torrent_id, 1)
   // Both swarms healthy: the line is the limit, so the smaller file is the faster one, even with fewer seeders.
   assert.equal(pickRelease([c(1, '1080p', { size: 8e9, seeders: 99 }), c(2, '1080p', { size: 3e9, seeders: 12 })])!.torrent_id, 2)
-  // Modest beats thin; a better-seeded 720p never beats a 1080p.
+  // Size and seeders weighed together: 4 GB from 4 seeders (10 GB at full speed) beats 3 GB from 1 (30 GB)...
+  // ...but 2 GB from 5 seeders (4 GB) beats 5 GB from 50 (5 GB), where a fixed "healthy swarm first" rule would not.
+  assert.equal(pickRelease([c(1, '1080p', { size: 5e9, seeders: 50 }), c(2, '1080p', { size: 2e9, seeders: 5 })])!.torrent_id, 2)
+  // The order the rows come in never changes the answer.
+  const three = [c(1, '1080p', { size: 8e9, seeders: 99 }), c(2, '1080p', { size: 3e9, seeders: 2 }), c(3, '1080p', { size: 5e9, seeders: 7 })]
+  for (const rows of [three, [...three].reverse(), [three[1], three[2], three[0]]]) assert.equal(pickRelease(rows)!.torrent_id, 3)
+  // A better-seeded 720p never beats a 1080p.
   assert.equal(pickRelease([c(1, '1080p', { size: 3e9, seeders: 1 }), c(2, '1080p', { size: 4e9, seeders: 4 })])!.torrent_id, 2)
   assert.equal(pickRelease([c(1, '720p', { seeders: 500 }), c(2, '1080p', { seeders: 1 })])!.torrent_id, 2)
   assert.equal(pickRelease([c(1, '720p', { size: 1e9 }), c(2, '1080p', { size: 9e9 })])!.torrent_id, 2) // 1080p still leads
