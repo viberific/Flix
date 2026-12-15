@@ -188,3 +188,27 @@ test('pack: a file found by name when the engine index does not match', async ()
     assert.deepEqual(p.files.map((f) => f.index), [10, 11, 12])
   } finally { (qb as any).files = before }
 })
+
+test('pack, strict (the automatic pass): only episodes every allowed viewer actually watched; letting go or the window running out does not count', async () => {
+  const kid = (db.prepare(`SELECT id FROM users WHERE name = 'kid'`).get() as { id: number }).id
+  // Own clean state: me watched E01-E03, kid watched E01 only.
+  forgetEngineFiles()
+  db.prepare('DELETE FROM interests WHERE torrent_id = ?').run(T)
+  for (const i of [0, 1, 2]) interest(i, { watched: true, position: 2690 })
+  db.prepare(`INSERT INTO interests (user_id, torrent_id, file_index, created_at, updated_at, watched_at) VALUES (?,?,?,?,?,?)`).run(kid, T, 0, old, old, old)
+  // kid let go of E02 without watching it: the low-space pass may take it, the automatic pass may not.
+  db.prepare(`INSERT OR REPLACE INTO interests (user_id, torrent_id, file_index, created_at, updated_at, released_at) VALUES (?,?,?,?,?,?)`).run(kid, T, 1, old, old, old)
+  assert.deepEqual((await trimPlan(T, engine)).files.map((f) => f.label), ['S01E01', 'S01E02'])
+  assert.deepEqual((await trimPlan(T, engine, { strict: true })).files.map((f) => f.label), ['S01E01'])
+  // The Leaving soon window ran out: the low-space pass counts kid as done everywhere, the automatic pass still does not.
+  db.prepare('UPDATE downloads SET leaving_at = ? WHERE torrent_id = ?').run(now() - 60, T)
+  assert.deepEqual((await trimPlan(T, engine)).files.map((f) => f.label), ['S01E01', 'S01E02', 'S01E03'])
+  assert.deepEqual((await trimPlan(T, engine, { strict: true })).files.map((f) => f.label), ['S01E01'])
+  db.prepare('UPDATE downloads SET leaving_at = NULL WHERE torrent_id = ?').run(T)
+  // Every other rule still holds: nothing before the whole pack met its seeding goal, or while someone is watching.
+  assert.equal((await trimPlan(T, { ...engine, uploaded: 0, seeding_time: 10 * 3600 }, { strict: true })).ok, false)
+  interest(5, { position: 600, at: now() })
+  assert.equal((await trimPlan(T, engine, { strict: true })).ok, false)
+  db.prepare('DELETE FROM interests WHERE torrent_id = ? AND file_index = 5').run(T)
+  await assert.rejects(trimPlan(T, engine, { strict: true, anyway: true }))
+})

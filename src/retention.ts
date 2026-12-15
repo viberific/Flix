@@ -406,13 +406,27 @@ export async function sweep(): Promise<string[]> {
     if (d.added_at > now() - config.sweepGraceSec) continue // just added: its first viewer's interest may not be written yet
     updateLeaving(d.torrent_id, t)
     const why = whyKept(t, d.torrent_id)
+    // Watched episodes of a season pack go as soon as the whole pack has met BTN's seeding goal and every person allowed to
+    // see the show has watched them, whatever the free space (the strict plan). A pack that can go whole is left to the
+    // removal below, unless deleting is held for disk pressure, in which case its watched episodes still go here.
+    let trimmedNow = 0
+    if (!why.deletable || config.pruneFreePct > 0) {
+      const plan = await trimPlan(d.torrent_id, t, { strict: true }).catch(() => null)
+      if (plan?.ok) {
+        try {
+          const r = await trimPack(d.torrent_id, plan.files.map((f) => f.index), 'watched by everyone, and the pack met BTN’s seeding goal', { strict: true })
+          trimmedNow = r.freed
+          onDisk -= r.freed
+        } catch (e: any) { console.warn(`[packtrim] kept watched episodes of ${d.info_hash}: ${e.message}`) }
+      }
+    }
     if (lowSpace && !why.deletable) {
       const plan = await trimPlan(d.torrent_id, t).catch(() => null)
       if (plan?.ok) trimmable.push({ torrentId: d.torrent_id, hash: d.info_hash, addedAt: d.added_at, files: plan.files })
     }
     if (config.pruneFreePct > 0) {
       // Deleting on release is off: a download that can go is held, still seeding, until disk pressure decides.
-      if (why.deletable) pruneable.push({ torrentId: d.torrent_id, hash: d.info_hash, addedAt: d.added_at, bytes: held, deletable: true })
+      if (why.deletable) pruneable.push({ torrentId: d.torrent_id, hash: d.info_hash, addedAt: d.added_at, bytes: Math.max(0, held - trimmedNow), deletable: true })
       continue
     }
     if (why.deletable) {
