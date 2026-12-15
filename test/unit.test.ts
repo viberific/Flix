@@ -91,12 +91,17 @@ test('source pick: 1080p first, then 720p, then the rest; 4K only as a last reso
   assert.equal(pickRelease([c(1, '2160p')]), undefined)
 })
 
-test('source pick tie-breaks: on-server, then H.264, then the smaller file, then seeders', () => {
+test('source pick tie-breaks: on-server, then H.264, then the fastest download', () => {
   assert.equal(pickRelease([c(1, '1080p', { seeders: 50 }), c(2, '1080p', { on_server: true, seeders: 1 })])!.torrent_id, 2)
   assert.equal(pickRelease([c(1, '1080p', { codec: 'H.265', seeders: 99 }), c(2, '1080p', { seeders: 5 })])!.torrent_id, 2)
-  // Always the sharpest release, but of two 1080p copies the smaller one wins even against more seeders: less to
-  // download is the point, and the box's line -- not the swarm -- is what stalls a play.
-  assert.equal(pickRelease([c(1, '1080p', { size: 8e9, seeders: 99 }), c(2, '1080p', { size: 3e9, seeders: 2 })])!.torrent_id, 2)
+  // Always the sharpest release, but of two 1080p copies a thin swarm loses even when its file is smaller: 2 seeders
+  // crawl, where 99 fill the box's line.
+  assert.equal(pickRelease([c(1, '1080p', { size: 8e9, seeders: 99 }), c(2, '1080p', { size: 3e9, seeders: 2 })])!.torrent_id, 1)
+  // Both swarms healthy: the line is the limit, so the smaller file is the faster one, even with fewer seeders.
+  assert.equal(pickRelease([c(1, '1080p', { size: 8e9, seeders: 99 }), c(2, '1080p', { size: 3e9, seeders: 12 })])!.torrent_id, 2)
+  // Modest beats thin; a better-seeded 720p never beats a 1080p.
+  assert.equal(pickRelease([c(1, '1080p', { size: 3e9, seeders: 1 }), c(2, '1080p', { size: 4e9, seeders: 4 })])!.torrent_id, 2)
+  assert.equal(pickRelease([c(1, '720p', { seeders: 500 }), c(2, '1080p', { seeders: 1 })])!.torrent_id, 2)
   assert.equal(pickRelease([c(1, '720p', { size: 1e9 }), c(2, '1080p', { size: 9e9 })])!.torrent_id, 2) // 1080p still leads
   // Identical size: seeders break the tie, as before.
   assert.equal(pickRelease([c(1, '1080p', { seeders: 5 }), c(2, '1080p', { seeders: 9 })])!.torrent_id, 2)
@@ -119,11 +124,16 @@ test('source pick: a few KB of size is not a difference -- seeders and freshness
   // A released marked dead is never picked again, whatever seeders its cached row still claims.
   assert.equal(pickRelease([c(1, '1080p', { seeders: 100, dead: 1 }), c(2, '1080p', { seeders: 1 })])!.torrent_id, 2)
   assert.equal(pickRelease([c(1, '1080p', { seeders: 100, dead: 1 })])?.torrent_id, 1) // the only copy left still fills the tile: the play then reports it
-  // A genuinely smaller file still wins against far more seeders: 300 MB less is a shorter download, not noise.
+  // A genuinely smaller file wins against more seeders when both swarms are healthy: 300 MB less is a shorter download.
+  assert.equal(pickRelease([
+    c(1, '1080p', { size: 1_800_000_000, seeders: 200 }),
+    c(2, '1080p', { size: 1_500_000_000, seeders: 20 }),
+  ])!.torrent_id, 2)
+  // But not when its swarm is thin: 2 seeders take longer for 1.5 GB than 200 do for 1.8 GB.
   assert.equal(pickRelease([
     c(1, '1080p', { size: 1_800_000_000, seeders: 200 }),
     c(2, '1080p', { size: 1_500_000_000, seeders: 2 }),
-  ])!.torrent_id, 2)
+  ])!.torrent_id, 1)
 })
 
 test('youtubeUrl only ever yields a youtube.com watch link', () => {

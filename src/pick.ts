@@ -65,10 +65,21 @@ const SIZE_BIN = 25 * 1024 * 1024
 const sizeBin = (n: number | null | undefined) => (n == null ? Infinity : Math.floor(n / SIZE_BIN))
 
 /**
+ * How fast a swarm can feed this box, in bands: 0 = healthy (10+ seeders), 1 = modest (3-9), 2 = thin (0-2).
+ * A thin swarm is what makes a download crawl, whatever the file's size; past about ten seeders the box's own line is
+ * the limit, so more seeders stop mattering and the smaller file is the faster one. Bands rather than raw counts, so
+ * 48 against 50 seeders does not outrank a file a gigabyte smaller.
+ */
+export function swarmBand(seeders: number | null | undefined): number {
+  const n = seeders ?? 0
+  return n >= 10 ? 0 : n >= 3 ? 1 : 2
+}
+
+/**
  * Best source for one episode:
  * a living source beats a dead one; then 1080p beats 720p beats the rest, and 4K is only chosen when nothing else is alive;
- * then what we already have on disk (instant start); then H.264 (plays without heavy transcoding); then the smaller file
- * of the same resolution, because there is nothing to wait for in the larger one; then most seeders; then the newest.
+ * then what we already have on disk (instant start); then H.264 (plays without heavy transcoding); then the copy that
+ * downloads fastest: a healthier swarm first (swarmBand), then the smaller file, then most seeders; then the newest.
  */
 export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
   // In copy-only mode a release that would need the picture re-encoded is not a candidate at all: it is never
@@ -91,10 +102,11 @@ export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
     Number(!saysEnglish(a.release_name)) - Number(!saysEnglish(b.release_name)) ||
     Number(!a.on_server) - Number(!b.on_server) ||
     (off ? 0 : convertCost(a) - convertCost(b)) ||
-    // Same resolution and same English question: the smaller file wins, because it is here sooner and this box's line
-    // is what stalls a play --
+    // Same resolution and same English question: the copy that arrives soonest wins. A thin swarm is slow however small
+    // the file, so swarm health comes first; between equally healthy swarms the smaller file is here sooner --
     // but only when it really is smaller. Two copies a few KB apart are the same download, so the swarm decides:
     // most seeders first, then the newest release (a stale listing is the one whose torrent has quietly been deleted).
+    swarmBand(a.seeders) - swarmBand(b.seeders) ||
     sizeBin(a.size) - sizeBin(b.size) ||
     (b.seeders ?? 0) - (a.seeders ?? 0) ||
     (b.time ?? 0) - (a.time ?? 0) ||
