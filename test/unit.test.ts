@@ -105,10 +105,16 @@ test('source pick tie-breaks: on-server, then H.264, then the fastest download',
   // The order the rows come in never changes the answer.
   const three = [c(1, '1080p', { size: 8e9, seeders: 99 }), c(2, '1080p', { size: 3e9, seeders: 2 }), c(3, '1080p', { size: 5e9, seeders: 7 })]
   for (const rows of [three, [...three].reverse(), [three[1], three[2], three[0]]]) assert.equal(pickRelease(rows)!.torrent_id, 3)
-  // A better-seeded 720p never beats a 1080p.
   assert.equal(pickRelease([c(1, '1080p', { size: 3e9, seeders: 1 }), c(2, '1080p', { size: 4e9, seeders: 4 })])!.torrent_id, 2)
-  assert.equal(pickRelease([c(1, '720p', { seeders: 500 }), c(2, '1080p', { seeders: 1 })])!.torrent_id, 2)
-  assert.equal(pickRelease([c(1, '720p', { size: 1e9 }), c(2, '1080p', { size: 9e9 })])!.torrent_id, 2) // 1080p still leads
+  // 1080p against 720p: sharpness and speed together. Typical sizes, 2.5 GB against 1.2 GB. 1080p leads...
+  assert.equal(pickRelease([c(1, '720p', { size: 1.2e9, seeders: 500 }), c(2, '1080p', { size: 2.5e9, seeders: 6 })])!.torrent_id, 2)
+  assert.equal(pickRelease([c(1, '720p', { size: 1.2e9, seeders: 500 }), c(2, '1080p', { size: 2.5e9, seeders: 40 })])!.torrent_id, 2)
+  assert.equal(pickRelease([c(1, '720p', { size: 1.2e9, seeders: 3 }), c(2, '1080p', { size: 2.5e9, seeders: 2 })])!.torrent_id, 2) // both thin
+  // ...but not to the exclusion of seeders: a 1080p with a seeder or two loses to a well-shared 720p.
+  assert.equal(pickRelease([c(1, '720p', { size: 1.2e9, seeders: 500 }), c(2, '1080p', { size: 2.5e9, seeders: 1 })])!.torrent_id, 1)
+  assert.equal(pickRelease([c(1, '720p', { size: 1.2e9, seeders: 50 }), c(2, '1080p', { size: 2.5e9, seeders: 3 })])!.torrent_id, 1)
+  // SD has to be far quicker still: a healthy SD does not beat a 1080p with 3 seeders.
+  assert.equal(pickRelease([c(1, 'SD', { size: 0.6e9, seeders: 500 }), c(2, '1080p', { size: 2.5e9, seeders: 3 })])!.torrent_id, 2)
   // Identical size: seeders break the tie, as before.
   assert.equal(pickRelease([c(1, '1080p', { seeders: 5 }), c(2, '1080p', { seeders: 9 })])!.torrent_id, 2)
   assert.deepEqual(['1080p', '2160p', '1080i', 'SD'].map(qualityLabel), ['1080p', '4K', '1080p', 'SD'])

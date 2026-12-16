@@ -81,10 +81,25 @@ export function downloadCost(c: { size?: number | null; seeders?: number | null 
 }
 
 /**
+ * How much slower a picture below 1080p has to be to lose: a 720p copy is chosen over a 1080p one only when it should
+ * arrive more than 4 times sooner, SD only when 16 times. 1080p is the picture the family wants, so it is worth waiting
+ * for -- but not for ever: a 1080p with a seeder or two can take hours where a well-shared 720p takes minutes. With
+ * typical sizes (1080p about twice a 720p's), a 1080p with 6 or more seeders beats any 720p.
+ */
+export const RES_WEIGHT = [1, 4, 16, 16] as const
+/**
+ * What one copy costs to choose: its estimated download (downloadCost) weighted by its picture (RES_WEIGHT), and by 4
+ * again when its picture would have to be re-encoded (only possible with conversions allowed: in copy-only mode such a
+ * copy is never a candidate), so a quicker HEVC does not beat an H.264 that plays as it is. One number per copy, so the
+ * order never depends on which other copies are listed.
+ */
+export const pickCost = (c: Cand) => downloadCost(c) * RES_WEIGHT[tierOf(c.resolution)] * (convertCost(c) === 1 ? 4 : 1)
+
+/**
  * Best source for one episode:
- * a living source beats a dead one; then 1080p beats 720p beats the rest, and 4K is only chosen when nothing else is alive;
- * then what we already have on disk (instant start); then H.264 (plays without heavy transcoding); then the copy that
- * should download fastest (downloadCost: size and seeders together); then most seeders; then the newest.
+ * what we already have on disk (instant start, no download); then a living source beats a dead one (4K only when nothing
+ * else is alive); then sharpness and download speed together (pickCost: 1080p unless a lower picture is far quicker); then
+ * a name saying English sound; then H.264 (plays without heavy transcoding); then most seeders; then the newest.
  */
 export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
   // In copy-only mode a release that would need the picture re-encoded is not a candidate at all: it is never
@@ -97,20 +112,24 @@ export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
   const not4k = usable.filter((c) => convertCost(c) < 2)
   const pool = off ? usable : not4k.some(isAlive) ? not4k : usable
   return [...pool].sort((a, b) =>
+    // A copy already on the box wins outright. It starts at once, and anything else is a fresh download: ranked below
+    // resolution and the English tag, a sharper or English-named copy listed after this one was downloaded took the
+    // episode over, and the player put the first-download screen over an episode that was on the box all along.
+    Number(!a.on_server) - Number(!b.on_server) ||
     Number(!isAlive(a)) - Number(!isAlive(b)) ||
     // With the picture never re-encoded, the cheapest thing to play wins before the sharpest: a 720p H.264 is
     // copied in seconds, where a 1080p HEVC would need a full encode. Otherwise resolution leads, as it always has.
     (off ? convertCost(a) - convertCost(b) : 0) ||
-    tierOf(a.resolution) - tierOf(b.resolution) ||
-    // Same resolution: a release whose name says it has English sound wins, because a dub that is not there cannot be
-    // switched to however good the picture is. Below this line only, so it never costs a sharper copy or a living one.
+    // Sharpness and speed weighed together (pickCost): 1080p leads, but a 720p that would arrive more than four times
+    // sooner -- a 1080p with one or two seeders against a healthy 720p -- wins. Estimates in the same 25 MB bin are the
+    // same download.
+    sizeBin(pickCost(a)) - sizeBin(pickCost(b)) ||
+    // A release whose name says it has English sound wins a tie, because a dub that is not there cannot be switched to.
+    // A tie only: it never costs a sharper copy, a faster one or a living one.
     Number(!saysEnglish(a.release_name)) - Number(!saysEnglish(b.release_name)) ||
-    Number(!a.on_server) - Number(!b.on_server) ||
     (off ? 0 : convertCost(a) - convertCost(b)) ||
-    // Same resolution and same English question: the copy that should arrive soonest wins (downloadCost) --
-    // but only when it really is sooner. Estimates in the same 25 MB bin are the same download, so the swarm decides:
-    // most seeders first, then the newest release (a stale listing is the one whose torrent has quietly been deleted).
-    sizeBin(downloadCost(a)) - sizeBin(downloadCost(b)) ||
+    // Still level: the swarm decides, most seeders first, then the newest release (a stale listing is the one whose
+    // torrent has quietly been deleted).
     (b.seeders ?? 0) - (a.seeders ?? 0) ||
     (b.time ?? 0) - (a.time ?? 0) ||
     (a.size ?? Infinity) - (b.size ?? Infinity) ||
