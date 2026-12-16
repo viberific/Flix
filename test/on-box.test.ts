@@ -34,8 +34,8 @@ test('the copy already on the box beats a sharper or English-named one listed la
   const c = (id: number, resolution: string, o: any = {}) => ({ torrent_id: id, resolution, codec: 'H.264', seeders: 10, size: 1, on_server: false, ...o })
   assert.equal(pickRelease([c(1, '1080p', { seeders: 99 }), c(2, '720p', { on_server: true })])!.torrent_id, 2)
   assert.equal(pickRelease([c(1, '1080p', { release_name: 'Show.S01E01.ENGLISH.1080p' }), c(2, '1080p', { release_name: 'Show.S01E01.1080p', on_server: true })])!.torrent_id, 2)
-  // Nothing on the box: the sharpest living copy, as before.
-  assert.equal(pickRelease([c(1, '1080p', { seeders: 1 }), c(2, '720p', { seeders: 99 })])!.torrent_id, 1)
+  // Nothing on the box: the 1080p, when it is reasonably shared.
+  assert.equal(pickRelease([c(1, '1080p', { size: 2.5e9, seeders: 8 }), c(2, '720p', { size: 1.2e9, seeders: 99 })])!.torrent_id, 1)
 })
 
 test('an episode downloaded at 720p keeps playing from the box when a 1080p copy turns up', async () => {
