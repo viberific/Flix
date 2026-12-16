@@ -95,7 +95,18 @@ export function buildEpisodes(seriesId: number, userId: number, avoid?: Set<numb
       add({ season, episode: null, label: `Season ${season}`, isPack: true, torrentId: pack.torrent_id, quality: qualityLabel(pack.resolution), available: isAlive(pack), onServer: pack.on_server, fileIndex: null })
       continue
     }
+    // A single of this episode already on the box plays before the pack's copy, which may not be here: a season moves to its
+    // pack when its singles stop covering it (one of them went dead), and the episodes already downloaded as singles then
+    // opened on the pack's file -- a fresh download and the first-download screen, for an episode that was here all along.
+    // Not when the pack itself is here: its file is then the one the box has been keeping (and trimming, see packtrim.ts).
+    const held = new Map<string, Row[]>()
+    if (!pack.on_server) for (const r of rows) if (r.on_server && !r.is_pack && r.season === season && r.episode !== null) (held.get(r.label) ?? held.set(r.label, []).get(r.label)!).push(r)
     for (const f of files) {
+      const single = held.size ? pickRelease(held.get(epLabel(season, f.episode)) ?? []) : undefined
+      if (single) {
+        add({ season, episode: single.episode, label: single.label, isPack: false, torrentId: single.torrent_id, quality: qualityLabel(single.resolution), available: true, onServer: true, fileIndex: null })
+        continue
+      }
       add({ season, episode: f.episode, label: epLabel(season, f.episode), isPack: true,
         torrentId: pack.torrent_id, quality: qualityLabel(pack.resolution), available: isAlive(pack), onServer: pack.on_server, fileIndex: f.idx })
     }

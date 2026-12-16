@@ -82,8 +82,8 @@ export function downloadCost(c: { size?: number | null; seeders?: number | null 
 
 /**
  * Best source for one episode:
- * a living source beats a dead one; then 1080p beats 720p beats the rest, and 4K is only chosen when nothing else is alive;
- * then what we already have on disk (instant start); then H.264 (plays without heavy transcoding); then the copy that
+ * what we already have on disk (instant start, no download); then a living source beats a dead one; then 1080p beats 720p
+ * beats the rest, and 4K is only chosen when nothing else is alive; then H.264 (plays without heavy transcoding); then the copy that
  * should download fastest (downloadCost: size and seeders together); then most seeders; then the newest.
  */
 export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
@@ -97,6 +97,10 @@ export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
   const not4k = usable.filter((c) => convertCost(c) < 2)
   const pool = off ? usable : not4k.some(isAlive) ? not4k : usable
   return [...pool].sort((a, b) =>
+    // A copy already on the box wins outright. It starts at once, and anything else is a fresh download: ranked below
+    // resolution and the English tag, a sharper or English-named copy listed after this one was downloaded took the
+    // episode over, and the player put the first-download screen over an episode that was on the box all along.
+    Number(!a.on_server) - Number(!b.on_server) ||
     Number(!isAlive(a)) - Number(!isAlive(b)) ||
     // With the picture never re-encoded, the cheapest thing to play wins before the sharpest: a 720p H.264 is
     // copied in seconds, where a 1080p HEVC would need a full encode. Otherwise resolution leads, as it always has.
@@ -105,7 +109,6 @@ export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
     // Same resolution: a release whose name says it has English sound wins, because a dub that is not there cannot be
     // switched to however good the picture is. Below this line only, so it never costs a sharper copy or a living one.
     Number(!saysEnglish(a.release_name)) - Number(!saysEnglish(b.release_name)) ||
-    Number(!a.on_server) - Number(!b.on_server) ||
     (off ? 0 : convertCost(a) - convertCost(b)) ||
     // Same resolution and same English question: the copy that should arrive soonest wins (downloadCost) --
     // but only when it really is sooner. Estimates in the same 25 MB bin are the same download, so the swarm decides:
