@@ -74,3 +74,45 @@ test('a single on the box is played even after its season moved to a pack', asyn
   assert.equal(b.torrentId, pack, 'E02 comes from the pack')
   assert.equal(eps.length, 2, 'no episode listed twice')
 })
+
+// Copy-only has been the default since 0.3.164, and it decides what is worth DOWNLOADING. An HEVC or 4K copy fetched
+// before then and still on the box was filtered out ahead of the "on the box wins" rule, so an H.264 copy was fetched in
+// its place and the episode got the first-download screen. A held HEVC pack lost its season to the singles the same way.
+test('a copy on the box is kept even when copy-only or the 4K rule would never download it', async () => {
+  const { pickRelease } = await import('../src/pick.ts')
+  const { config } = await import('../src/config.ts')
+  const c = (id: number, resolution: string, codec: string, o: any = {}) => ({ torrent_id: id, resolution, codec, seeders: 10, size: 1, on_server: false, ...o })
+  const was = config.transcode.mode
+  try {
+    config.transcode.mode = 'off'
+    assert.equal(pickRelease([c(1, '1080p', 'H.264', { seeders: 99 }), c(2, '1080p', 'H.265', { on_server: true })])!.torrent_id, 2)
+    // Nothing on the box: copy-only still never picks the HEVC copy.
+    assert.equal(pickRelease([c(1, '720p', 'H.264'), c(2, '1080p', 'H.265')])!.torrent_id, 1)
+    config.transcode.mode = 'auto'
+    assert.equal(pickRelease([c(1, '1080p', 'H.264', { seeders: 99 }), c(2, '2160p', 'H.265', { on_server: true })])!.torrent_id, 2)
+    assert.equal(pickRelease([c(1, '1080p', 'H.264'), c(2, '2160p', 'H.265')])!.torrent_id, 1)
+  } finally { config.transcode.mode = was }
+})
+
+test('a held HEVC pack keeps its season in copy-only mode', async () => {
+  const { db } = await import('../src/db.ts')
+  const { config } = await import('../src/config.ts')
+  const { catalogChanged, seasonsOf } = await import('../src/seasons.ts')
+  const { buildEpisodes } = await import('../src/episodes.ts')
+  const was = config.transcode.mode
+  config.transcode.mode = 'off'
+  try {
+    const u = user(db, 'onbox_hevc')
+    const sid = 930300
+    show(db, sid)
+    rel(db, sid, 1, 1); rel(db, sid, 1, 2) // whole H.264 singles, which copy-only would otherwise prefer
+    const pack = rel(db, sid, 1, null, { pack: 1, seeders: 30 })
+    db.prepare("UPDATE releases SET codec = 'H.265' WHERE torrent_id = ?").run(pack)
+    onBox(db, pack)
+    for (const [idx, ep] of [[0, 1], [1, 2]]) db.prepare('INSERT INTO pack_files (torrent_id, idx, path, size, season, episode, episode_end) VALUES (?,?,?,?,1,?,?)').run(pack, idx, `Show.S01E0${ep}.mkv`, 1, ep, ep)
+    catalogChanged()
+    assert.equal(seasonsOf(sid)?.get(1), 'pack', 'the season stays on the pack already here')
+    const eps = buildEpisodes(sid, u)
+    assert.deepEqual(eps.map((e) => [e.label, e.torrentId, e.onServer]), [['S01E01', pack, true], ['S01E02', pack, true]])
+  } finally { config.transcode.mode = was; catalogChanged() }
+})

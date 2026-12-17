@@ -110,7 +110,12 @@ export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
   // 4K is only ever a fallback for an episode with nothing else alive: it is a much larger download for a picture
   // the box caps at 1080p anyway, so it is never worth choosing over a 1080p release.
   const not4k = usable.filter((c) => convertCost(c) < 2)
-  const pool = off ? usable : not4k.some(isAlive) ? not4k : usable
+  // A copy already on the box is never filtered out: the rules above are about what is worth DOWNLOADING, and it costs no
+  // download. An HEVC or 4K copy fetched before copy-only became the default (0.3.164) was dropped here, a fresh H.264
+  // copy was chosen in its place, and the episode got the first-download screen though it had been on the box for weeks.
+  // The box plays it as it plays any file the device cannot take (converted, see transcode.ts).
+  const held = cands.filter((c) => c.on_server)
+  const pool = held.length ? held : off ? usable : not4k.some(isAlive) ? not4k : usable
   return [...pool].sort((a, b) =>
     // A copy already on the box wins outright. It starts at once, and anything else is a fresh download: ranked below
     // resolution and the English tag, a sharper or English-named copy listed after this one was downloaded took the

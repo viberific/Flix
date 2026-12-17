@@ -154,8 +154,12 @@ export function isAnime(genres: string[], lang?: string | null): boolean {
  *  alive, and in copy-only mode a release that would need its picture converted is never chosen at all. */
 function seasonRow(r: any): SeasonRow {
   const cost = convertCost(r)
-  return { season: r.season, episode: r.episode, episode_end: r.episode_end, is_pack: r.is_pack, alive: !!r.alive, held: !!r.held,
-    playable: copyOnly() ? cost === 0 : cost < 2, usable: !copyOnly() || cost === 0 }
+  // A release already on the box always counts (see pickRelease): copy-only and the 4K rule decide what is downloaded, and
+  // this one needs no download. A held HEVC pack was "unusable", so its season moved to H.264 singles and every episode of
+  // it was fetched again, with the first-download screen, while the whole season sat on the box.
+  const held = !!r.held
+  return { season: r.season, episode: r.episode, episode_end: r.episode_end, is_pack: r.is_pack, alive: !!r.alive, held,
+    playable: held || (copyOnly() ? cost === 0 : cost < 2), usable: held || !copyOnly() || cost === 0 }
 }
 
 /** A WHERE clause keeping only these ids (one `?` each), or none at all when no ids are given. */

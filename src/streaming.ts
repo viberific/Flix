@@ -179,7 +179,8 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
   const torrentId = rel.torrent_id
   // The last gate before any byte is fetched: in copy-only mode a release whose picture would have to be re-encoded
   // is refused here too, so a stale link, a pack or a warm-ahead fetch cannot slip one past the picker.
-  if (copyOnly() && convertCost(rel as any) !== 0) {
+  // A copy already on the box is not a download, so it is played (see pickRelease).
+  if (copyOnly() && convertCost(rel as any) !== 0 && !db.prepare("SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId)) {
     throw new Error('This copy would have to be converted, and Flix is set never to convert the picture, so it is not downloaded.')
   }
   let p = adding.get(torrentId)
