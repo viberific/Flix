@@ -11,7 +11,7 @@ import { searchScore } from './search.ts'
 import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, setPrefs, isChild, hasPassword } from './auth.ts'
 import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
-import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
+import { searchBtn, startCrawler, syncLatest, syncSeries, syncSome } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
 import { btnKeyStatus, clearQb, omdbKeyStatus, openSubtitlesKeyStatus, qbStatus, setBtnApiKey, setOmdbApiKey, setOpenSubtitlesApiKey, setQb, setPace, setTmdbApiKey, setTranscodeHardware, setTranscodeMode, setTranscodeProfile, setTvmazeUrl, paceStatus, tmdbKeyStatus, transcodeStatus } from './settings.ts'
 import { tvmazeGet, tvmazeStatus } from './tvmaze.ts'
@@ -319,14 +319,16 @@ app.get('/api/series', auth, async (req) => {
   // `local` answers from what Flix already knows, instantly; the page follows up without it to bring in BTN's results.
   // A term searched on BTN in the last few minutes is not asked again.
   const term = q?.trim().toLowerCase() ?? ''
-  if (!local && term.length >= 2 && (btnSearched.get(term) ?? 0) < Date.now() - 300_000) {
+  // Three letters at least: each shorter prefix typed on a remote was its own BTN search.
+  if (!local && term.length >= 3 && (btnSearched.get(term) ?? 0) < Date.now() - 300_000) {
     btnSearched.set(term, Date.now())
     if (btnSearched.size > 500) btnSearched.delete(btnSearched.keys().next().value!)
     await searchBtn(q!.trim()).catch((e) => { if (!(e instanceof RateLimitError)) app.log.warn(e.message) })
-    // A search only brings back some of a show's releases; read the rest of the top few matches (and their language and season lengths) so their seasons can be judged.
+    // A search only brings back some of a show's releases; read the rest of the top few matches (and their language and season
+    // lengths) so their seasons can be judged -- in the background, within what is left of the hour's budget (see syncSome).
     const read = db.prepare('SELECT EXISTS(SELECT 1 FROM series_sync WHERE series_id = ?1) AND EXISTS(SELECT 1 FROM series_net WHERE series_id = ?1) AS ok')
     const unsynced = query().filter((r) => !(read.get(r.id) as any).ok).slice(0, 5)
-    await Promise.all(unsynced.map((r) => ensureSynced(r.id)))
+    await syncSome(unsynced.map((r) => r.id), ensureSynced)
   }
   // Search is a browse surface like Discover: a show on Netflix, Disney+ or Prime Video does not come back here (see
   // isBrowsableService). It opens and plays if it is already in My List or being watched, which is the person's own doing.
