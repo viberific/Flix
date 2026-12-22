@@ -4038,6 +4038,9 @@ function syncDownloads() {
 }
 addEventListener('online', () => syncDownloads().catch(() => {}))
 
+/** The last route ended without reaching the server, and how many tries in a row have (reset once it answers, see route). */
+let wasOffline = false, offlineTries = 0
+const OFFLINE_WAITS = [5, 10, 20, 30]
 /** Shown when Flix can't be reached, instead of a blank page. Retries by itself. */
 function offlineView(why, isGate) {
   const admin = `https://${location.hostname}/`
@@ -4060,7 +4063,8 @@ function offlineView(why, isGate) {
   }
   $('#rt').onclick = () => route()
   // Counts down to the next try instead of saying "retrying" for ever, so it is plain that something is still happening.
-  let left = isGate ? 15 : 5
+  // Further apart the longer the server stays away (5, 10, 20, then every 30 s): each try is a round of failing requests.
+  let left = isGate ? 15 : OFFLINE_WAITS[Math.min(offlineTries++, OFFLINE_WAITS.length - 1)]
   clearTimeout(retryT)
   const tick = () => {
     const el = $('#ocd'); if (el) el.textContent = left > 0 ? `Trying again in ${left}s` : 'Trying now…'
@@ -4093,15 +4097,23 @@ function hbHasRemovable(d) {
 }
 
 let hbTimer = 0, hbRun = 0
+/** The last health report and when it came: coming back to Home within the minute draws the strip from it. */
+let hbLast = null
+const hbHome = () => location.hash === '#/' || location.hash === '' || location.hash === '#'
+/** Off Home: no strip, and no checks (each is two qBittorrent calls and a disk check on the box) until Home is back. */
+function hbStop() { clearTimeout(hbTimer); hbRun++; healthBanner.stale = false; document.getElementById('hb')?.remove() }
 /** Draws (or clears) the strip from a fresh health report. A strip that has not changed is left alone, so the minute-by-minute
     refresh never flickers; one that has is replaced. `after` re-checks once after that many ms (a removal frees space a little
-    after it is asked for, while the download engine deletes the files). */
-async function healthBanner(after) {
+    after it is asked for, while the download engine deletes the files). `reuse` takes a report under a minute old instead of
+    asking again (a page change back to Home). */
+async function healthBanner(after, reuse) {
   clearTimeout(hbTimer)
   const run = ++hbRun
-  // Keep the numbers current while the strip is up (not during an episode: leaving it runs this again): it used to show the free space from whenever the page was opened.
-  hbTimer = setTimeout(() => { if ($('.player')) return; if (document.visibilityState === 'visible') healthBanner().catch(() => {}); else healthBanner.stale = true }, after ?? 60_000)
-  const h = await api('/api/admin/health').catch(() => null)
+  // Keep the numbers current while the strip is up (not during an episode, nor off Home: coming back runs this again): it
+  // used to show the free space from whenever the page was opened.
+  hbTimer = setTimeout(() => { if ($('.player') || !hbHome()) return; if (document.visibilityState === 'visible') healthBanner().catch(() => {}); else healthBanner.stale = true }, after ?? 60_000)
+  const h = reuse && hbLast && Date.now() - hbLast.at < 60_000 ? hbLast.h : await api('/api/admin/health').catch(() => null)
+  if (h && h !== hbLast?.h) hbLast = { h, at: Date.now() }
   // banner === false: Settings-only issues (reported problems) never get a strip over the page.
   const issues = (h?.issues ?? []).filter((i) => i.level !== 'info' && i.banner !== false).map((i) => ({ ...i }))
   const low = issues.find((i) => i.title === HB_LOW)
@@ -4124,8 +4136,7 @@ async function healthBanner(after) {
   if (!h && old) return // could not ask: keep what is up rather than blanking it
   const bad = issues.filter((i) => !seen.has(hbKey(i)))
   // Home only, and only at the very top of it: the strip scrolls away with the page instead of following it down.
-  const onHome = location.hash === '#/' || location.hash === '' || location.hash === '#'
-  if (!bad.length || $('.player') || !onHome) { old?.remove(); return }
+  if (!bad.length || $('.player') || !hbHome()) { old?.remove(); return }
   const first = bad[0]
   const more = bad.length > 1 ? ` <span class="hbmore" title="${esc(bad.slice(1).map((i) => i.title).join('\n'))}">(+${bad.length - 1} more: ${esc(bad.slice(1).map((i) => i.title).join(', '))})</span>` : ''
   const text = `<b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${more}`
@@ -4163,7 +4174,7 @@ async function healthBanner(after) {
   if (old) old.replaceWith(el); else app.prepend(el)
 }
 // Back on a tab that sat hidden past a refresh: check now rather than show what it said then.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && healthBanner.stale) { healthBanner.stale = false; healthBanner().catch(() => {}) } })
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && healthBanner.stale) { healthBanner.stale = false; if (hbHome()) healthBanner().catch(() => {}) } })
 
 /* ---------- TVs and keyboards: arrow keys move between things, Back goes back ---------- */
 // A text field is a stop like any other: without it here a remote can never reach the search bar, which is what made
@@ -4631,10 +4642,12 @@ async function route() {
   {
     const [p, q] = location.hash.slice(1).split('?')
     const ps = p.split('/').filter(Boolean)
-    if (me) pagePaths(ps, q).forEach(askAhead)
+    // Not while the server is known to be unreachable (wasOffline): each retry asked ahead for the page's answers too, and
+    // drew Home from its last visit only to put "Can't reach Flix" back over it once the sign-in check failed.
+    if (me && !wasOffline) pagePaths(ps, q).forEach(askAhead)
   }
   let instant = false
-  if (me && !staleShell) { const [p, q] = location.hash.slice(1).split('?'); instant = await drawKept(p.split('/').filter(Boolean), q, token, arrived) }
+  if (me && !staleShell && !wasOffline) { const [p, q] = location.hash.slice(1).split('?'); instant = await drawKept(p.split('/').filter(Boolean), q, token, arrived) }
   if (token !== navToken) return
   let st
   try { st = await api('/api/me', null, 'GET', 15000) } catch (e) {
@@ -4644,12 +4657,15 @@ async function route() {
       const [p0, p1] = location.hash.slice(1).split('?')[0].split('/').filter(Boolean)
       const render = p0 === 'offplay' && p1 ? await offlinePlayView(p1) : await downloadsView(true)
       if (token !== navToken) return
+      wasOffline = true
       clearTimeout(retryT); retryT = setTimeout(() => { if (!$('video')) route() }, 15000)
       return swap(render)
     }
+    wasOffline = true
     offlineView(e.message, !!e.gate)
     return
   }
+  wasOffline = false; offlineTries = 0
   me = st.user
   myState = st
   applyCueSize()
@@ -4694,7 +4710,9 @@ async function route() {
     }
     const took = Date.now() - routeT0
     if (took > 1500 && !instant && parts[0] !== 'play') clog('slowpage', {}, { page: parts[0] ?? 'home', ms: took })
-    if (me.is_admin && parts[0] !== 'play') healthBanner()
+    // The strip is only ever shown at the top of Home, so it is only checked there (see healthBanner).
+    if (me.is_admin && !parts.length && !query) healthBanner(undefined, true)
+    else hbStop()
   } catch (e) {
     clearTimeout(slow)
     // A page already drawn from its last visit stays up when the fresh answers fail to come (a show that has gone excepted).
