@@ -2,6 +2,7 @@ import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { backgroundRunAllowed } from './transcode.ts'
 import { tvmazeLookup } from './networks.ts'
+import { listable } from './seasons.ts'
 
 /** US TV Parental Guidelines (BTN is TV-only). Movie-style ratings are mapped onto these. */
 export const RATINGS = ['TV-Y', 'TV-Y7', 'TV-G', 'TV-PG', 'TV-14', 'TV-MA', 'Unrated'] as const
@@ -149,9 +150,13 @@ function splitOmdb(j: any) {
   return { rating: !rated || rated === 'N/A' ? null : normalizeRating(rated), score: Number.isFinite(score) && score > 0 ? score : null }
 }
 
-/** OMDb by title (`?t=`): what is asked when no release of a show carries an IMDb id and nothing else resolves one. */
-async function lookupImdbTitle(title: string, at = now()): Promise<{ rating: Rating | null; score: number | null }> {
-  const j = await omdbGet(`t=${encodeURIComponent(title)}`, at)
+/**
+ * OMDb by title (`?t=`): what is asked when no release of a show carries an IMDb id and nothing else resolves one. Only
+ * series (`type=series`, and the year it began when known): without it a film of the same name answered. Even so it is
+ * a name match, which can be another show, so only its score is used: see lookUp.
+ */
+async function lookupImdbTitle(title: string, year: number | null, at = now()): Promise<{ rating: Rating | null; score: number | null }> {
+  const j = await omdbGet(`t=${encodeURIComponent(title)}&type=series${year ? `&y=${year}` : ''}`, at)
   return j ? splitOmdb(j) : { rating: null, score: null }
 }
 
@@ -220,26 +225,41 @@ interface Looked { rating: Rating | null; score: number | null; source: string; 
 async function lookUp(seriesId: number, at: number): Promise<Looked> {
   const row = db.prepare('SELECT series, tvdb_id, imdb_id FROM releases WHERE series_id = ? ORDER BY tvdb_id IS NULL LIMIT 1').get(seriesId) as any
   const stored = db.prepare('SELECT imdb_id, rating, source, imdb_score, score_src FROM series_meta WHERE series_id = ?').get(seriesId) as any
-  const tmdbId = Number((db.prepare('SELECT tmdb_id FROM series_net WHERE series_id = ?').get(seriesId) as any)?.tmdb_id) || null
+  const net = db.prepare('SELECT tmdb_id, first_air FROM series_net WHERE series_id = ?').get(seriesId) as any
+  const tmdbId = Number(net?.tmdb_id) || null
+  const year = Number(String(net?.first_air ?? '').slice(0, 4)) || null
   const title = row?.series ?? null
   const tvdb = Number(row?.tvdb_id) || null
   let imdb = imdbId(stored?.imdb_id) ?? imdbId(row?.imdb_id)
   let rating: Rating | null = null, score: number | null = null, source = 'imdb', error: string | null = null, asked = false, paused = false
   let tmdbScore: number | null = null, tvmazeScore: number | null = null
   let tv: any | null | undefined // TVmaze's record of the show, fetched once
-  const tvmaze = async () => (tv === undefined ? (tv = (config.art.tvmazeUrl && (tvdb || title) ? await tvmazeLookup({ series: title ?? '', tvdb_id: tvdb, imdb_id: imdb }).catch(() => null) : null)) : tv)
-  const ask = async (fn: () => Promise<{ rating: Rating | null; score: number | null }>) => {
-    try { const r = await fn(); asked = true; rating = rating ?? r.rating; score = score ?? r.score } catch (e: any) { asked = true; if (e?.paused) paused = true; error ??= String(e?.message ?? e) }
+  // TVmaze by the show's own ids first. Only when it has none of those (or TVmaze knows neither) is it asked by name, and a
+  // name match can be another show of that name: it may lend a score, never the age rating, and its IMDb id is not kept.
+  // A TV-MA show sharing a name with a PG one would otherwise have been rated for a TV-PG profile.
+  let tvByName = false
+  const tvmaze = async () => {
+    if (tv !== undefined) return tv
+    tv = null
+    if (!config.art.tvmazeUrl || !(tvdb || title)) return tv
+    const who = { series: title ?? '', tvdb_id: tvdb, imdb_id: imdb }
+    tv = await tvmazeLookup(who, { byName: false }).catch(() => null)
+    if (!tv && title) { tv = await tvmazeLookup({ ...who, tvdb_id: null, imdb_id: null }).catch(() => null); tvByName = !!tv }
+    return tv
+  }
+  const ask = async (fn: () => Promise<{ rating: Rating | null; score: number | null }>, trusted = true) => {
+    try { const r = await fn(); asked = true; if (trusted) rating = rating ?? r.rating; score = score ?? r.score } catch (e: any) { asked = true; if (e?.paused) paused = true; error ??= String(e?.message ?? e) }
   }
   if (config.omdb.apiKey) {
     if (imdb) await ask(() => lookupImdb(imdb!, at))
     // No id on any release: TVmaze knows one for most shows and asks nothing of the OMDb budget.
     if (!score && !rating && !imdb && (tvdb || title)) {
-      imdb = imdbId((await tvmaze())?.externals?.imdb)
-      if (imdb) await ask(() => lookupImdb(imdb!, at))
+      const found = imdbId((await tvmaze())?.externals?.imdb)
+      if (found && tvByName) await ask(() => lookupImdb(found, at), false)
+      else if (found) { imdb = found; await ask(() => lookupImdb(found, at)) }
     }
-    // Still nothing known about it: ask OMDb about the title itself (`?t=`).
-    if (!score && !rating && !imdb && title) await ask(() => lookupImdbTitle(title, at))
+    // Still nothing known about it: ask OMDb about the title itself (`?t=`), for a score only.
+    if (!score && !rating && !imdb && title) await ask(() => lookupImdbTitle(title, year, at), false)
   }
   // What the free sources know, for whatever OMDb did not give (or was not asked, with no key or no budget left): TMDB's certificate
   // and audience score, by its own id when the crawler has it, and TVmaze's score. Without these a show had no stars at all whenever
@@ -251,7 +271,7 @@ async function lookUp(seriesId: number, at: number): Promise<Looked> {
     const avg = Number((await tvmaze())?.rating?.average)
     if (Number.isFinite(avg) && avg > 0) tvmazeScore = Math.round(avg * 10) / 10
     asked = true
-    imdb ??= imdbId((await tvmaze())?.externals?.imdb) // kept, so OMDb can be asked by id later
+    if (!tvByName) imdb ??= imdbId((await tvmaze())?.externals?.imdb) // kept, so OMDb can be asked by id later
   }
   let scoreSrc: string | null = score != null ? 'imdb' : null
   if (score == null) { if (tmdbScore != null) { score = tmdbScore; scoreSrc = 'tmdb' } else if (tvmazeScore != null) { score = tvmazeScore; scoreSrc = 'tvmaze' } }
@@ -273,6 +293,13 @@ async function lookUp(seriesId: number, at: number): Promise<Looked> {
     The retry windows in the SQL below are the same schedule retryAfterSec documents: a day, then two, four, eight, sixteen. */
 export const retryAfterSec = (tries: number) => 86_400 * Math.min(16, 2 ** Math.max(0, tries - 1))
 export function nextRatingCandidates(limit: number, at = now()) {
+  // The listed shows first, then the rest: the OMDb day went on every series BTN returned, most never listed, so the
+  // first crawl of a library used more than the thousand and the listed shows waited days for their stars.
+  const listed = listable()
+  const rows = candidateRows(at)
+  return [...rows.filter((r) => listed.has(r.id)), ...rows.filter((r) => !listed.has(r.id))].slice(0, limit)
+}
+function candidateRows(at: number) {
   return db.prepare(`SELECT r.series_id AS id, MAX(r.series) AS series, COALESCE(t.tries, 0) AS tries, t.last_try AS last_try
     FROM releases r
     LEFT JOIN series_meta m ON m.series_id = r.series_id
@@ -280,8 +307,7 @@ export function nextRatingCandidates(limit: number, at = now()) {
     WHERE r.series_id IS NOT NULL AND (m.imdb_score IS NULL OR m.rating = 'Unrated' OR (m.score_src IS NOT NULL AND m.score_src <> 'imdb' AND ${config.omdb.apiKey ? 1 : 0} = 1))
       AND (t.last_try IS NULL OR t.last_try + 86_400 * CASE WHEN t.tries <= 1 THEN 1 WHEN t.tries = 2 THEN 2 WHEN t.tries = 3 THEN 4 WHEN t.tries = 4 THEN 8 ELSE 16 END <= ?)
     GROUP BY r.series_id
-    ORDER BY COALESCE(t.last_try, 0) ASC, r.series_id ASC
-    LIMIT ?`).all(at, limit) as { id: number; series: string | null; tries: number; last_try: number | null }[]
+    ORDER BY COALESCE(t.last_try, 0) ASC, r.series_id ASC`).all(at) as { id: number; series: string | null; tries: number; last_try: number | null }[]
 }
 
 /** How many shows still have no IMDb score at all. */

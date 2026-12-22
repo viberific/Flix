@@ -121,6 +121,9 @@ function listEpisodes(seriesId: number, userId: number, avoid?: Set<number>): Ep
     for (const r of rows) if (r.on_server && !r.is_pack && r.season === season && r.episode !== null && (!pack.on_server || r.whole)) (held.get(r.label) ?? held.set(r.label, []).get(r.label)!).push(r)
     const inPack = held.size && pack.on_server ? doneFiles(pack.torrent_id) : null
     for (const f of files) {
+      // A "Season 1-3" pack is listed under its first season, and its other seasons' files used to come out as more S01E01s
+      // whose progress collided. Only this season's files are its episodes here.
+      if (f.season !== season) continue
       const single = held.size && !inPack?.has(f.idx) ? pickRelease(held.get(epLabel(season, f.episode)) ?? []) : undefined
       if (single) {
         add({ season, episode: single.episode, label: single.label, isPack: false, torrentId: single.torrent_id, quality: qualityLabel(single.resolution), available: true, onServer: true, fileIndex: null })

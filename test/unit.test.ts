@@ -188,7 +188,7 @@ test('ratings: allowed lists and viewing rules', () => {
 })
 
 const { btnKeyStatus, setBtnApiKey } = await import('../src/settings.ts')
-const { btnCall, RateLimitError, IpNotAuthorizedError } = await import('../src/btn/client.ts')
+const { btnCall, RateLimitError, IpNotAuthorizedError, clearBtnPause } = await import('../src/btn/client.ts')
 
 test('settings: saved BTN key overrides the environment, status never exposes it, clearing reverts', () => {
   config.btn.apiKey = ''
@@ -212,6 +212,7 @@ test('BTN client: no jsonrpc field, -32002 is a rate limit, -32004 is an unappro
     assert.ok(!('jsonrpc' in sent) && sent.id && sent.params.key === 'k')
     reply = { result: null, error: { code: -32002, message: 'Call limit exceeded' } }
     await assert.rejects(btnCall('userInfo'), RateLimitError)
+    clearBtnPause() // BTN's limit reply pauses every call (see btn.test.ts); this test goes on to other replies
     reply = { result: null, error: { code: -32004, message: 'IP not authorised' } }
     await assert.rejects(btnCall('userInfo'), IpNotAuthorizedError)
     reply = { result: null, error: { code: 0, message: 'boom' } }

@@ -1,6 +1,7 @@
 import { db } from './db.ts'
 import { config } from './config.ts'
 import { resetEncoder } from './encode.ts'
+import { catalogChanged } from './seasons.ts'
 
 /** Values from the environment, kept so clearing a saved setting falls back to them. */
 const envBtnKey = config.btn.apiKey
@@ -156,8 +157,12 @@ export function resolveHardware(saved: string | undefined, fromEnv: boolean) {
 /** Never re-encode the picture ('off'), or convert when a file needs it ('auto'). */
 export function setTranscodeMode(mode: string) {
   const want = String(mode).toLowerCase() === 'off' ? 'off' : 'auto'
+  const was = config.transcode.mode
   put('transcode_mode', want)
   loadSettings()
+  // What is listed depends on it (a season only HEVC carries is not, in copy-only mode), and the listings are cached on
+  // the catalog version: without this they kept the old answer until each show happened to change.
+  if (config.transcode.mode !== was) catalogChanged()
 }
 
 /** Whether the picture may never be re-encoded: then a release that needs it is never downloaded either. */

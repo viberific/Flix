@@ -1,4 +1,5 @@
 import { config } from '../config.ts'
+import { db } from '../db.ts'
 
 export interface BtnTorrent {
   GroupName: string; GroupID: string; TorrentID: string; SeriesID: string; Series: string
@@ -16,12 +17,38 @@ export class RateLimitError extends Error {}
 /** BTN answered -32004: this server's IP is unrecognised or denied. server.ts maps it to HTTP 403. */
 export class IpNotAuthorizedError extends Error {}
 
-const calls: number[] = []
+// The hourly budget is kept in the database, not only in memory: a restart used to hand out a fresh hundred calls in the
+// same hour, so two restarts while the crawler had shows to read went past BTN's own 150. `btn_pause` holds when BTN
+// itself last said the limit was reached, so nothing is asked again until that has passed (restarts included).
+db.exec(`CREATE TABLE IF NOT EXISTS btn_calls (at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS btn_pause (id INTEGER PRIMARY KEY CHECK (id = 1), until_ms INTEGER NOT NULL);`)
+const calls: number[] = (db.prepare('SELECT at FROM btn_calls WHERE at > ? ORDER BY at').all(Date.now() - 3600_000) as { at: number }[]).map((r) => Number(r.at))
+db.prepare('DELETE FROM btn_calls WHERE at <= ?').run(Date.now() - 3600_000)
+let pausedUntil = Number((db.prepare('SELECT until_ms FROM btn_pause WHERE id = 1').get() as { until_ms: number } | undefined)?.until_ms ?? 0)
 
-/** API calls still available this hour under our own budget. */
+/** How long every call stops after BTN says its limit is reached. BTN counts over a rolling hour we cannot see, and a
+ *  quarter of an hour costs one refused call at most each time it is tried again. */
+const BTN_PAUSE_MS = 15 * 60_000
+function pauseBtn(ms = BTN_PAUSE_MS) {
+  pausedUntil = Date.now() + ms
+  db.prepare('INSERT OR REPLACE INTO btn_pause (id, until_ms) VALUES (1, ?)').run(pausedUntil)
+}
+/** For tests: forget a pause BTN asked for. */
+export function clearBtnPause() {
+  pausedUntil = 0
+  db.prepare('DELETE FROM btn_pause').run()
+}
+const forget = (cutoff: number) => {
+  if (calls.length && calls[0] < cutoff) {
+    while (calls.length && calls[0] < cutoff) calls.shift()
+    db.prepare('DELETE FROM btn_calls WHERE at < ?').run(cutoff)
+  }
+}
+
+/** API calls still available this hour under our own budget (none while BTN has told us to stop). */
 export function btnBudgetLeft(): number {
-  const cutoff = Date.now() - 3600_000
-  while (calls.length && calls[0] < cutoff) calls.shift()
+  if (Date.now() < pausedUntil) return 0
+  forget(Date.now() - 3600_000)
   return Math.max(0, config.btn.maxCallsPerHour - calls.length)
 }
 
@@ -46,10 +73,12 @@ export async function btnCall<T = any>(method: string, params: Record<string, un
 /** Minimal BTN JSON-RPC client with a local hourly budget so we never trip the API limit (150/h). */
 async function rawBtnCall<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   if (!config.btn.apiKey) throw new Error('BTN_API_KEY is not configured')
-  const cutoff = Date.now() - 3600_000
-  while (calls.length && calls[0] < cutoff) calls.shift()
+  if (Date.now() < pausedUntil) throw new RateLimitError('BTN said its call limit was reached; waiting before asking again')
+  forget(Date.now() - 3600_000)
   if (calls.length >= config.btn.maxCallsPerHour) throw new RateLimitError('BTN API budget for this hour is used up; try again later')
-  calls.push(Date.now())
+  const at = Date.now()
+  calls.push(at)
+  db.prepare('INSERT INTO btn_calls (at) VALUES (?)').run(at)
 
   const res = await fetch(config.btn.apiUrl, {
     method: 'POST',
@@ -60,7 +89,7 @@ async function rawBtnCall<T = any>(method: string, params: Record<string, unknow
     body: JSON.stringify({ id: 1, method, params: { key: config.btn.apiKey, ...params } }),
     signal: AbortSignal.timeout(30_000),
   })
-  if (res.status === 429) throw new RateLimitError('BTN rate-limited this request')
+  if (res.status === 429) { pauseBtn(); throw new RateLimitError('BTN rate-limited this request') }
   const text = await res.text()
   let body: any // parsed below
   try { body = JSON.parse(text) } catch {
@@ -72,7 +101,7 @@ async function rawBtnCall<T = any>(method: string, params: Record<string, unknow
   if (body?.error) {
     const code = body.error.code
     const msg = body.error.message ?? JSON.stringify(body.error)
-    if (code === -32002) throw new RateLimitError(`BTN call limit exceeded: ${msg}`)
+    if (code === -32002) { pauseBtn(); throw new RateLimitError(`BTN call limit exceeded: ${msg}`) }
     // -32004 covers two different things, and only one is fixed by approving the address on
     // the site. BTN sends exactly two messages here: "IP address needs authorization - please
     // check your notices on BTN" (unrecognised, logged as pending) and "Unauthorized IP address"
@@ -110,9 +139,12 @@ export async function getTorrents(query: Record<string, unknown>, results = 100,
  * The .torrent link no longer gives a torrent: BTN deleted the release, or it answered with a page instead of a file.
  * Playback answers this by moving to the next-best release instead of failing the play.
  *
- * `permanent` says whether BTN proved THIS release is gone. 404, 410 and a body that is not a torrent do. A 403 does
- * not: the same reply comes back for every release when BTN is refusing this address, so marking releases dead on it
- * would empty the whole library over a network problem. A 403 skips the release for this play and keeps the row.
+ * `permanent` says whether BTN proved THIS release is gone: a 404 or 410 from the link itself does. Nothing else does.
+ * A 403 is the same reply for every release while BTN is refusing this address, and a body that is not a torrent (a
+ * login, maintenance or "invalid passkey" page, or an empty or cut-off answer) is what the site serves for every link
+ * while something is wrong on its side or ours. Marking releases dead on those emptied seasons and whole shows over one
+ * bad hour, so they skip the release for this play and keep the row. A 404 reached through a redirect is the page the
+ * link was sent on to, not the link, and is not proof either.
  */
 export class DeadTorrentLinkError extends Error {
   readonly permanent: boolean
@@ -127,14 +159,15 @@ export class DeadTorrentLinkError extends Error {
 export async function fetchTorrentFile(link: string): Promise<Buffer> {
   const res = await fetch(link, { headers: { 'user-agent': 'Flix/0.1' }, signal: AbortSignal.timeout(30_000) })
   if (!res.ok) {
-    const gone = res.status === 404 || res.status === 410
-    const denied = res.status === 403
+    const gone = (res.status === 404 || res.status === 410) && !res.redirected
+    const denied = res.status === 403 || res.status === 404 || res.status === 410
     const msg = `Failed to download .torrent (HTTP ${res.status})`
-    if (gone || denied) throw new DeadTorrentLinkError(msg, gone)
+    if (denied) throw new DeadTorrentLinkError(msg, gone)
     throw new Error(msg)
   }
   const buf = Buffer.from(await res.arrayBuffer())
-  // A torrent starts with 'd' (a bencoded dictionary). An HTML error page, a login screen or an empty body is not one.
-  if (buf[0] !== 0x64) throw new DeadTorrentLinkError('BTN did not return a valid .torrent file (the link answers with a page, not a file)', true)
+  // A torrent starts with 'd' (a bencoded dictionary). An HTML error page, a login screen or an empty body is not one, but
+  // it is no proof the release is gone either (see DeadTorrentLinkError): this play moves on, the row stays alive.
+  if (buf[0] !== 0x64) throw new DeadTorrentLinkError('BTN did not return a valid .torrent file (the link answers with a page, not a file)', false)
   return buf
 }
