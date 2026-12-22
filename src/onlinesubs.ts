@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, writeFile, access, rm } from 'node:fs/promises'
+import { mkdir, writeFile, access, rm, readdir, stat, utimes } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { config } from './config.ts'
@@ -92,13 +92,47 @@ export async function bestOnlineSubVtt(q: Query): Promise<string | null> {
   return null
 }
 
-/** The first subtitle file inside a zip. unzip cannot read an archive from a pipe, so it goes through a file. */
-async function unzip(buf: Buffer, tmp: string): Promise<Buffer> {
+const unzipRun = (args: string[]) => new Promise<Buffer>((resolve, reject) =>
+  execFile('unzip', args, { encoding: 'buffer', maxBuffer: 16 << 20, timeout: 20_000 }, (err, out) => (err && !out?.length ? reject(err) : resolve(out))))
+
+/**
+ * Which member of a zip is the subtitle: the first one with a subtitle extension, in any case, preferring a plain one over
+ * one for the hard of hearing. Exported for its test.
+ */
+export function pickZipMember(names: string[]): string | null {
+  const subs = names.filter((n) => !n.endsWith('/') && /\.(srt|ass|ssa|vtt)$/i.test(n))
+  return subs.find((n) => !/(^|[^a-z])(sdh|hi|cc|forced)([^a-z]|$)/i.test(n.split('/').pop()!)) ?? subs[0] ?? null
+}
+
+/**
+ * The one subtitle file inside a zip. unzip cannot read an archive from a pipe, so it goes through a file. The members are
+ * listed and exactly one is read out: `unzip -p` with patterns piped EVERY match one after another, so a zip with a normal
+ * and an SDH file, or CD1 and CD2, became one jumbled subtitle, and an upper-case .SRT matched nothing at all (B101).
+ */
+export async function unzipSubtitle(buf: Buffer, tmp: string): Promise<Buffer> {
   await writeFile(tmp, buf)
   try {
-    return await new Promise((resolve, reject) =>
-      execFile('unzip', ['-p', tmp, '*.srt', '*.ass', '*.ssa', '*.vtt'], { encoding: 'buffer', maxBuffer: 16 << 20, timeout: 20_000 }, (err, out) => (err && !out?.length ? reject(err) : resolve(out))))
+    const member = pickZipMember(String(await unzipRun(['-Z1', tmp])).split('\n').map((l) => l.replace(/\r$/, '')).filter(Boolean))
+    if (!member) throw new Error('no subtitle in the zip')
+    // unzip reads its member names as patterns: the characters that would match something else are escaped.
+    return await unzipRun(['-p', tmp, member.replace(/[[\]*?\\]/g, '\\$&')])
   } finally { await rm(tmp, { force: true }) }
+}
+
+/** Downloaded subtitles nobody has used in this long are deleted: they pile up in data/subs otherwise (I55). */
+const SUBS_KEEP_MS = 60 * 24 * 3600_000
+let sweptAt = 0
+/** Delete the downloaded subtitles not used in SUBS_KEEP_MS, at most once a day. A use touches the file (see onlineSubVtt). */
+export async function sweepOnlineSubs(dir = join(config.dataDir, 'subs'), at = Date.now()) {
+  if (at - sweptAt < 24 * 3600_000) return 0
+  sweptAt = at
+  let gone = 0
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const path = join(dir, name)
+    const st = await stat(path).catch(() => null)
+    if (st?.isFile() && at - st.mtimeMs > SUBS_KEEP_MS) { await rm(path, { force: true }); gone++ }
+  }
+  return gone
 }
 
 /** A downloaded subtitle as WebVTT. Kept on disk, so the source is asked once per subtitle. */
@@ -109,10 +143,15 @@ export async function onlineSubVtt(id: string): Promise<string> {
   if (!src || !sid) throw new Error('no such source')
   const dir = join(config.dataDir, 'subs')
   const path = join(dir, createHash('sha1').update(id).digest('hex') + '.srt')
-  try { await access(path) } catch {
+  void sweepOnlineSubs(dir).catch(() => 0)
+  try {
+    await access(path)
+    // Used: its age starts again, so the sweep only takes subtitles nobody has asked for in a long time.
+    await utimes(path, new Date(), new Date()).catch(() => {})
+  } catch {
     let buf = await src.fetch(sid)
     await mkdir(dir, { recursive: true })
-    if (buf[0] === 0x50 && buf[1] === 0x4b) buf = await unzip(buf, path + '.zip') // "PK": a zip
+    if (buf[0] === 0x50 && buf[1] === 0x4b) buf = await unzipSubtitle(buf, path + '.zip') // "PK": a zip
     if (!buf.length) throw new Error('empty')
     await writeFile(path, buf)
   }

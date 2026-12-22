@@ -108,15 +108,16 @@ export function pickCreditsAt(black: Run[], silence: Run[], duration: number): n
   return null
 }
 
-/** Run one ffmpeg pass over the tail of the file and give back its stderr, or null when it did not finish cleanly. */
-export function stderrOf(args: string[]): Promise<string | null> {
+/** Run one ffmpeg pass over the tail of the file and give back its stderr, or null when it did not finish cleanly (or in
+    `timeoutMs`, six minutes unless the caller knows its read is longer). */
+export function stderrOf(args: string[], timeoutMs = TIMEOUT_MS): Promise<string | null> {
   return new Promise((resolve) => {
     const proc = spawn(...lowPriority(args), { stdio: ['ignore', 'ignore', 'pipe'] })
     const chunks: Buffer[] = []
     let bytes = 0
     let done = false
     const finish = (v: string | null) => { if (done) return; done = true; clearTimeout(timer); try { proc.kill('SIGKILL') } catch { /* gone */ } resolve(v) }
-    const timer = setTimeout(() => finish(null), TIMEOUT_MS)
+    const timer = setTimeout(() => finish(null), timeoutMs)
     proc.stderr!.on('data', (d: Buffer) => {
       bytes += d.length
       if (bytes <= 4 << 20) chunks.push(d) // a long file prints a lot; the head of it is where the runs are
