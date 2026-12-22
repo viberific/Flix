@@ -275,7 +275,8 @@ function skeleton(kind) {
 /** Set when typing in the search field opened the results page: the new header picks up the field where the old one left off. */
 let keepSearch = false
 function renderTop() {
-  if (!me) { top.hidden = true; return }
+  // Signed out: drop the header's markup too, so its search form can never be mistaken for the sign-in form.
+  if (!me) { top.hidden = true; top.innerHTML = ''; return }
   top.hidden = false
   const typed = keepSearch ? $('#q') : null, typedAt = typed ? [typed.value, typed.selectionStart, typed.selectionEnd] : null
   keepSearch = false
@@ -740,23 +741,25 @@ function joinView(token) {
 /* ---------- auth ---------- */
 function authView(needsSetup) {
   return () => {
-    app.innerHTML = `<div class="auth-wrap"><form class="auth"><div class="brand">${I.logo}<span>Flix</span></div>
+    app.innerHTML = `<div class="auth-wrap"><form class="auth" method="post"><div class="brand">${I.logo}<span>Flix</span></div>
       <h1 style="text-align:center">${needsSetup ? 'Create the admin account' : 'Welcome back'}</h1>
       <input class="field" name="name" placeholder="Username" autocomplete="username" value="${esc(signinHint)}" required>
       <input class="field" name="password" type="password" placeholder="${needsSetup ? 'Password' : 'Password (kids leave this empty)'}" autocomplete="${needsSetup ? 'new-password' : 'current-password'}" ${needsSetup ? 'required minlength="8" aria-describedby="pwh"' : ''}>${needsSetup ? '<p class="dim sm auth-hint" id="pwh">At least 8 characters. You add the rest of the family after this, in Settings.</p>' : ''}
       <button class="btn primary" style="width:100%">${needsSetup ? 'Create account' : 'Sign in'}</button><div class="err" id="err" role="alert"></div></form></div>`
     // OK on the username moves on to the password rather than submitting half a form (a remote's keyboard ends with OK).
-    const nameIn = $('input[name=name]'), passIn = $('input[name=password]')
+    const form = app.querySelector('form.auth'), nameIn = form.querySelector('input[name=name]'), passIn = form.querySelector('input[name=password]')
     nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && nameIn.value.trim() && !passIn.value) { e.preventDefault(); passIn.focus() } })
     // A television starts on the first empty field, so typing can begin straight away.
     if (isTv) (nameIn.value ? passIn : nameIn).focus()
-    $('form').onsubmit = async (e) => {
+    // Bound to the sign-in form itself: the header's search form comes first in the document, and binding the first form
+    // left this one with no handler, so the browser sent the password in the address (B1).
+    form.onsubmit = async (e) => {
       e.preventDefault()
-      const f = new FormData(e.target)
+      const f = new FormData(form)
       try {
         await api(needsSetup ? '/api/signup' : '/api/login', { name: f.get('name'), password: f.get('password') })
         me = (await api('/api/me')).user; await rememberProfile(); markPicked(); goHome()
-      } catch (err) { $('#err').textContent = err.message; const f = $('form.auth'); f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake') }
+      } catch (err) { form.querySelector('#err').textContent = err.message; form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake') }
     }
   }
 }
