@@ -24,8 +24,8 @@ const fake = createServer((req, res) => {
   asked.push(req.url ?? '')
   if (u.pathname === '/api/v2/auth/login') { res.writeHead(200, { 'set-cookie': 'SID=1' }); return res.end('Ok.') }
   if (u.pathname === '/api/v2/torrents/info') {
-    const hash = u.searchParams.get('hashes')
-    const list = hash ? (state[hash] ? [state[hash]] : []) : Object.values(state)
+    const hash = u.searchParams.get('hashes') // one hash, or several joined with | (as qBittorrent takes them)
+    const list = hash ? hash.split('|').filter((h) => state[h]).map((h) => state[h]) : Object.values(state)
     res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(list))
   }
   if (u.pathname === '/api/v2/torrents/delete') {

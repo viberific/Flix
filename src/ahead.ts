@@ -1,7 +1,7 @@
 import { db } from './db.ts'
 import { qb } from './qb.ts'
 import { engineFiles } from './wanted.ts'
-import { diskInfo, freeFloor, prefetchBlocked } from './health.ts'
+import { diskInfo, freeAfterRunning, freeFloor, prefetchBlocked, reserveSpace } from './health.ts'
 
 /**
  * Getting the NEXT episode of a season pack started before the current one ends.
@@ -36,12 +36,16 @@ function durationOf(torrentId: number, fileIndex: number): number | null {
   return e?.runtime ? e.runtime * 60 : null
 }
 
-/** The episode after this file inside the same pack, in playing order. */
+/**
+ * The episode after this file inside the same pack, in playing order. An episode already watched and trimmed out of the pack
+ * (packtrim.ts) is passed over: switching it back on fetched it again for nobody, and its bytes were counted nowhere.
+ */
 function fileAfter(torrentId: number, fileIndex: number): { idx: number; season: number; episode: number } | null {
   const cur = db.prepare('SELECT season, episode FROM pack_files WHERE torrent_id = ? AND idx = ?').get(torrentId, fileIndex) as { season: number | null; episode: number | null } | undefined
   if (!cur || cur.season === null || cur.episode === null) return null
   const rows = db.prepare(`SELECT idx, season, episode FROM pack_files WHERE torrent_id = ? AND season IS NOT NULL AND episode IS NOT NULL AND idx != ?
-    ORDER BY season, episode`).all(torrentId, fileIndex) as { idx: number; season: number; episode: number }[]
+    AND idx NOT IN (SELECT file_index FROM pack_trimmed WHERE torrent_id = ?)
+    ORDER BY season, episode`).all(torrentId, fileIndex, torrentId) as { idx: number; season: number; episode: number }[]
   return rows.find((r) => r.season > cur.season! || (r.season === cur.season && r.episode > cur.episode!)) ?? null
 }
 
@@ -80,9 +84,11 @@ export async function forceNextFile(torrentId: number, fileIndex: number): Promi
   if (!nf) return false
   if (nf.priority > 0 || nf.progress >= 1) return true
   const d = diskInfo()
-  if (d && d.free - nf.size < freeFloor(d))
+  const need = nf.size * (1 - nf.progress)
+  if (d && freeAfterRunning(d) - need < freeFloor(d))
     throw Object.assign(new Error('There still isn’t room for the next episode.'), { statusCode: 507, space: true, need: nf.size })
   await qb.filePrio(rel.info_hash, [next.idx], 1)
+  reserveSpace(need)
   return true
 }
 
@@ -114,4 +120,5 @@ export async function enableNextFile(torrentId: number, fileIndex: number): Prom
   // A lower priority than the file being watched, which startPlayback holds at 7: this one waits its turn in the queue
   // instead of competing with the episode somebody is actually watching. Only this file -- never the rest of the pack.
   await qb.filePrio(rel.info_hash, [next.idx], 1)
+  reserveSpace(nf.size * (1 - nf.progress))
 }

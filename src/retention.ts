@@ -3,13 +3,14 @@ import { config } from './config.ts'
 import { qb, type QbTorrent } from './qb.ts'
 import { stopJobsFor } from './transcode.ts'
 import { stopOfflineFor } from './offline.ts'
-import { syncFolder, tidyAfterRemoval } from './folder.ts'
+import { inDownloads, syncFolder, tidyAfterRemoval } from './folder.ts'
 import { recordStorage } from './storage.ts'
-import { diskInfo } from './health.ts'
+import { diskInfo, noteStillToFetch, stillToFetch } from './health.ts'
+import { forgetPieces } from './streaming.ts'
 import { allNoted, anyFileDone, engineFiles, trimmedPackWhole, wantedBytes } from './wanted.ts'
 import { canView, getRating, parseAllowed } from './ratings.ts'
 import { catalogChanged } from './seasons.ts'
-import { trimPlan, trimPack, trimUnderPressure, trimTriggerPct, type TrimCandidate } from './packtrim.ts'
+import { trimPlan, trimPack, trimUnderPressure, trimNeeded, type TrimCandidate } from './packtrim.ts'
 
 export interface SeedStatus { ratio: number; hours: number; ratioMet: boolean; hoursMet: boolean; met: boolean }
 
@@ -64,14 +65,19 @@ function untouchedEligible(torrentId: number): string[] {
 
 /**
  * Start (or stop) the "Leaving soon" clock for a download (an episode, or a season pack). It runs only while it is fully downloaded and seeded, someone
- * has watched it, nobody is partway through or holding it (pressing play on it counts, and restarts the window once they finish or drop it), and some allowed viewers never opened it. Returns when it leaves, or null.
+ * has watched it or every hold on it has lapsed, nobody is partway through or holding it (pressing play on it counts, and restarts the window once they finish or drop it), and some allowed viewers never opened it. Returns when it leaves, or null.
+ *
+ * "Every hold has lapsed" is a download somebody started, or Flix fetched ahead of time for them, and nobody came back to:
+ * waiting for a first watch, it was kept for ever (an ahead-of-time episode nobody opened, a show started and dropped). A
+ * torrent added by hand to the Downloads folder has no such hold and is still kept until somebody watches it.
  */
 export function updateLeaving(torrentId: number, t: Pick<QbTorrent, 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time'>): number | null {
-  const d = db.prepare('SELECT leaving_at FROM downloads WHERE torrent_id = ?').get(torrentId) as { leaving_at: number | null } | undefined
+  const d = db.prepare('SELECT leaving_at, origin FROM downloads WHERE torrent_id = ?').get(torrentId) as { leaving_at: number | null; origin: string | null } | undefined
   if (!d) return null
   const applies = config.leavingDays > 0 && (t.amount_left === 0 || trimmedPackWhole(torrentId)) && seedStatus(t).met
     && pendingViewers(torrentId).length === 0
-    && !!db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').get(torrentId)
+    && (!!db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').get(torrentId)
+      || (d.origin !== 'adopted' && !!db.prepare('SELECT 1 FROM interests WHERE torrent_id = ?').get(torrentId)))
     && untouchedEligible(torrentId).length > 0
   if (!applies) {
     if (d.leaving_at !== null) db.prepare('UPDATE downloads SET leaving_at = NULL WHERE torrent_id = ?').run(torrentId)
@@ -175,6 +181,8 @@ export function whyKept(t: QbTorrent, torrentId: number): { deletable: boolean; 
   // A torrent put in the Downloads folder by hand is not Flix's to delete until somebody has actually watched it
   // (this holds even if the engine reports nothing downloaded: it may simply have been checked, not fetched, here).
   const origin = (db.prepare('SELECT origin FROM downloads WHERE torrent_id = ?').get(torrentId) as any)?.origin
+  if (notFlixs(t, origin))
+    return { deletable: false, reasons: ['its files are outside the Downloads folder, where Flix did not put them; Flix never deletes it'], pending, seed, windowPassed, notWatched }
   if (origin === 'adopted' && !db.prepare('SELECT 1 FROM interests WHERE torrent_id = ?').get(torrentId))
     return { deletable: false, reasons: ['added to the Downloads folder outside Flix; kept until someone has watched it'], pending, seed, windowPassed, notWatched }
   // Decided on numbers that mean something, or not at all.
@@ -184,7 +192,7 @@ export function whyKept(t: QbTorrent, torrentId: number): { deletable: boolean; 
   // has to hold for that to be true: a torrent that fetched even a byte, or holds a partial file, is kept and seeded. One
   // whose files were already there when it was added has "downloaded" nothing either, and reads as empty while its folder is
   // away: it has been seen whole here (file_done), so it is not one of these.
-  if (t.downloaded === 0 && t.progress === 0 && !anyFileDone(torrentId) && t.amount_left >= t.size && !pending.length) return { deletable: true, reasons: [], pending, seed, windowPassed, notWatched }
+  if (holdsNothing(t, torrentId) && !pending.length) return { deletable: true, reasons: [], pending, seed, windowPassed, notWatched }
   const reasons: string[] = []
   if (t.amount_left > 0 && !trimmedPackWhole(torrentId)) reasons.push('still downloading')
   if (pending.length) reasons.push(`waiting for: ${pending.join(', ')}`)
@@ -202,6 +210,38 @@ export function whyKept(t: QbTorrent, torrentId: number): { deletable: boolean; 
     reasons.push(`BTN seeding requirement not met: need ${config.seed.minHours}h or ${config.seed.minRatio}:1 (${need.join(', ')})`)
   }
   return { deletable: reasons.length === 0, reasons, pending, seed, windowPassed, notWatched }
+}
+
+/**
+ * A torrent whose files Flix may not delete: one it found already in the engine outside the Downloads folder (an existing
+ * qBittorrent seeding somebody's library), or one an earlier version took over from such a place. Flix plays those where
+ * they are; it only ever deletes what it downloaded or took over from the Downloads folder.
+ */
+function notFlixs(t: Partial<Pick<QbTorrent, 'save_path'>>, origin: string | undefined): boolean {
+  if (origin === 'external') return true
+  return origin === 'adopted' && t.save_path != null && !inDownloads(t.save_path)
+}
+
+/**
+ * Whether the torrent holds nothing at all here: never fetched a byte, has no part of any file, and no file of it was ever
+ * seen whole. Only then does it owe BTN nothing. "Downloaded 0" alone is not that: a torrent re-added with its data already
+ * on disk (taken over, or after qBittorrent lost its own records) also reads 0, while BTN has the snatch on record.
+ */
+export function holdsNothing(t: Pick<QbTorrent, 'downloaded' | 'progress' | 'amount_left' | 'size'>, torrentId: number): boolean {
+  return t.downloaded === 0 && t.progress === 0 && t.amount_left >= t.size && !anyFileDone(torrentId)
+}
+
+/** BTN's seeding rule is met on it, or it holds nothing that would owe any. */
+export function seedingDone(t: QbTorrent, torrentId: number): boolean {
+  return seedStatus(t).met || holdsNothing(t, torrentId)
+}
+
+/** Why this torrent may not be removed at all right now, whoever asks (seeding owed, or not Flix's files), or null. */
+export function removalBlocked(t: QbTorrent, torrentId: number): string | null {
+  const origin = (db.prepare('SELECT origin FROM downloads WHERE torrent_id = ?').get(torrentId) as { origin: string } | undefined)?.origin
+  if (notFlixs(t, origin)) return 'its files are outside the Downloads folder, where Flix did not put them; Flix never deletes it'
+  if (!seedingDone(t, torrentId)) return `BTN seeding requirement (${config.seed.minHours}h or ${config.seed.minRatio}:1) not met yet; refusing to remove`
+  return null
 }
 
 export async function removeDownload(torrentId: number, hash: string, reason: string) {
@@ -222,12 +262,13 @@ export async function removeDownload(torrentId: number, hash: string, reason: st
   // Being re-checked or moved: what it says of itself now (nothing downloaded, nothing here) proves nothing about seeding.
   // Files that are missing are another matter: an admin may still clear that one away.
   if (unsettled(t) && !/^missingFiles$/i.test(t.state)) throw new Error('the download engine is still checking its files; try again when it is done')
-  if (t.downloaded > 0 && !seedStatus(t).met)
-    throw new Error(`BTN seeding requirement (${config.seed.minHours}h or ${config.seed.minRatio}:1) not met yet; refusing to remove`)
+  const blocked = removalBlocked(t, torrentId)
+  if (blocked) throw new Error(blocked)
   stopJobsFor(torrentId)
   stopOfflineFor(torrentId) // the one-file copy being made from it reads the file that is about to go
   await qb.remove(hash, true)
-  tidyAfterRemoval(t) // the engine deletes the files; sweep up the empty folders it leaves in Downloads
+  forgetPieces(hash)
+  tidyAfterRemoval(t) // the engine deletes the files; sweep up the empty folders it leaves in Downloads (now, or on a later sweep)
   db.prepare(`UPDATE downloads SET state='removed', removed_at=?, remove_reason=? WHERE torrent_id=?`).run(now(), reason, torrentId)
   catalogChanged([seriesOf(torrentId)])
 }
@@ -239,9 +280,12 @@ function hasFlixTag(t: Pick<QbTorrent, 'tags'>): boolean {
   return (t.tags ?? '').split(',').some((x) => x.trim().toLowerCase() === 'flix')
 }
 
-/** Every hash Flix has a downloads row for, whatever state it is in, mapped to its torrent id. */
+/**
+ * Every hash Flix holds as an active download, mapped to its torrent id. Only active ones: a torrent Flix removed long ago and
+ * somebody added again by hand, anywhere, is theirs now, and was being moved into Downloads at the next start.
+ */
 function flixHashes(): Map<string, number> {
-  return new Map((db.prepare('SELECT torrent_id, info_hash FROM downloads').all() as { torrent_id: number; info_hash: string }[])
+  return new Map((db.prepare(`SELECT torrent_id, info_hash FROM downloads WHERE state = 'active'`).all() as { torrent_id: number; info_hash: string }[])
     .map((r) => [String(r.info_hash).toLowerCase(), r.torrent_id] as [string, number]))
 }
 
@@ -255,8 +299,9 @@ export function flixOwns(t: Pick<QbTorrent, 'hash' | 'tags'>, owned: Map<string,
  * DOWNLOAD_DIR (or a folder that moved under it) does not leave files scattered and unseedable. Moving a torrent this way
  * keeps it in the engine: it stays in the swarm, keeps its seed time, and nothing is removed or deleted. Torrents already
  * there are left alone, ones still downloading are picked up next start, and ones somebody is watching right now wait until
- * they stop. A torrent Flix does not own (no flix tag, no downloads row) is not touched at all. Never throws: a start-up
- * that cannot reach the engine must still come up.
+ * they stop. Only downloads Flix made itself are moved: one taken over from the Downloads folder, found in the engine
+ * elsewhere, or no longer an active download is not touched at all. Never throws: a start-up that cannot reach the engine
+ * must still come up.
  */
 export async function relocateDownloads(): Promise<{ moved: number; skipped: number; failed: number }> {
   const out = { moved: 0, skipped: 0, failed: 0 }
@@ -264,12 +309,15 @@ export async function relocateDownloads(): Promise<{ moved: number; skipped: num
   const all = await qb.listAll().catch((e: any) => { console.warn(`[qb] could not list torrents to relocate: ${e.message}`); return [] as QbTorrent[] })
   const busy = new Set((db.prepare('SELECT DISTINCT torrent_id FROM interests WHERE watched_at IS NULL AND released_at IS NULL AND updated_at > ?').all(now() - 1800) as { torrent_id: number }[]).map((r) => r.torrent_id))
   const flixId = flixHashes()
+  // Only what Flix downloaded itself is moved. A torrent taken over or found in the engine was put where it is by somebody
+  // else, and a tag alone (with no active download behind it) can be left from an earlier version or a removed download.
+  const own = new Set((db.prepare(`SELECT torrent_id FROM downloads WHERE state = 'active' AND origin IN ('flix', 'auto')`).all() as { torrent_id: number }[]).map((r) => r.torrent_id))
   for (const t of all) {
-    if (!flixOwns(t, flixId)) { out.skipped++; console.debug(`[qb] left ${t.name} alone: not Flix's (no flix tag, no downloads row)`); continue }
+    const id = flixId.get(t.hash.toLowerCase())
+    if (id === undefined || !own.has(id)) { out.skipped++; console.debug(`[qb] left ${t.name} alone: not a download Flix made`); continue }
     if (t.save_path.replace(/[\\/]+$/, '') === target) { out.skipped++; continue }
     if (t.dlspeed > 0 || /DL$/.test(t.state) || t.progress < 1) { out.skipped++; console.log(`[qb] left ${t.name} where it is: still downloading`); continue }
-    const id = flixId.get(t.hash.toLowerCase())
-    if (id !== undefined && busy.has(id)) { out.skipped++; console.log(`[qb] left ${t.name} where it is: being watched right now`); continue }
+    if (busy.has(id)) { out.skipped++; console.log(`[qb] left ${t.name} where it is: being watched right now`); continue }
     try {
       await qb.setLocation(t.hash, target)
       out.moved++
@@ -307,6 +355,9 @@ export async function recheckMissingFiles(): Promise<{ rechecked: number; failed
   } catch (e: any) { console.warn(`[qb] recheck pass skipped: ${e.message}`) }
   return out
 }
+
+/** States of a torrent that is not fetching anything, whatever it has left: stopped, or stopped by an error. */
+const RESTING = /^(paused|stopped)(DL|UP)$|^error$/i
 
 /** When each active download was first found missing from the engine (see sweep). */
 const absentSince = new Map<number, number>()
@@ -396,19 +447,24 @@ export async function pruneUnderPressure(cands: PruneCandidate[], hooks: PruneHo
 /** One sweep: delete torrents nobody still needs AND whose seeding obligation is fulfilled -- or, when pruning is on, only under disk pressure. */
 export async function sweep(): Promise<string[]> {
   const removed: string[] = []
-  await syncFolder().catch((e) => console.warn(`[folder] ${e.message}`)) // adopt what was downloaded by hand, move old hash-named folders, tidy leftovers
-  const rows = db.prepare(`SELECT torrent_id, info_hash, added_at FROM downloads WHERE state = 'active'`).all() as { torrent_id: number; info_hash: string; added_at: number }[]
+  // One question for everything: the engine's whole list, read once here and handed to the folder sync too (it used to read
+  // it again itself). What is about to be deleted is asked about again first (removeDownload, trimPack).
+  const listedAt = Date.now()
+  const listed = await qb.listAll().catch((e: any) => { console.warn(`[retention] could not list torrents: ${e.message}`); return null })
+  if (listed) await syncFolder(listed).catch((e) => console.warn(`[folder] ${e.message}`)) // adopt what was downloaded by hand, move old hash-named folders, tidy leftovers
+  const rows = db.prepare(`SELECT d.torrent_id, d.info_hash, d.added_at, r.is_pack FROM downloads d LEFT JOIN releases r ON r.torrent_id = d.torrent_id
+    WHERE d.state = 'active'`).all() as { torrent_id: number; info_hash: string; added_at: number; is_pack: number | null }[]
+  if (!listed && rows.length) throw new Error('the download engine did not list its torrents')
   let onDisk = 0 // what the engine holds for Flix's downloads, for the storage graph
+  let coming = 0 // what Flix's running downloads still have to fetch (see stillToFetch)
   const trimmable: TrimCandidate[] = [] // season packs with watched episodes that can go, only gathered when space is low
-  const lowSpace = (() => { try { const d = diskInfo(); return !!d && d.total > 0 && (d.free / d.total) * 100 < trimTriggerPct() } catch { return false } })()
+  const lowSpace = (() => { try { const d = diskInfo(); return !!d && d.total > 0 && trimNeeded({ free: d.free - stillToFetch(), total: d.total }) } catch { return false } })()
   const pruneable: PruneCandidate[] = [] // deletable, held only until disk pressure (pruneFreePct > 0)
   // An engine that has just started answers with an empty list for a while, as it reads its torrents back in. Taking that
   // at its word marked every download "missing from engine": they stopped counting as on the server and, no longer
   // active, were never swept again once seeded. So a torrent only counts as gone when the engine is plainly holding
   // others and this one has been absent for ten minutes of sweeps.
-  // One question for all of them: this used to ask about every download separately, every minute. What is about to be deleted
-  // is asked about again first (removeDownload, trimPack).
-  const engine = new Map((rows.length ? await qb.listAll() : []).map((t) => [t.hash.toLowerCase(), t]))
+  const engine = new Map((listed ?? []).map((t) => [t.hash.toLowerCase(), t]))
   const engineHasAny = engine.size > 0
   const active = new Set(rows.map((r) => r.torrent_id))
   for (const id of noted) if (!active.has(id)) noted.delete(id)
@@ -425,6 +481,7 @@ export async function sweep(): Promise<string[]> {
       continue
     }
     absentSince.delete(d.torrent_id)
+    if (t.amount_left > 0 && !RESTING.test(t.state ?? '') && !unsettled(t)) coming += t.amount_left
     const whole = t.amount_left === 0 && t.progress >= 1 && !unsettled(t)
     // Its files are noted as on the box once it is whole (engineFiles does it), so that an episode nobody has opened yet is
     // known to be here whatever the engine says of it later (see noteWholeFiles).
@@ -440,7 +497,10 @@ export async function sweep(): Promise<string[]> {
     // see the show has watched them, whatever the free space (the strict plan). A pack that can go whole is left to the
     // removal below, unless deleting is held for disk pressure, in which case its watched episodes still go here.
     let trimmedNow = 0
-    if (!why.deletable || config.pruneFreePct > 0) {
+    // Only a season pack can have episodes taken out of it, and only once it has met BTN's seeding goal: anything else is not
+    // asked about at all (this runs for every download kept, every minute).
+    const mayTrim = !!d.is_pack && seedStatus(t).met
+    if (mayTrim && (!why.deletable || config.pruneFreePct > 0)) {
       const plan = await trimPlan(d.torrent_id, t, { strict: true }).catch(() => null)
       if (plan?.ok) {
         try {
@@ -450,7 +510,7 @@ export async function sweep(): Promise<string[]> {
         } catch (e: any) { console.warn(`[packtrim] kept watched episodes of ${d.info_hash}: ${e.message}`) }
       }
     }
-    if (lowSpace && !why.deletable) {
+    if (mayTrim && lowSpace && !why.deletable) {
       const plan = await trimPlan(d.torrent_id, t).catch(() => null)
       if (plan?.ok) trimmable.push({ torrentId: d.torrent_id, hash: d.info_hash, addedAt: d.added_at, files: plan.files })
     }
@@ -459,6 +519,9 @@ export async function sweep(): Promise<string[]> {
       if (why.deletable) pruneable.push({ torrentId: d.torrent_id, hash: d.info_hash, addedAt: d.added_at, bytes: Math.max(0, held - trimmedNow), deletable: true })
       continue
     }
+    // Somebody touched it in the last half hour: they may be watching it again right now (pressing play on a watched episode
+    // keeps it watched, so they are not a pending viewer), and the file would go from under the player. The next sweeps take it.
+    if (why.deletable && pruneHooks.busy(d.torrent_id)) continue
     if (why.deletable) {
       // One that cannot be removed right now (the engine did not answer) stays for the next sweep; the rest still go.
       try { await removeDownload(d.torrent_id, d.info_hash, 'all viewers done and seeding requirement met') } catch (e: any) { console.warn(`[retention] kept ${d.info_hash}: ${e.message}`); continue }
@@ -466,9 +529,13 @@ export async function sweep(): Promise<string[]> {
       onDisk -= held
     }
   }
+  // Read from the engine just now: what the running downloads still have to fetch, for the space checks of the next plays.
+  noteStillToFetch(coming, listedAt)
   if (trimmable.length) {
     // Watched episodes inside packs go first, whatever the age of what else could be pruned: only what has been watched is lost.
-    await trimUnderPressure(trimmable, { free: pruneHooks.free, trim: async (c) => { const r = await trimPack(c.torrentId, c.files.map((f) => f.index), 'low disk space: watched episodes of a season pack'); onDisk -= r.freed } })
+    // Judged on the space left once what is downloading has landed, like the plays it makes room for.
+    const free = () => { const x = pruneHooks.free(); return x && { free: x.free - stillToFetch(), total: x.total } }
+    await trimUnderPressure(trimmable, { free, trim: async (c) => { const r = await trimPack(c.torrentId, c.files.map((f) => f.index), 'low disk space: watched episodes of a season pack'); onDisk -= r.freed } })
   }
   if (config.pruneFreePct > 0) {
     for (const h of await pruneUnderPressure(pruneable)) {

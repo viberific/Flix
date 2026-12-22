@@ -32,6 +32,33 @@ function lanHost(): string | null {
 export function freeFloor(d: { total: number }): number { return Math.max(config.minFreeGb * GIB, (config.minFreePct / 100) * d.total) }
 
 /**
+ * What downloads already running still have to fetch. qBittorrent does not set the space aside (preallocate_all is off),
+ * so a pack started a minute ago with 35 GB to come has taken nothing yet: judged on free space alone, a second one started
+ * beside it passed too, and the two then filled the disk. The sweep reads it from the engine every minute
+ * (noteStillToFetch); a download started since is held in `reserved` until a sweep that saw it takes over.
+ */
+let committed = 0
+const reserved: { bytes: number; at: number }[] = []
+const RESERVE_MS = 10 * 60_000
+/** The sweep's count: bytes Flix's running downloads have left, from an engine list read at `listedAt` (ms). */
+export function noteStillToFetch(bytes: number, listedAt = Date.now()) {
+  committed = Math.max(0, bytes)
+  // A start the list was read after is in `bytes` now; one made while it was being read may not be, so it is kept.
+  for (let i = reserved.length - 1; i >= 0; i--) if (reserved[i].at < listedAt) reserved.splice(i, 1)
+}
+/** A download was just started (or turned back on) that will fetch about this much. */
+export function reserveSpace(bytes: number) {
+  if (bytes > 0) reserved.push({ bytes, at: Date.now() })
+}
+/** Bytes still to come for what is already downloading: what free space is about to lose whatever else happens. */
+export function stillToFetch(at = Date.now()): number {
+  for (let i = reserved.length - 1; i >= 0; i--) if (reserved[i].at < at - RESERVE_MS) reserved.splice(i, 1)
+  return committed + reserved.reduce((n, r) => n + r.bytes, 0)
+}
+/** Free space once what is already downloading has landed. */
+export const freeAfterRunning = (d: { free: number }): number => d.free - stillToFetch()
+
+/**
  * Why a file of `needBytes` may not be fetched ahead of time, or null when it may. Two rules, because a percentage alone
  * is not enough on a small disk: 10% of a nearly-full volume can be less than a single episode, so the file also has to
  * fit above the floor that refuses downloads outright. Shared by the prefetch paths and the notice below, so what the
@@ -39,16 +66,19 @@ export function freeFloor(d: { total: number }): number { return Math.max(config
  */
 export function prefetchBlocked(d: { free: number; total: number } | null, needBytes: number): string | null {
   if (!d) return null
-  const pct = (d.free / d.total) * 100
-  if (pct < config.auto.pausePct) return `${pct.toFixed(1)}% of storage is free, and pre-downloading pauses below ${config.auto.pausePct}%`
-  if (needBytes > 0 && d.free - needBytes < freeFloor(d)) return `it would not fit: ${gb(needBytes)} needed, ${gb(d.free)} free`
+  const coming = stillToFetch()
+  const free = d.free - coming
+  const lands = coming > 0 ? ' once what is downloading lands' : ''
+  const pct = (free / d.total) * 100
+  if (pct < config.auto.pausePct) return `${pct.toFixed(1)}% of storage is free${lands}, and pre-downloading pauses below ${config.auto.pausePct}%`
+  if (needBytes > 0 && free - needBytes < freeFloor(d)) return `it would not fit: ${gb(needBytes)} needed, ${gb(Math.max(0, free))} free${lands}`
   return null
 }
 
 /** Refuse a download that would leave the disk nearly full; the message is written for the family, not for an admin. */
 export function assertSpace(needBytes: number) {
   const d = diskInfo()
-  if (d && d.free - needBytes < freeFloor(d))
+  if (d && freeAfterRunning(d) - needBytes < freeFloor(d))
     throw Object.assign(new Error('The server is out of storage right now, so this can’t start. Ask the person who runs Flix to free up some space.'), { statusCode: 507, space: true, need: needBytes })
 }
 

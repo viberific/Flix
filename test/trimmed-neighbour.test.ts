@@ -45,10 +45,27 @@ const edge = pieceOf(offs[1]) // the piece E01 and E02 share
 
 test('the episode next to a trimmed one is on the box, though nobody ever opened it', async () => {
   const p = pack({ trimmed: [0], prog: [0, 0.97, 1], missing: [...Array(edge + 1).keys()] })
+  // trimPack notes every file of the pack as whole before it deletes anything (the pack was all here, or nothing is trimmed).
+  noteWholeFiles(p.hash, p.files.map((f, i) => ({ ...f, progress: i === 0 ? 0 : 1 })))
   assert.equal(await episodeOnBox(p.id, 1), true, 'short of the shared piece only: not a first download')
   assert.equal(await episodeOnBox(p.id, 0), false, 'the trimmed one really has to be fetched again')
   const eps = await withFileProgress([0, 1, 2].map((i) => ({ torrentId: p.id, isPack: true, fileIndex: i, onServer: true })))
   assert.deepEqual(eps.map((e) => e.onServer), [false, true, true], 'the show page says the same')
+})
+
+test('a file still arriving is not noted as here, however little of it is missing (B30)', async () => {
+  // E02 was trimmed and is now played again: it comes back front to back, and at 99.7% its own last bytes are still missing,
+  // though all it is short of is a piece it shares with the trimmed E03.
+  const p = pack({ trimmed: [2], prog: [1, 0.997, 0], missing: [pieceOf(offs[2])] })
+  assert.equal(await episodeOnBox(p.id, 1), false, 'not on the box until the engine holds all of it')
+  assert.equal(fileWasDone(p.id, 1), false, 'and not noted as here for good')
+  assert.equal(trimmedPackWhole(p.id), false, 'so the pack is not whole either')
+  const q = pack({ prog: [1, 0.999, 1] })
+  noteWholeFiles(q.hash, q.files)
+  assert.equal(fileWasDone(q.id, 1), false, '99.9% of an episode is not the episode')
+  assert.equal(fileOnBox(q.id, { index: 1, progress: 0.999 }), false)
+  assert.equal(fileOnBox(q.id, { index: 1, progress: 1 }), true)
+  assert.equal(fileWasDone(q.id, 1), true, 'all of it: noted')
 })
 
 test('an episode missing more than a neighbour could have taken is still a download', async () => {
@@ -127,6 +144,6 @@ test('the sweep asks the engine once for all downloads, and notes the finished o
   const grace = config.sweepGraceSec; config.sweepGraceSec = 0
   try { assert.deepEqual(await sweep(), []) } finally { config.sweepGraceSec = grace }
   assert.equal(singles, 0, 'no download asked about on its own')
-  assert.ok(lists <= 2, `asked for the list ${lists} times`)
+  assert.equal(lists, 1, 'one read of the list, shared with the folder sync (I14)')
   for (const x of [p, q]) assert.deepEqual([0, 1, 2].map((i) => fileWasDone(x.id, i)), [true, true, true])
 })

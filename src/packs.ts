@@ -44,8 +44,11 @@ export function packFor(seriesId: number, season: number, avoid?: Set<number>, r
 export async function ensurePackFiles(seriesId: number, avoid?: Set<number>, retryAfterMs?: number): Promise<void> {
   const seasons = seasonsOf(seriesId)
   if (!seasons) return
-  await Promise.all([...seasons].filter(([, src]) => src === 'pack').map(async ([season]) => {
-    const id = packFor(seriesId, season, avoid)
+  // The show's release list, worked out once: per season it was rebuilt for every pack season on the page.
+  const packSeasons = [...seasons].filter(([, src]) => src === 'pack')
+  const rows = packSeasons.length ? candidatesFor(seriesId) : []
+  await Promise.all(packSeasons.map(async ([season]) => {
+    const id = packFor(seriesId, season, avoid, rows)
     if (id === undefined) return
     let p = inflight.get(id)
     if (!p && retryAfterMs && (listFailedAt.get(id) ?? 0) > Date.now() - retryAfterMs) return

@@ -15,6 +15,14 @@ interface Job { proc: ChildProcess; progress: number; error?: string; out: strin
 const jobs = new Map<string, Job>()
 const root = () => join(config.dataDir, 'offline')
 const KEEP_MS = 2 * 3600_000
+/**
+ * Conversions running at once. Saving a season to a phone asked for every episode together, and each started its own
+ * ffmpeg (a full encode when the picture cannot be copied) on a box that is also serving playback. The rest wait their turn:
+ * the device keeps asking, and an ask that finds a free place starts its copy.
+ */
+const MAX_RUNNING = 2
+/** A conversion nobody has asked about for this long is stopped: the device gave up on it (it asks every few seconds while it waits). */
+const IDLE_MS = 5 * 60_000
 const outFor = (t: number, f: number) => join(root(), `${t}-${f}.mp4`)
 
 export function isPlainMp4(p: Probe) {
@@ -38,6 +46,8 @@ export async function offlineCopy(t: number, f: number, p: Probe, source: string
     return j.error ? { state: 'error', message: j.error } : { state: 'working', progress: j.progress }
   }
   if (existsSync(out)) { touch(out); return { state: 'ready', path: out, size: statSync(out).size, type: 'video/mp4' } }
+  stopIdle()
+  if ([...jobs.values()].filter((x) => !x.error).length >= MAX_RUNNING) return { state: 'working', progress: 0 } // queued: asked again shortly
   mkdirSync(root(), { recursive: true })
   // A codec MP4 can carry is copied. Anything else is converted, on the CPU: only copies that play as they are get
   // downloaded in the first place, so this is rare, and when it is needed it simply happens.
@@ -73,6 +83,11 @@ export async function offlineCopy(t: number, f: number, p: Probe, source: string
   return { state: 'working', progress: 0, started: true }
 }
 
+/** Stop conversions no device has asked about lately, so they free their place (and the CPU) for one somebody is waiting on. */
+export function stopIdle(at = Date.now()) {
+  for (const [k, j] of jobs) if (!j.error && at - j.last > IDLE_MS) { j.proc.kill('SIGKILL'); jobs.delete(k); rmSync(j.out + '.part.mp4', { force: true }) }
+}
+
 function touch(path: string) { const t = new Date(); try { utimesSync(path, t, t) } catch { /* gone */ } }
 
 /** Converted copies nobody has asked for lately are removed; they are cheap to make again. */
@@ -83,5 +98,9 @@ export function sweepOffline() {
     try { if (Date.now() - statSync(p).mtimeMs > KEEP_MS && ![...jobs.values()].some((j) => j.out === p || j.out + '.part.mp4' === p)) rmSync(p, { force: true }) } catch { /* gone */ }
   }
 }
-export function startOfflineSweeper() { rmSync(root(), { recursive: true, force: true }); setInterval(sweepOffline, 15 * 60_000).unref() }
+export function startOfflineSweeper() {
+  rmSync(root(), { recursive: true, force: true })
+  setInterval(sweepOffline, 15 * 60_000).unref()
+  setInterval(() => stopIdle(), 60_000).unref()
+}
 export function stopOfflineFor(t: number) { for (const [k, j] of jobs) if (k.startsWith(`${t}:`)) { j.proc.kill('SIGKILL'); jobs.delete(k); rmSync(j.out + '.part.mp4', { force: true }) } }

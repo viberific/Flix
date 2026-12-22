@@ -42,9 +42,12 @@ export function autoBlocked(userId: number, needBytes: number): string | null {
 const recent = new Map<string, number>()
 
 /** Start fetching one episode for a person ahead of time. True when it was started (or was already on its way). Never throws. */
-export async function autoFetch(userId: number, ep: Pick<Episode, 'torrentId' | 'label' | 'isPack' | 'episode' | 'season'>, why: string): Promise<boolean> {
+export async function autoFetch(userId: number, ep: Pick<Episode, 'torrentId' | 'label' | 'isPack' | 'episode' | 'season'> & { watched?: boolean }, why: string): Promise<boolean> {
   try {
     if (!config.auto.enabled) return false
+    // Re-watching an episode does not line up the next one again once this person has watched it (whichever copy they
+    // watched it from): fetched, it would download in full, and then seed 130 h, for nobody.
+    if (ep.watched) return false
     const key = `${userId}:${ep.torrentId}:${ep.label}`
     if ((recent.get(key) ?? 0) > Date.now() - 600_000) return true
     const rel = getRelease(ep.torrentId)
@@ -75,7 +78,7 @@ function nextSingle(userId: number, seriesId: number, season: number | null, lab
   const eps = buildEpisodes(seriesId, userId)
   const i = eps.findIndex((e) => e.season === season && e.label === label)
   const next = i < 0 ? undefined : eps.slice(i + 1).find((e) => e.available)
-  if (!next) return null
+  if (!next || next.watched) return null // already watched: not fetched again ahead of time
   const rel = getRelease(next.torrentId)
   if (!rel || (rel.is_pack && next.episode === null)) return null
   if (db.prepare(`SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'`).get(next.torrentId)) return null // here, or on its way
