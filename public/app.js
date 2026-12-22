@@ -565,7 +565,7 @@ function downloadSheet({ seriesId, name, season }) {
   return new Promise((done) => {
     const m = document.createElement('div'); m.className = 'pin-modal'
     m.innerHTML = `<div class="pin-box dl-sheet" role="dialog" aria-modal="true" aria-labelledby="dst">
-      <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it ready, so episodes start instantly.</span></div></div>
+      <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster?w=342" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it ready, so episodes start instantly.</span></div></div>
       <div class="dl-opts" id="dopts" role="group" aria-label="What to download"><div class="dl-load">Checking what is available…</div></div>
       <div class="dl-warn" id="dwarn" role="status" hidden></div>
       <div class="row-form"><button type="button" class="btn" id="pc">Cancel</button><button type="button" class="btn primary" id="pok" disabled>Download</button></div></div>`
@@ -717,7 +717,7 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
       const list = $('#spl', m)
       if (!r.shows.length) { list.innerHTML = `<div class="sp-none">Nothing can safely go yet: everything here is still seeding, or someone is partway through it.</div>`; ((fits && $('#pok', m)) || $('#pc', m)).focus({ preventScroll: true }); return }
       list.innerHTML = `<div class="sp-h">${fits ? 'Room enough now. More you could clear' : 'Top picks to remove'}</div>` + r.shows.map((x, i) => `<div class="sp-item" data-i="${i}">
-          <span class="sp-pic"><img src="/api/art/${x.seriesId}/poster" alt="" onerror="this.remove()"></span>
+          <span class="sp-pic"><img src="/api/art/${x.seriesId}/poster?w=342" alt="" onerror="this.remove()"></span>
           <span class="sp-t"><b>${esc(x.name)}</b><small>${x.tier === 'watched' ? 'Everyone has watched it' : `Done seeding · Flix can fetch it again${x.waiting.length ? ` · not watched yet by ${esc(x.waiting.join(', '))}` : ''}`}</small><small class="sp-sz">${size(x.bytes)} · ${eps(x.episodes)}</small></span>
           ${r.canFree ? `<button type="button" class="btn sm" data-rm="${i}">Remove</button>` : ''}</div>`).join('')
         + (r.canFree ? '' : '<div class="sp-none">Ask a grown-up to remove one of these.</div>')
@@ -827,11 +827,17 @@ function rowShell(inner, cls = '', attrs = '') {
 const rowOf = (items, html) => rowShell(items.map(html).join(''))
 
 /* ---------- the Queue: what to resume, what is downloaded, and what to watch next ---------- */
+/** A Keep watching card's banner: the 640px copy the server keeps (BANNER_WIDTHS in art.ts) wherever that is sharp enough
+    for a card 246-450px wide, the 1280px original only on a dense screen; the television always takes the 640px one. */
+const wideSrc = (id) => {
+  const b = `/api/art/${id}/banner`
+  return isTv ? `src="${b}?w=640"` : `src="${b}?w=640" srcset="${b}?w=640 640w, ${b} 1280w" sizes="(max-width: 640px) 246px, 450px"`
+}
 /** The show to resume, wide: its banner (its poster when it has none), a play button, and how much is left. */
 const wideTile = (c, i) => {
   const left = c.next ? 'Up next' : `${Math.max(1, Math.ceil(((c.duration || 0) - (c.position || 0)) / 60))} min left`
   return `<button class="tile wide rise" style="--i:${Math.min(i, 12)}" data-s="${c.seriesId}" data-season="${c.season ?? ''}" data-label="${esc(c.label)}">
-  <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" decoding="async" src="/api/art/${c.seriesId}/banner${isTv ? '?w=640' : ''}" alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.src='${esc(c.poster)}'}">
+  <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" decoding="async" ${wideSrc(c.seriesId)} alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.removeAttribute('srcset');this.src='${esc(c.poster)}'}">
     <span class="wide-pill">${left}</span><span class="wide-play">${I.play}</span>${c.next ? '' : `<div class="prog"><b style="width:${pct(c.position, c.duration)}%"></b></div>`}</div>
   <div class="tt">${esc(c.series)}</div><div class="ts">${esc(epName(c.label))}</div></button>`
 }
@@ -1008,9 +1014,7 @@ async function homeView(q, local = false, signal) {
     app.innerHTML = html
     wireRows(app)
     const drows = $('#discrows')
-    if (drows) fetch('/api/discover?rows=1').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
-      if (!drows.isConnected) return
-      if (!d) { drows.innerHTML = '<div class="empty">Could not read the library just now.</div>'; return }
+    const fillDisc = (d) => {
       // What the Queue already holds is not offered again here, as before; a row left with too little to scroll is dropped.
       const rows = (d.rows ?? []).map((r) => ({ ...r, series: r.series.filter((x) => !inQueue.has(x.id)) })).filter((r) => r.series.length >= 3)
       const disc = $('#disc')
@@ -1024,7 +1028,27 @@ async function homeView(q, local = false, signal) {
           rowShell(r.series.map(tile).join('') + (more && isTv ? `<a class="see-all" href="${href}" aria-label="${label}"><b>See all</b><span>${r.total} ${esc(r.genre)} shows</span>${I.next}</a>` : ''))
       }).join('')
       wireRows(drows)
-    })
+    }
+    // Drawn with the page from the last answer when there is one (discKept), so Home is its full height from the start: Back
+    // to a show in Discover lands where it left, with the highlight on it, and a quiet redraw no longer collapses the band to
+    // its placeholder and grows it again. The library is asked again only once that answer is a minute old.
+    if (drows) {
+      const who = me?.id ?? null, kept = discKept?.who === who ? discKept : null
+      if (kept) fillDisc(kept.d)
+      if (!kept || Date.now() - kept.at > DISC_FRESH_MS) fetch('/api/discover?rows=1').then((r) => (r.ok ? r.text() : null)).catch(() => null).then((text) => {
+        let d = null
+        try { d = text == null ? null : JSON.parse(text) } catch { /* not an answer */ }
+        if (!d) { if (!kept && drows.isConnected) drows.innerHTML = '<div class="empty">Could not read the library just now.</div>'; return }
+        if (kept && text === kept.text) { kept.at = Date.now(); return } // nothing new: what is on screen stays as it is
+        discKept = { who, at: Date.now(), d, text }
+        if (!drows.isConnected) return
+        // Redrawn under the highlight: the same row and place in it, as a quiet redraw does.
+        const st = drows.contains(document.activeElement) ? captureView() : null
+        fillDisc(d)
+        if (st) restoreView(st)
+        else payRestore() // a Back that arrived before the rows did lands now
+      })
+    }
     wireLeavingPrompt()
     const tb = $('#tobrowse'); if (tb) tb.onclick = () => { try { sessionStorage.setItem('flix.toDisc', '1') } catch { /* ignore */ } }
     let toDisc = false; try { toDisc = sessionStorage.getItem('flix.toDisc') === '1'; sessionStorage.removeItem('flix.toDisc') } catch { /* ignore */ }
@@ -1044,8 +1068,10 @@ async function homeView(q, local = false, signal) {
       if (stopTrailer) { const prev = cleanup; cleanup = () => { prev?.(); stopTrailer() } }
     }
     // The billboard's details and its episode come from the show itself, after the page has drawn: the row data has no
-    // summary, and Play should start the same episode the show page's Resume would.
-    if (hs) api('/api/series/' + hs.id).then(({ series: sd, episodes, current: told }) => {
+    // summary, and Play should start the same episode the show page's Resume would. Asked once per visit to Home: the draw
+    // from the page's last visit and the quiet redraw after it (and every letter of a cleared search) share the answer, and
+    // the last one fills the billboard at once while the fresh one is on its way.
+    const fillHero = ({ series: sd, episodes, current: told }) => {
       const current = freshCurrent(hs.id, told)
       if (!$('#hwatch')) return
       const bits = [sd.rating && sd.rating !== 'Unrated' ? `<span class="chip">${esc(sd.rating)}</span>` : '', sd.score ? `<span class="star">★ ${esc(sd.score.toFixed(1))}</span>` : '', sd.year ? `<span>${sd.year}</span>` : '', sd.genres?.length ? `<span>${esc(sd.genres.slice(0, 3).join(' · '))}</span>` : '']
@@ -1053,9 +1079,24 @@ async function homeView(q, local = false, signal) {
       $('#hov').textContent = sd.overview || ''; $('#hov').classList.remove('wait')
       const { resume, hero: ep } = nextEpisode(episodes, current)
       if (ep) { const w = $('#hwatch'); w.href = playHref(hs.id, ep); $('span', w).textContent = `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` }
-    }).catch(() => { $('#hov')?.classList.remove('wait') })
+    }
+    if (hs) {
+      const who = me?.id ?? null, kept = heroKept?.who === who && heroKept.id === hs.id ? heroKept : null
+      let last = kept?.d
+      if (!last) try { last = JSON.parse(pageCache.get(cacheKey('/api/series/' + hs.id)) ?? 'null') } catch { /* none kept */ }
+      if (last) fillHero(last)
+      if (!kept || kept.nav !== navToken) {
+        const mine = (heroKept = { who, id: hs.id, nav: navToken, d: last })
+        api('/api/series/' + hs.id).then((d) => { mine.d = d; if (heroKept === mine) fillHero(d) }).catch(() => { $('#hov')?.classList.remove('wait') })
+      }
+    }
   }, { key })
 }
+/** The last Discover answer, as its text and as read, for the profile that asked (see homeView). */
+let discKept = null
+const DISC_FRESH_MS = 60_000
+/** The billboard show's own answer, and the visit to Home (navToken) it was asked for in. */
+let heroKept = null
 
 /* ---------- telling YouTube who is asking ----------
    Since 2025 YouTube refuses an embedded player that cannot say which site it is on: no Referer, and the player shows
@@ -1239,11 +1280,14 @@ function heroTrailer(hero, seriesId) {
   const say = (code) => { if (said) return; said = true; trailerDiag('billboard', cur, code, pstate()) }
   const fade = (on) => { box?.classList.toggle('on', on); hero.classList.toggle('tr-on', !!(on && box)) }
   async function start() {
+    // A billboard that is no longer on the page (a redraw that did not put this one away) stops here, for good.
+    if (!dead && !hero.isConnected) return stop()
     if (dead || document.hidden) return
     let ids
     try { ids = (await api(`/api/trailer/${seriesId}`)).ids } catch { return }
     if (dead || !ids?.length) return
     if (!isTv) try { await ytApi() } catch { return }
+    if (!dead && !hero.isConnected) return stop()
     if (dead || player || (isTv && aside)) return
     box = document.createElement('div'); box.className = 'hero-tr'; box.setAttribute('aria-hidden', 'true')
     box.innerHTML = '<div id="htp"></div>'
@@ -1264,11 +1308,11 @@ function heroTrailer(hero, seriesId) {
       if (!box?.isConnected) return
       const ph = document.createElement('div'); ph.id = 'htp'; box.prepend(ph)
       // In the TV app the show's next trailer is tried as Flix's own copy first; with none left, YouTube's player, from the first.
-      if (tvApp() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events); return }
+      if (tvApp() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events); armWatch(DIRECT_WAIT_MS); return }
       if (tvApp()) { n = 0; cur = ids[0] }
       viaDirect = false
       try { await ytApi() } catch { return gone() }
-      if (!dead && box?.isConnected) youTube()
+      if (!dead && box?.isConnected) { youTube(); armWatch(15000) }
     }
     const youTube = () => { player = new YT.Player('htp', { videoId: cur, host: 'https://www.youtube-nocookie.com',
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
@@ -1298,12 +1342,17 @@ function heroTrailer(hero, seriesId) {
     }, { threshold: [0, 0.35, 0.6] })
     io.observe(hero)
     document.addEventListener('visibilitychange', onVis)
-    // A player that has shown no picture is not going to: put it away rather than leave an invisible one running under the billboard.
-    watch = setTimeout(() => { if (!shown) { say(null); gone() } }, 15000)
+    // A player that has shown no picture is not going to: put it away rather than leave an invisible one running under the
+    // billboard. The box's own copy gets as long as a row trailer's does (DIRECT_WAIT_MS): the first time a trailer is asked
+    // for, the box has to find (sometimes download) it, which took longer than the 15 s this was, so the billboard gave up
+    // on every trailer the box had not fetched before.
+    armWatch(viaDirect ? DIRECT_WAIT_MS : 15000)
   }
+  const armWatch = (ms) => { clearTimeout(watch); watch = setTimeout(() => { if (!shown) { say(null); gone() } }, ms) }
   const onVis = () => { if (document.hidden) { sound?.cancel(); try { player?.mute?.(); player?.pauseVideo?.() } catch { /* not ready */ } } else follow() }
   function gone() { sound?.cancel(); sound = null; settling?.(); settling = null; clearTimeout(watch); watch = null; hero.classList.remove('tr-on'); if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
-  return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); document.removeEventListener(PREVIEW_EVENT, onPreview); gone() }
+  function stop() { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); document.removeEventListener(PREVIEW_EVENT, onPreview); gone() }
+  return stop
 }
 
 
@@ -2237,7 +2286,7 @@ function artSlideshow(items, opts = {}) {
     // A picture with no writing on it: the show's name is set at the bottom left in its own lettering (the logo), and a
     // backdrop with the title printed across it said it twice, in two places.
     const wide = `/api/art/${s.id}/${wideKind}`
-    $('.arts-bg', el).style.backgroundImage = `url("/api/art/${s.id}/poster")`
+    $('.arts-bg', el).style.backgroundImage = `url("/api/art/${s.id}/poster?w=342")` // blurred to nothing: the small copy does
     const info = $('.arts-info', el), logo = $('.arts-logo', el)
     $('.arts-t', el).textContent = s.name || ''
     $('.arts-tags', el).innerHTML = (s.tags || []).slice(0, 3).map((w) => `<span>${esc(w)}</span>`).join('<i aria-hidden="true"></i>')
@@ -4504,13 +4553,25 @@ function restoreView(v) {
     const pill = app.querySelector(`.pills[role="tablist"] .pill[data-k=${JSON.stringify(String(v.season))}]`)
     if (pill && pill.getAttribute('aria-selected') !== 'true') pill.click() // draws that season's episodes, synchronously
   }
+  restoreOwed = null
   window.scrollTo({ top: v.y, behavior: 'instant' })
   let el = null
   try { el = v.at?.sel ? app.querySelector(v.at.sel) : v.at ? app.querySelectorAll('.rowwrap')[v.at.row]?.querySelectorAll('.row-scroll > *')[v.at.idx] : null } catch { /* a selector that no longer parses */ }
   if (el && !el.matches(FOCUSABLE)) el = [...el.querySelectorAll(FOCUSABLE)][Math.max(0, v.at?.sub ?? 0)] ?? el.querySelector(FOCUSABLE) // a card: the stop inside it
-  if (!el) return
+  // Part of the page is not there yet (Home's Discover rows on a first visit): the scroll stopped short, or the place that had
+  // the highlight is missing. Owed until it arrives (payRestore), unless the person has moved on by then.
+  if (!el) { if (v.at || Math.abs(scrollY - v.y) > 2) restoreOwed = { hash: location.hash, v, y: scrollY, el: document.activeElement }; return }
   el.focus({ preventScroll: true })
   el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }) // the rail it sits in is brought round to it
+}
+/** A restoreView that could not land yet, and what the screen was when it stopped (see restoreView). */
+let restoreOwed = null
+/** Late content has arrived: finish a restore that was owed, if nothing has been scrolled or highlighted since. */
+function payRestore() {
+  const o = restoreOwed
+  restoreOwed = null
+  if (!o || o.hash !== location.hash || Math.abs(scrollY - o.y) > 2 || document.activeElement !== o.el) return
+  restoreView(o.v)
 }
 let staleShell = false
 /** What a page asks the server for, so the asking can start with the sign-in check. A show straight from the player waits
@@ -4560,6 +4621,7 @@ async function route() {
   if (shell && (location.hash === '#/' || location.hash === '') && !hst?.guard) armRoot()
   cleanup?.(); cleanup = null
   clearTimeout(retryT)
+  restoreOwed = null
   const fromHash = lastHash
   cameFrom = fromHash
   lastHash = location.hash
