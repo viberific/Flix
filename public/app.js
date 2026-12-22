@@ -19,11 +19,21 @@ window.__flixBooted = true
  * refuses, and all the app sees is a failed request. A second look with redirect:'manual'
  * turns that refusal into something readable: an opaqueredirect.
  */
-async function wentThroughGate() {
-  try {
-    const r = await fetch('/api/me', { redirect: 'manual', cache: 'no-store' })
-    return r.type === 'opaqueredirect' || (r.redirected && !String(r.url).endsWith('/api/me'))
-  } catch { return false }
+// One look answers every failure for a few seconds: while the server is down every call fails, and each used to send a probe
+// of its own (a page's worth of failing calls was twice as many failing requests). A device that knows it is offline has
+// no gate to find, so it sends none.
+let gateLook = null
+function wentThroughGate() {
+  if (!navigator.onLine) return Promise.resolve(false)
+  if (gateLook && Date.now() - gateLook.at < 5000) return gateLook.p
+  const p = (async () => {
+    try {
+      const r = await fetch('/api/me', { redirect: 'manual', cache: 'no-store' })
+      return r.type === 'opaqueredirect' || (r.redirected && !String(r.url).endsWith('/api/me'))
+    } catch { return false }
+  })()
+  gateLook = { at: Date.now(), p }
+  return p
 }
 
 const gated = (msg) => Object.assign(new Error(msg), { gate: true })
@@ -41,10 +51,16 @@ let logPlayer = null // set by playView: { pid, state() } -- the open player's o
 const logSeen = new Map()
 function clog(kind, data = {}, ctx = {}) {
   try {
+    // A device that knows it is offline cannot reach the box, so the line would only be one more failing request.
+    if (!navigator.onLine) return
     const now = Date.now(), seen = logSeen.get(kind) ?? { n: 0, at: now }
-    if (now - seen.at > 60_000) { seen.n = 0; seen.at = now }
-    if (++seen.n > 30 && !/error|fail/.test(kind)) return // 30 a minute of one kind is the story; errors always go
+    // 30 a minute of one kind is the story, errors included: an error thrown from a timer used to send several lines a
+    // second for as long as the page stayed open. How many were held back goes with the first line of the next minute.
+    let dropped = 0
+    if (now - seen.at > 60_000) { dropped = Math.max(0, seen.n - 30); seen.n = 0; seen.at = now }
     logSeen.set(kind, seen)
+    if (++seen.n > 30) return
+    if (dropped) data = { ...data, dropped }
     let st = {}
     try { st = logPlayer?.state?.() ?? {} } catch { /* the player is half torn down */ }
     const body = { kind, sid: LOG_SID, pid: logPlayer?.pid ?? null, ...data, ctx: { route: location.hash.slice(0, 80), ...st, ...ctx } }
@@ -77,16 +93,26 @@ try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (logPl
  * than after it (`ahead`): asked for once, the answer is handed to whichever call asks for that path next.
  */
 const pageCache = new Map()
-const PAGE_CACHE_MAX = 40
+// Home, Leaving soon and the last ten or so shows: each is a whole answer kept as text, and a television has little memory to spare.
+const PAGE_CACHE_MAX = 12
 const cacheable = (p) => p === '/api/home' || p === '/api/leaving' || /^\/api\/series\/\d+$/.test(p)
 const cacheKey = (p) => (me?.id ?? '-') + ' ' + p
-/** Set while a page is being drawn from what it was last drawn from: its requests are answered from pageCache, or fail. */
+/** Set only while a page's builder runs up to its first wait (keptView): its requests are answered from pageCache, or fail.
+    Never held across a wait, or a request from anywhere else that happened to go out meanwhile was answered from the
+    cache too (or failed with "not kept"). */
 let fromCache = false
+/** Starts a page's builder with its requests answered from pageCache. An async builder runs synchronously up to its first
+    await, which is where it asks for its answers, so the flag is set for exactly that and no longer. */
+function keptView(build) {
+  fromCache = true
+  try { return build() } finally { fromCache = false }
+}
 /** The paths whose answers came back different from the ones kept for them. */
 const pageChanged = new Set()
 const ahead = new Map()
 const askAhead = (path) => { if (ahead.has(path)) return; const p = apiFetch(path); p.catch(() => {}); ahead.set(path, p) }
-async function api(path, body, method, timeoutMs) {
+/** `signal` lets a caller drop a request it no longer wants (a search overtaken by more typing). */
+async function api(path, body, method, timeoutMs, signal) {
   const get = !body && (!method || method === 'GET')
   if (get && fromCache && cacheable(path)) {
     const kept = pageCache.get(cacheKey(path))
@@ -94,21 +120,24 @@ async function api(path, body, method, timeoutMs) {
     return JSON.parse(kept)
   }
   let p
-  if (get && ahead.has(path)) { p = ahead.get(path); ahead.delete(path) } else p = apiFetch(path, body, method, timeoutMs)
+  if (get && ahead.has(path)) { p = ahead.get(path); ahead.delete(path) } else p = apiFetch(path, body, method, timeoutMs, signal)
   const data = await p
   if (get && cacheable(path)) keepPage(path, data)
   return data
 }
 /** Keep an answer as the one a page is next drawn from; true when it differs from the one kept before. */
 function keepPage(path, data) {
-  const k = cacheKey(path), text = JSON.stringify(data)
+  // The answer's own text when there is one (rawText): the same as stringifying it again, without doing it on every fetch.
+  const k = cacheKey(path), text = rawText.get(data) ?? JSON.stringify(data)
   if (pageCache.get(k) === text) return false
   pageChanged.add(path)
   pageCache.delete(k); pageCache.set(k, text)
   if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value)
   return true
 }
-async function apiFetch(path, body, method, timeoutMs) {
+/** The text each JSON answer arrived as, for keepPage to compare and keep. */
+const rawText = new WeakMap()
+async function apiFetch(path, body, method, timeoutMs, signal) {
   const apiT0 = Date.now()
   let res
   if (path === '/api/diag/client' && body && !body.sid) {
@@ -118,8 +147,10 @@ async function apiFetch(path, body, method, timeoutMs) {
   }
   try {
     res = await fetch(path, { method: method ?? (body ? 'POST' : 'GET'), headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store',
-      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined })
+      signal: timeoutMs && signal && AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : timeoutMs ? AbortSignal.timeout(timeoutMs) : signal })
   } catch (e) {
+    // Dropped by the caller: nothing went wrong, so nothing is logged or probed.
+    if (e.name === 'AbortError' || signal?.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true })
     if (path !== '/api/diag/client') clog('apierror', {}, { path: path.split('?')[0].slice(0, 120), ms: Date.now() - apiT0, network: e.name || 'error', online: navigator.onLine })
     if (e.name === 'TimeoutError') throw new Error('The Flix server took too long to answer.')
     if (await wentThroughGate()) throw gated(GATE_MSG)
@@ -135,7 +166,11 @@ async function apiFetch(path, body, method, timeoutMs) {
     // is kept, so a caller can tell "the server is slow" from "the server said no".
     throw Object.assign(new Error(`Flix answered ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`), { status: res.status, gateway: res.status >= 502 })
   }
-  const data = await res.json().catch(() => ({}))
+  const raw = await res.text().catch(() => '')
+  if (signal?.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true })
+  let data
+  try { data = JSON.parse(raw) } catch { data = {} }
+  if (data && typeof data === 'object') rawText.set(data, raw)
   const took = Date.now() - apiT0
   if (res.status >= 500) clog('apierror', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took, said: String(data.error ?? '').slice(0, 200) })
   else if (took > 5000 && !path.startsWith('/api/diag')) clog('slowapi', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took })
@@ -2545,8 +2580,7 @@ async function seriesView(id) {
       if (!keepPage('/api/series/' + id, d)) return
       try { const { filling: _, ...w } = JSON.parse(was ?? 'null') ?? {}; if (JSON.stringify(w) === JSON.stringify(d)) return } catch { /* draw it */ } // the lookups found nothing new
       let render
-      fromCache = true
-      try { render = await seriesView(id) } catch { return } finally { fromCache = false }
+      try { render = await keptView(() => seriesView(id)) } catch { return }
       if (alive && token === navToken && location.hash === here) quietRedraw(render)
     }
     if (filling && !kept) fillIn()
@@ -4455,8 +4489,7 @@ async function drawKept(parts, query, token, arrived) {
   if (!pagePaths(parts, query).length) return false
   if (profiles().length > 1 && !picked()) return false
   let render
-  fromCache = true
-  try { render = await (parts[0] === 'series' ? seriesView(parts[1]) : homeView(null)) } catch { return false } finally { fromCache = false }
+  try { render = await keptView(() => (parts[0] === 'series' ? seriesView(parts[1]) : homeView(null))) } catch { return false }
   if (token !== navToken) return false
   await swap(render)
   if (arrived && viewState.has(location.hash)) restoreView(viewState.get(location.hash))
