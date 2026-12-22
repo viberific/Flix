@@ -1127,6 +1127,17 @@ app.get('/api/stream/:t/:f/late', guarded, async (req) => {
 })
 
 const audioIdx = (v: unknown) => { const n = Number(v ?? 0); return Number.isInteger(n) && n >= 0 && n < 32 ? n : 0 }
+/** The track for the sound language the player prefers ("al" on /info when it names no track), by the player's own rule
+    (pickAudio in public/player.js): 0 when the first track is that language or none is, never a commentary. Without it the
+    player threw the first answer away, and any conversion it started, for every file whose first track is another language. */
+const AUDIO_LANG: Record<string, string> = { en: 'eng', english: 'eng', ja: 'jpn', japanese: 'jpn', jp: 'jpn', es: 'spa', spanish: 'spa', fr: 'fre', fra: 'fre', french: 'fre', de: 'ger', deu: 'ger', german: 'ger', it: 'ita', ko: 'kor', kr: 'kor', zh: 'chi', zho: 'chi', pt: 'por', ru: 'rus' }
+const audioLang = (l: unknown) => { const k = String(l ?? '').toLowerCase(); return AUDIO_LANG[k] || k }
+export function preferredAudio(tracks: { lang: string; label: string; default: boolean }[] | undefined, want: unknown): number {
+  if (!tracks?.length || !want || audioLang(tracks[0].lang) === audioLang(want)) return 0
+  const ok = tracks.filter((t) => audioLang(t.lang) === audioLang(want) && !/commentary/i.test(t.label || ''))
+  const t = ok.find((x) => x.default) || ok[0]
+  return t ? tracks.indexOf(t) : 0
+}
 
 /**
  * Said instead of starting an encoder. Flix plays files as they are, and a box the family is watching must never have ffmpeg
@@ -1160,7 +1171,7 @@ export function nominalHeight(w?: number, h?: number): number | null {
 app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const t0 = Date.now()
   const { t, f } = req.params as any
-  const a = audioIdx((req.query as any).a)
+  let a = audioIdx((req.query as any).a)
   // What the player says it can decode ("cv", from canPlayType in the browser) and no guess from the box: only the device
   // knows whether the screen behind it has an HEVC or AV1 decoder. Absent, the box's own list decides.
   const can = new Set(String((req.query as any).cv ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
@@ -1168,6 +1179,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const complete = (fi?.file.progress ?? 0) >= 1
   const source = fi ? join(fi.layout.savePath, fi.file.name) : undefined
   const p = await probe(+t, +f, { complete, source, savePath: fi?.layout.savePath })
+  if ((req.query as any).a == null) a = preferredAudio(p.audio, (req.query as any).al)
   // TheIntroDB is asked now (once per file, then kept), while the rest of this answer is put together; markers() below
   // reads what it said. A slow answer never holds the play for more than a couple of seconds.
   const introDb = lookupIntroDb(+t, +f, fi?.file.name ?? null, p.duration ?? 0).catch(() => {})

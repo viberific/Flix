@@ -4,7 +4,7 @@
  * run once both files have loaded. A binding of app.js that the player changes (the page's cleanup, the log's player) is
  * changed through its setter, because an imported binding cannot be assigned to. */
 import { isPlaying } from '/playclock.js'
-import { dropNative, makeNative, nativeAudio, nativeOk } from '/nativevideo.js'
+import { cueText, dropNative, makeNative, nativeAudio, nativeOk } from '/nativevideo.js'
 import {
   $,
   CAN_PLAY,
@@ -57,6 +57,24 @@ import {
  * browser allows it. It never throws: no audio support, or a browser that insists on a tap first, is just a silent intro.
  */
 let audioCtx = null, roomIR = null
+
+/**
+ * A running AudioContext keeps an audio stream open for as long as the page lives: on a phone that is an output the system
+ * keeps awake, and on the television it sits beside the Dolby track the native player passes through. So the context is
+ * put to rest once the last sound it was given has died away (its room's tail included), and woken again by the next one.
+ * `audioUntil` is when that last sound ends (performance.now() time); `audioHeld` counts sounds of open length (the wait's
+ * ambience) still playing.
+ */
+let audioUntil = 0, audioHeld = 0, audioRestT = null
+function restAudio() {
+  clearTimeout(audioRestT)
+  const wait = audioUntil - performance.now()
+  if (wait > 0) { audioRestT = setTimeout(restAudio, wait + 50); return }
+  if (audioHeld || !audioCtx || audioCtx.state !== 'running') return
+  try { audioCtx.suspend().catch(() => {}) } catch { /* an old WebKit: left running, as it always was */ }
+}
+/** A sound on the context that ends `secs` from now (on the context's clock), room tail included. */
+function audioUntilIn(secs) { audioUntil = Math.max(audioUntil, performance.now() + Math.max(0, secs) * 1000); restAudio() }
 
 /**
  * The small room's impulse response: 2.4 s of decaying stereo noise. Made sample by sample it is a quarter of a million
@@ -128,6 +146,8 @@ function flixSting() {
         g.gain.value = lvl; o.connect(g); g.connect(lp); o.start(n2); o.stop(n2 + 4)
       }
     }
+    // The last oscillator stops at n2 + 4 and the room rings on for its length after that.
+    audioUntilIn(n2 + 4 + ROOM_S + 0.5 - c.currentTime)
   } catch { /* silent intro */ }
 }
 
@@ -139,10 +159,12 @@ function flixSting() {
  * Off with the Flix sound (Profile). Returns stop(), and never throws.
  */
 function waitAmbience() {
-  let stopped = false, notes = null
+  let stopped = false, notes = null, holding = false
   const stop = (fade = 1.6) => {
     if (stopped) return
     stopped = true; clearTimeout(notes)
+    // The context may rest once the fade, the hard stop and the room's tail are over.
+    if (holding) { holding = false; audioHeld = Math.max(0, audioHeld - 1); audioUntilIn(fade + 0.2 + ROOM_S + 0.5) }
     try {
       const c = audioCtx, t = c.currentTime
       out.gain.cancelScheduledValues(t); out.gain.setValueAtTime(Math.max(0.0001, out.gain.value), t); out.gain.exponentialRampToValueAtTime(0.0001, t + fade)
@@ -157,6 +179,7 @@ function waitAmbience() {
     if (!AC) return stop
     audioCtx ??= new AC()
     const c = audioCtx
+    holding = true; audioHeld++ // open-ended: the context stays awake until stop()
     if (c.state === 'suspended') c.resume().catch(() => {})
     const t = c.currentTime + 0.05
     out = c.createGain(); out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(0.07, t + 5)
@@ -289,7 +312,7 @@ function carPicture(getV) {
   cv.className = 'p-delay'; cue.className = 'p-carcue'; cv.hidden = cue.hidden = true
   const g = cv.getContext('2d')
   const frames = [] // { at: when it was copied, t: its time in the episode, b: the picture }, oldest first
-  let delay = 0, raf = 0, lastT = -1, lastAt = 0, busy = false, shown = null, cueText = ''
+  let delay = 0, raf = 0, lastT = -1, lastAt = 0, busy = false, shown = null, cueNow = ''
   const drop = () => { for (const f of frames.splice(0)) f.b.close(); shown = null; lastT = -1 }
   // Where the picture goes on the canvas, as the element would place it (fitted, or cropped to fill).
   const fit = (v) => {
@@ -303,8 +326,8 @@ function carPicture(getV) {
     g.clearRect(0, 0, cv.width, cv.height)
     g.drawImage(f.b, (cv.width - f.b.width) / 2, (cv.height - f.b.height) / 2)
     const tr = [...v.textTracks].find((x) => x.mode === 'showing')
-    const text = tr?.cues ? [...tr.cues].filter((c) => c.startTime <= f.t && c.endTime > f.t).map((c) => (c.text || '').replace(/<[^>]*>/g, '')).join('\n') : ''
-    if (text !== cueText) { cueText = text; cue.textContent = text; cue.hidden = !text }
+    const text = tr?.cues ? [...tr.cues].filter((c) => c.startTime <= f.t && c.endTime > f.t).map(cueText).join('\n') : ''
+    if (text !== cueNow) { cueNow = text; cue.textContent = text; cue.hidden = !text }
   }
   const tick = () => {
     raf = requestAnimationFrame(tick)
@@ -329,7 +352,7 @@ function carPicture(getV) {
     for (const f of frames.splice(0, i)) f.b.close()
     if (frames[0] !== shown) { shown = frames[0]; draw(shown, v) }
   }
-  const stop = () => { cancelAnimationFrame(raf); raf = 0; drop(); cueText = ''; cue.hidden = true }
+  const stop = () => { cancelAnimationFrame(raf); raf = 0; drop(); cueNow = ''; cue.hidden = true }
   return {
     /** Puts the canvas over the element in `box` (the player replaces the element, and the box with it, as it goes). */
     mount(box) { if (box && cv.parentNode !== box) { drop(); box.append(cv, cue) } },
@@ -506,7 +529,7 @@ export function playView(seriesId, season, label) {
      * `now` (an error, a stall after the picture ran) drops it on the spot.
      */
     function introOff(now = false) {
-      const x = $('#pintro'), w = $('#wait')
+      const x = $('#pintro', pl), w = $('#wait', pl)
       if (!x || x.classList.contains('off')) return
       // Still flying in: it lands first, then goes on to the wait screen (a morph from mid-flight would measure it wrong).
       const landing = 1700 - (Date.now() - introAt)
@@ -570,7 +593,9 @@ export function playView(seriesId, season, label) {
       frameTr?.(settled || isTv)
       // The opening fades with the layer and is then gone for good: a stall later brings back the wait screen, not the show.
       goneAt = Date.now()
-      setTimeout(() => { if (layer.classList.contains('gone')) introOff(true) }, EXIT_MS)
+      // This player's own opening, and only while it is open: a closing player's timer used to reach the NEXT episode's
+      // opening (introOff searched the whole page) and tore its animation down as it began.
+      setTimeout(() => { if (alive && layer.isConnected && layer.classList.contains('gone')) introOff(true) }, EXIT_MS)
       // Where the logo drops to: the middle of the screen, at about the size the opening showed it.
       // Measured from where the logo rests in the layout (offsetTop), not from its drawn box: a large screen draws it a
       // little bigger while it waits, and that box put the landing below the middle.
@@ -959,11 +984,24 @@ export function playView(seriesId, season, label) {
     const totalT = () => (info?.mode === 'hls' && Number(info?.duration) > 0 ? Number(info.duration)
       : v && isFinite(v.duration) && v.duration > 0 ? v.duration : Number(info?.duration) || 0)
     const nowT = () => (v?.currentTime || 0)
-    // The viewer moved the picture on purpose: from here on its position is theirs, resume point or not (see report()).
-    let userSeeked = false
+    /**
+     * The element, as a source of the episode's length -- or null while its length is only the part of a playlist made so
+     * far. A copy of a file still downloading is cut as it arrives (/info says it is not seekable), and hls.js gives the
+     * element the length of what is listed so far: catching up with that edge read as the end of the episode, so Up next
+     * counted down mid-episode and a progress write called it finished. hls.js says when the list is closed (LEVEL_LOADED,
+     * see attach), and from then on the element's length is the episode's.
+     */
+    let listLive = null
+    const durEl = () => (info?.mode === 'hls' && (listLive ?? !info.seekable) ? null : v)
+    // The viewer moved the picture on purpose: from there on its position is theirs, resume point or not (see report()).
+    // A time, not a flag that stays up for the episode: compared with when the current source was attached (attachAt), it
+    // says whether the viewer has moved THIS source. A sticky flag made every later reload -- the TV's seek guard, the
+    // error retry, a revive -- skip its jump back to the held position and open at 0:00, and then write that 0:00.
+    let userSeekAt = 0, attachAt = 0
+    const seekedHere = () => userSeekAt > attachAt
     const setT = (t) => {
       t = Math.max(0, Math.min(totalT() || 1e9, t))
-      userSeeked = true
+      userSeekAt = performance.now()
       resumeOwed = 0 // the viewer chose where to be: no resume point is owed after this
       // The viewer's own move is the position from now on, including backwards: a recovery must not haul them forward again.
       held = t
@@ -1341,7 +1379,7 @@ export function playView(seriesId, season, label) {
       if (v && play && canReport()) report(creditAt != null && v.currentTime >= creditAt)
       // Left while its file was still arriving: the download carries on, and the viewer is told wherever they are when it is ready.
       if (fetching && !started && play?.torrentId != null && play.fileIndex != null) readyWatch({ torrentId: play.torrentId, fileIndex: play.fileIndex, seriesId: +seriesId, season: play.season ?? (season === 'x' ? null : +season), label: play.title ?? label, series: play.seriesName ?? '' })
-      alive = false; ambEnd(0.4); clearInterval(mediaT); if (window.__flixMedia === onMedia) { window.__flixMedia = null; try { window.FlixMedia?.end?.() } catch { /* gone */ } } removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearInterval(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
+      alive = false; ambEnd(0.4); clearInterval(mediaT); if (window.__flixMedia === onMedia) { window.__flixMedia = null; try { window.FlixMedia?.end?.() } catch { /* gone */ } } removeEventListener('visibilitychange', onVisible); document.removeEventListener('fullscreenchange', lostFull); if (play && info?.mode === 'hls') fetch(`/api/stream/${play.torrentId}/${play.fileIndex}/stop`, { method: 'POST', keepalive: true }).catch(() => {}); clearTimeout(timer); clearTimeout(haveT); clearInterval(cdT); clearTimeout(subT); clearTimeout(idleT); clearTimeout(seekFillT); clearInterval(quietT); clearTimeout(holdT); clearTimeout(stuckT); stopDrift(); frameTr?.(true); idleArt?.stop(); hls?.destroy(); hls = null; releaseVideo(v); dropNative(); removeEventListener('keydown', key); document.removeEventListener('keydown', onQuietKey, true); top.hidden = !me; try { screen.orientation?.unlock?.() } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen?.()
       carPic?.stop(); if (isCar) try { window.FlixCar?.immersive(false) } catch { /* an older app */ }
       stopWarp()
       if (window.__flixBack === onBack) window.__flixBack = pageBack
@@ -1366,7 +1404,13 @@ export function playView(seriesId, season, label) {
       // The screen a viewer sees, with everything the player knew: until now this left only the generic sentence behind.
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
-      clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null; ambEnd()
+      clearTimeout(timer); clearTimeout(subT); hls?.destroy(); hls = null; ambEnd()
+      // The error screen is the end of this play: the picture and its sound stop under it (a direct play went on playing
+      // behind "Flix couldn't open this episode"), the status loops and the drift sampling stop, and an Up next countdown
+      // that was running can no longer carry the viewer on to the next episode.
+      clearTimeout(haveT); haveT = null; clearTimeout(stuckT); clearTimeout(holdT); stopDrift()
+      upNextMuted = true; clearInterval(cdT); upNextCancel?.(); $('.p-next', pl)?.remove()
+      if (v) { if (alive && play && canReport()) report(); v.onpause = null; releaseVideo(v) }
       paintArt()
       $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); $('#pmean')?.remove(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
@@ -1383,17 +1427,25 @@ export function playView(seriesId, season, label) {
     const sendReport = (kind, message) => api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind, message }).catch(() => {})
 
     /** Drop a source that is not delivering and ask for the next-best one, without the viewer noticing more than a longer wait. */
-    function switchSource(why = 'No data arrived, so another source was tried') {
+    function switchSource(why = 'No data arrived, so another source was tried', auto = false) {
       sendReport('auto', why)
       report()
+      // Where the viewer is, carried to the new copy: the server's saved position can be ten seconds old, or not there yet.
+      const carry = heldPos()
       const wasPlaying = started
       avoid.push(play.torrentId); tries++; started = false
+      if (auto) autoSwitches++
+      dataSeen = null
+      // Answers the old copy's start-up is still waiting for must not land on the new one (see begin and loadInfo).
+      infoSeq++
       // The old source's intro hold must not fire on the new one: it took the wait screen down while the new file was still
       // being fetched, and left `holding` set for a picture that had never been held.
       clearTimeout(holdT); holding = false
       // A new copy has to play to show its first frame and take the wait screen down; a pause from the old one does not carry.
       userPaused = false
-      clearInterval(timer); clearTimeout(subT); clearTimeout(haveT); haveT = null; clearTimeout(stuckT); hls?.destroy(); hls = null; if (v) { releaseVideo(v); v.remove(); v = null }
+      clearTimeout(timer); clearTimeout(subT); clearTimeout(haveT); haveT = null; clearTimeout(stuckT); stopDrift(); hls?.destroy(); hls = null
+      // The TV's native player is let go with the element: its timer and observer otherwise ran on, on an element nobody had.
+      if (v) { v.onpause = null; releaseVideo(v); if (v.__native) v.__unnative(); v.remove(); v = null }
       // Nothing about the old file carries over to the new one. Its "on the box" share kept the bar (and the drag-to-seek
       // that a whole file allows) at the old file's level, the old poll kept running beside the new one's, and its credits
       // moment could bring up "Up next" in the middle of the new copy, which is cut differently.
@@ -1407,7 +1459,22 @@ export function playView(seriesId, season, label) {
       fetching = false; seenWhole = false; shortSeen = 0; fetchSeenAt = null; rate = 0; barAt = 0
       if (wasPlaying) endFirstScreen()
       restoreWait(); $('#msg').textContent = 'Finding a faster source…'; msgNow = ''
-      t0 = Date.now(); begin()
+      t0 = Date.now(); begin({ carry, auto })
+    }
+    /**
+     * A copy that delivers nothing is changed for the next-best one by itself, as the README promises: no byte of the file
+     * for 25 seconds while the engine is fetching it (noDataStep), at most AUTO_SWITCHES times an episode. Read from the
+     * wait screen's status (statusTick) until the picture starts.
+     */
+    const AUTO_SWITCHES = 2
+    let autoSwitches = 0, dataSeen = null // { frac, at }: the file's progress, and when it last grew
+    function noDataCheck(s) {
+      if (!alive || started || !play || autoSwitches >= AUTO_SWITCHES || document.querySelector('.pin-modal')) return
+      const step = noDataStep(dataSeen, s, Date.now())
+      dataSeen = step.seen
+      if (!step.dead) return
+      clog('autoswitch', {}, { torrent: play.torrentId, state: s.state ?? null, seeds: s.seeds ?? null, n: autoSwitches + 1 })
+      switchSource('No data arrived for 25 seconds, so another source was tried', true)
     }
     // One tap used to swap the copy at once, so a stray tap reloaded the episode with no word of why. It asks now, and says
     // what happened.
@@ -1880,14 +1947,44 @@ export function playView(seriesId, season, label) {
       }
     }
     // Leaving while it downloads is allowed and is not a fault: the download carries on and the episode is here next time.
-    $('#cnc').onclick = () => { clearInterval(timer); leavePlayer() }
+    $('#cnc').onclick = () => { clearTimeout(timer); leavePlayer() }
 
-    async function begin() {
+    /**
+     * The file's status, one answer shared by everything that reads it while the picture starts: the wait screen (every
+     * second), the have-loop in attach and the subtitle loop each asked for it on their own, on timers that did not wait
+     * for the last answer, so a slow box had requests piling up and answering out of order. A request in flight is joined,
+     * an answer under a second old is reused, and none waits longer than ten seconds.
+     */
+    let statusP = null, statusAt = 0, statusVal = null, statusKey = ''
+    function fileStatus() {
+      const key = play ? `${play.torrentId}/${play.fileIndex}` : ''
+      if (!key) return Promise.resolve(null)
+      if (key === statusKey && statusP) return statusP
+      if (key === statusKey && Date.now() - statusAt < 900) return Promise.resolve(statusVal)
+      statusKey = key
+      const p = statusP = api(`/api/stream/${key}/status`, undefined, undefined, 10_000).catch(() => null).then((r) => {
+        if (statusP === p) { statusP = null; statusAt = Date.now(); statusVal = r }
+        return r
+      })
+      return p
+    }
+
+    /**
+     * Start (or, after "Try another copy", restart) the episode. Each run has its own number, and everything it awaits is
+     * checked against it: a switch made while the first copy was still being asked for used to leave both start-ups
+     * running, and the old one's answer could attach the old file or attach the new one a second time.
+     * `carry`: where the viewer was in the copy being left. `auto`: the switch was the player's own (noDataCheck).
+     */
+    let beginGen = 0
+    async function begin({ carry = 0, auto = false } = {}) {
+      const gen = ++beginGen
+      const current = () => alive && gen === beginGen
       try {
         const askedAt = Date.now()
-        play = await api('/api/watch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label, avoid, play: true })
+        const got = await api('/api/watch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label, avoid, play: true })
+        if (!current()) return
+        play = got
         clog('watch', {}, { ms: Date.now() - askedAt, position: Math.round(Number(play.position) || 0), playQuality: play.quality ?? null, next: play.next?.label ?? null, avoid })
-        if (!alive) return
         // An episode still to fetch: what its download screen shows (the facts, something to watch meanwhile) is asked for
         // now, so both are on it the moment it comes up rather than arriving seconds later.
         if (!play.firstTime) endFirstScreen()
@@ -1899,25 +1996,28 @@ export function playView(seriesId, season, label) {
         // Not dropped here for a first fetch: the server says "first time" whenever it could not confirm the file was whole at
         // that moment (the download engine slow to answer, or re-checking a finished file), and dropping the splash at once
         // put the download screen over an episode that was already here. The file's own progress decides (showWaiting).
-        // A different episode: the position kept for the last one says nothing about this one.
-        held = 0
+        // The position kept for the last episode says nothing about this one; another copy of the same episode carries on
+        // from where the viewer was in the one it replaced.
+        held = carry > 1 ? carry : 0
         // What the server holds for this file, read fresh as the episode is opened: the resume condition that outranks
         // whatever startAt the caller passed (see resumeTarget in attach).
         savedPos = Number(play.position) > 5 ? Number(play.position) : 0
         $('#pt').textContent = play.seriesName || label; $('#pe').textContent = epName(label) + (play.episodeTitle ? ' · ' + play.episodeTitle : '')
         if ($('#ptb')) { $('#ptb').textContent = play.seriesName || ''; $('#pts').textContent = epName(label) + (play.episodeTitle ? ' · ' + play.episodeTitle : '') }
         $('#rep').hidden = false
-          const qc = $('#q'); qc.textContent = play.quality; qc.hidden = false
-        const base = `/api/stream/${play.torrentId}/${play.fileIndex}`
+        const qc = $('#q'); qc.textContent = play.quality; qc.hidden = false
         // The wait screen's numbers, once a second until the picture starts -- and then no more: this used to keep asking
         // every second for the whole episode, a request (and a call into qBittorrent) a second spent on a screen nobody
-        // could see any more.
-        timer = setInterval(async () => {
-          if (started) { clearInterval(timer); return }
-          const s = await api(base + '/status').catch(() => null)
-          if (!alive || !s || s.error || started) return
-          showWaiting(s, Date.now() - t0)
-        }, 1000)
+        // could see any more. The next ask waits for the last answer.
+        const statusTick = async () => {
+          if (!current() || started) return
+          const st = await fileStatus()
+          if (!current() || started) return
+          if (st && !st.error) { showWaiting(st, Date.now() - t0); noDataCheck(st) }
+          if (current() && !started) timer = setTimeout(statusTick, 1000)
+        }
+        clearTimeout(timer)
+        timer = setTimeout(statusTick, 1000)
         // Opening a file that is still arriving can take longer than a proxy in front of Flix will hold a request open
         // (Cloudflare gives up at 100 s with a 524) while the download itself carries on fine. That is a wait, not a fault:
         // asked again, for as long as the file is still being fetched, rather than putting "Flix answered 524" over a bar
@@ -1927,16 +2027,29 @@ export function playView(seriesId, season, label) {
         // wait screen, its bar and its Back button stay up, and the episode opens once enough of it is here.
         for (let n = 0; ; n++) {
           try { await loadInfo(0, play.position); break } catch (e) {
+            if (!current()) return
             const slow = e.gateway || e.status === 503 || /did not answer|took too long/i.test(e.message)
-            if (!alive || started || (!e.arriving && (!slow || !(fetching || play.firstTime) || n >= 40))) throw e
+            if (started || (!e.arriving && (!slow || !(fetching || play.firstTime) || n >= 40))) throw e
             clog('inforetry', {}, { n, status: e.status ?? null, message: String(e.message).slice(0, 120) })
             await new Promise((r) => setTimeout(r, 3000))
-            if (!alive || started) return
+            if (!current() || started) return
           }
         }
       } catch (e) {
+        if (!current()) return
+        // The player's own switch found no other copy: back to the one it left, which may yet get going, and no more
+        // switching by itself for this episode. Only the viewer's "Try another copy" ends on "no other source".
+        if (auto && e.status === 404 && avoid.length) {
+          avoid.pop(); autoSwitches = AUTO_SWITCHES; tries = Math.max(0, tries - 1)
+          clog('autoswitch', {}, { none: true })
+          return begin({ carry })
+        }
         // No room for this episode: offer to make some ("running low" when it was the next episode starting on its own), then try again.
-        if (e.space && !play && alive) { if (await spaceModal({ need: e.need, auto: autoRun > 0 }) && alive) return begin() }
+        if (e.space && !play) {
+          const ok = await spaceModal({ need: e.need, auto: autoRun > 0 })
+          if (!current()) return
+          if (ok) return begin({ carry })
+        }
         fail(e.message, e.status)
       }
     }
@@ -1964,7 +2077,10 @@ export function playView(seriesId, season, label) {
       // (2026-11-04, four quality recoveries on torrent 2273108), so only the last ask is allowed to fill `info` in.
       const seq = ++infoSeq
       const base = `/api/stream/${play.torrentId}/${play.fileIndex}`
-      const q = [a ? 'a=' + a : '', qAsk() ? 'q=' + qAsk() : '', convertPic ? 'x=1' : '', 'cv=' + [...CAN_PLAY, ...nativeAudio()].join(',')].filter(Boolean).join('&')
+      // No track named: the language this device prefers goes with the ask, and the box picks the track (see pickAudio), so
+      // a file whose first track is another language is not answered -- and converted -- for that track first.
+      const wantLang = store.get('audio', null) || 'eng'
+      const q = [a ? 'a=' + a : 'al=' + encodeURIComponent(wantLang), qAsk() ? 'q=' + qAsk() : '', convertPic ? 'x=1' : '', 'cv=' + [...CAN_PLAY, ...nativeAudio()].join(',')].filter(Boolean).join('&')
       const infoAskedAt = Date.now()
       const got = await api(`${base}/info${q ? '?' + q : ''}`)
       if (seq !== infoSeq || !alive) return
@@ -1973,8 +2089,9 @@ export function playView(seriesId, season, label) {
       clog('info', {}, { ms: Date.now() - infoAskedAt, asked: q.replace(/cv=[^&]*/, '').slice(0, 60), seekable: !!got.seekable, converting: !!got.converting, qualities: got.qualities ?? [], subs: (got.subs ?? []).length, audioTracks: (got.audio ?? []).length })
       // The audio language chosen on this device wins over the file's default track, and with no choice made yet that is
       // English: an anime release's first track is usually Japanese, with the English dub second. Subtitles stay on either way.
-      if (!a) {
-        const i = pickAudio(info.audio, store.get('audio', null) || 'eng')
+      // A box too old to know "al" still answers with the first track: then it is asked again for the right one.
+      if (!a && !(info.audioIndex > 0)) {
+        const i = pickAudio(info.audio, wantLang)
         if (i > 0) return loadInfo(i, startAt)
       }
       if (!alive) return
@@ -2008,24 +2125,36 @@ export function playView(seriesId, season, label) {
      * nothing, which is also why there is no Web Audio tap: routing the sound through an AudioContext to measure it
      * would change the very pipeline being measured, and break a television.
      */
-    let driftT = null, frameMt = null, rvfcOn = false, skewBase = [], driftOver = 0, driftSentAt = 0, resyncAt = 0
+    // One sample a second, each a single frame callback asked for by the sample itself: a callback that re-armed itself on
+    // every frame woke the page 24-60 times a second for the whole episode to keep one number fresh. The pending callback
+    // belongs to one element (`frameEl`), so a new element -- "Try another copy" replaces it -- gets its own rather than
+    // the measurement stopping for good, and closing the player (or its error screen) cancels it with the timer.
+    let driftT = null, frameEl = null, frameReq = 0, skewBase = [], driftOver = 0, driftSentAt = 0, resyncAt = 0
     const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1] }
+    function stopDrift() {
+      clearInterval(driftT); driftT = null
+      if (frameEl && frameReq) try { frameEl.cancelVideoFrameCallback?.(frameReq) } catch { /* gone */ }
+      frameEl = null; frameReq = 0
+    }
     function startDrift() {
-      clearInterval(driftT)
-      skewBase = []; driftOver = 0; driftSentAt = 0; frameMt = null
-      if (v && !rvfcOn && v.requestVideoFrameCallback) {
-        rvfcOn = true
-        const tick = (_now, md) => { frameMt = md.mediaTime; v.requestVideoFrameCallback(tick) }
-        v.requestVideoFrameCallback(tick)
-      }
+      stopDrift()
+      skewBase = []; driftOver = 0; driftSentAt = 0
+      if (!v?.requestVideoFrameCallback) return // the TV's native player and older browsers: nothing to measure with
       driftT = setInterval(sampleDrift, 1000)
     }
     function sampleDrift() {
       // A hidden page draws no frames while the sound plays on (a phone's screen off, the app behind another): the gap
       // there is the browser resting the picture, not drift, and it filled the log with "drift" that nobody could see.
       if (document.hidden) { driftOver = 0; return }
-      if (!alive || !v || frameMt == null || v.paused || v.seeking || v.readyState < 2 || !(v.currentTime > 1)) return
-      const skew = v.currentTime - frameMt
+      if (!alive || !v || v.paused || v.seeking || v.readyState < 2 || !(v.currentTime > 1)) return
+      if (frameEl === v && frameReq) return // last second's frame has not come yet
+      const el = v
+      frameEl = el
+      frameReq = el.requestVideoFrameCallback((_now, md) => { if (frameEl === el) frameReq = 0; measureDrift(el, md.mediaTime) })
+    }
+    function measureDrift(el, frameMt) {
+      if (!alive || v !== el || el.paused || el.seeking || el.readyState < 2 || !(el.currentTime > 1)) return
+      const skew = el.currentTime - frameMt
       // The source's own latency, taken once: before it is known there is nothing to compare against.
       if (skewBase.length < 10) { skewBase.push(skew); return }
       const driftMs = Math.round((skew - median(skewBase)) * 1000)
@@ -2050,7 +2179,7 @@ export function playView(seriesId, season, label) {
         torrentId: play?.torrentId ?? null, fileIndex: play?.fileIndex ?? null }).catch(() => {})
     }
     function attach(startAt) {
-            selfAt = Date.now()
+      selfAt = Date.now(); attachAt = performance.now()
       /**
        * A source is never swapped UNDER a running pipeline. Destroying the playlist and setting the next one left the
        * element's own audio output carrying the clock of the source that had gone, and picture and sound then ran at
@@ -2059,6 +2188,7 @@ export function playView(seriesId, season, label) {
        * replaces a source goes through exactly the teardown a fresh open starts from: paused, playlist destroyed, src
        * removed, load() run. What it lands back on is heldPos(), never the clock load() has just zeroed.
        */
+      listLive = null // a new source: its list is judged afresh (durEl)
       const replacing = !!(hls || (v && (v.getAttribute('src') || v.currentSrc || v.srcObject)))
       hls?.destroy(); hls = null
       if (replacing) releaseVideo(v)
@@ -2132,7 +2262,7 @@ export function playView(seriesId, season, label) {
         let spinT = -1
         v.addEventListener('timeupdate', () => { if (!v.paused && !v.seeking && spinT >= 0 && v.currentTime > spinT) spin(false); spinT = v.currentTime })
         const haveStatus = async () => {
-          const st = await api(`/api/stream/${play.torrentId}/${play.fileIndex}/status`).catch(() => null)
+          const st = await fileStatus()
           if (!alive || !st || st.error) return
           haveFrac = Math.max(haveFrac, Math.min(1, Number(st.fileProgress) || 0))
           // Whether the box is still cutting this file's pieces, and how far it has got: what tells a cold start from a box
@@ -2184,7 +2314,7 @@ export function playView(seriesId, season, label) {
           syncSkip()
           if (now - creditChecked > 1000) {
             creditChecked = now
-            const m = creditMoment(info, v)
+            const m = creditMoment(info, durEl())
             // Again whenever the answer could have changed: a runtime that has only just become known, one that moved, or a
             // better source (a measured marker arriving where the estimate stood in). Otherwise it is kept.
             if (m.at != null && (creditAt == null || Math.abs(m.dur - creditDur) > 1 || CREDIT_RANK[m.from] > CREDIT_RANK[creditFrom])) {
@@ -2197,14 +2327,17 @@ export function playView(seriesId, season, label) {
             // off and opened the next one 15 seconds later. The box goes, and comes back when the credits do.
             else if (upNextBox && creditAt != null && v.currentTime < creditAt - 5) upNextCancel?.()
           }
-          const dur = knownDuration(info, v)
+          const dur = knownDuration(info, durEl())
           if (!prefetched && dur && v.currentTime / dur >= 0.6) {
             prefetched = true // watched past 60%: line up the next episode, so "Up next" is instant
             const where = { seriesId: +seriesId, season: season === 'x' ? null : +season, label, torrentId: play.torrentId, fileIndex: play.fileIndex }
             api('/api/prefetch', where).then((r) => { if (r?.noRoom && alive) noRoomNext(where, r.noRoom.need) }).catch(() => {})
           }
         }
-        v.onpause = report
+        // Only while the player is open: closing it pauses the element as it lets it go (the TV's native player fires that
+        // pause at once), and that pause came after the final write -- a later, non-final one that replaced "watched" in the
+        // queue of writes still to send.
+        v.onpause = () => { if (alive) report() }
         v.onended = onEnded
         // Attached once, for the whole player, and it must be able to fire more than once. Nothing else listens for an
         // error on the <video>, so any play the server refuses or the device drops (a 409 while the repack is still being
@@ -2301,6 +2434,9 @@ export function playView(seriesId, season, label) {
           fragLoadPolicy: { default: { maxTimeToFirstByteMs: 45_000, maxLoadTimeMs: 120_000, timeoutRetry: { maxNumRetry: 3, retryDelayMs: 0, maxRetryDelayMs: 0 }, errorRetry: { maxNumRetry: 6, retryDelayMs: 1000, maxRetryDelayMs: 8000 } } },
           ...(openAt > 5 ? { startPosition: openAt } : {}) })
         hls.loadSource(url); hls.attachMedia(v)
+        // Whether the list is still growing (no end marker yet): see durEl.
+        const lister = hls
+        hls.on(Hls.Events.LEVEL_LOADED, (_, d) => { if (hls === lister && d?.details) listLive = !!d.details.live })
         let mediaFixes = 0
         // An undefined start is hls.js's own "no position given"; anything above five seconds is a place to open at.
         const liveOrNothing = () => (wantAt() > 5 ? wantAt() : undefined)
@@ -2339,10 +2475,10 @@ export function playView(seriesId, season, label) {
       // Open at the resume point. Some TV WebViews ignore a jump made before the picture can play, so it is tried again as the
       // picture becomes playable, until it has taken (or the viewer has moved it themselves, or a few tries have gone by).
       if (resumeAt > 5) {
-        const el = v
+        const el = v, myAttach = attachAt
         let tries = 0
         const jump = () => {
-          if (!alive || v !== el || userSeeked || tries >= 6) return stop()
+          if (!alive || v !== el || userSeekAt > myAttach || tries >= 6) return stop()
           const at = wantAt() // the resume point only until it has been reached; after that, where the picture already is
           if (!at || Math.abs(el.currentTime - at) < 5) return stop()
           tries++
@@ -2365,7 +2501,7 @@ export function playView(seriesId, season, label) {
           const endsAt = Date.now() + 20_000
           let tries = 0
           const noRewind = () => {
-            if (!alive || v !== el || userSeeked) return
+            if (!alive || v !== el || userSeekAt > myAttach) return
             if (Date.now() > endsAt || tries >= 3) return el.removeEventListener('timeupdate', noRewind)
             if (el.readyState >= 2 && el.currentTime < from - 3) {
               const back = el.currentTime
@@ -2489,16 +2625,20 @@ export function playView(seriesId, season, label) {
     // been played before resumes where it was left (see resumeTarget in attach).
     let savedPos = 0
     let startedAt = 0
-    const canReport = () => started && !!v && (userSeeked || !resumeAt || Math.abs(v.currentTime - resumeAt) < 30 || v.currentTime > resumeAt || Date.now() - startedAt > 120_000)
+    const canReport = () => started && !!v && (seekedHere() || !resumeAt || Math.abs(v.currentTime - resumeAt) < 30 || v.currentTime > resumeAt || Date.now() - startedAt > 120_000)
     function report(ended) {
       if (!v || !play) return
       if (!isFinite(v.duration) && !info?.duration) return
       if (ended !== true && !canReport()) return
-      const position = ended === true ? (Number(info?.duration) || v.currentTime) : v.currentTime
+      // The position this play holds, not the element's raw clock: a step-down, a media-error recovery or a reload takes
+      // that clock to 0 for a moment, and a write in that moment (past the two-minute guard above) saved 0:00. `held`
+      // follows the viewer's own seeks backwards too (setT), so this is never ahead of where they chose to be.
+      const position = ended === true ? (Number(info?.duration) || v.currentTime) : Math.max(v.currentTime || 0, held)
+      const duration = knownDuration(info, durEl())
       // The server is being told where this file is: that is now the freshest point it holds, and a later attach must
       // resume from here rather than from a startAt captured before this write.
       if (position > 5) savedPos = position
-      return saveProgress({ torrentId: play.torrentId, fileIndex: play.fileIndex, position, duration: info?.duration || v.duration, ended: ended === true },
+      return saveProgress({ torrentId: play.torrentId, fileIndex: play.fileIndex, position, duration, ended: ended === true },
         { seriesId: String(seriesId), season: season === 'x' ? null : +season, label: play.title })
     }
 
@@ -2709,7 +2849,7 @@ export function playView(seriesId, season, label) {
       }
       const fileLeft = () => {
         if (!v || v.ended) return 0
-        const d = knownDuration(info, v)
+        const d = knownDuration(info, durEl())
         return d > 0 ? Math.max(0, d - v.currentTime) : Infinity
       }
       const startCount = () => {
@@ -2812,7 +2952,7 @@ export function playView(seriesId, season, label) {
       if (!eng || eng.n === 'o') return
       const again = async () => {
         if (!alive) return
-        const st = await api(`/api/stream/${play.torrentId}/${play.fileIndex}/status`).catch(() => null)
+        const st = await fileStatus()
         if (!alive) return
         if (subPick != null) { mountTrack(eng); applySubs() }
         if (st && st.fileProgress >= 1) return watchSync(eng)
@@ -2827,7 +2967,9 @@ export function playView(seriesId, season, label) {
     async function watchSync(s, tries = 0) {
       clearTimeout(syncT)
       if (!alive || tries > 20) return
-      const r = await fetch(s.url + '?r=' + Date.now(), { cache: 'no-store' }).catch(() => null)
+      // Only the header is wanted: a HEAD runs the same route (it starts the measurement too) without sending the
+      // subtitle, which this downloaded whole every fifteen seconds, up to twenty-one times a start.
+      const r = await fetch(s.url + '?r=' + Date.now(), { method: 'HEAD', cache: 'no-store' }).catch(() => null)
       if (!alive || !r) return
       const st = r.headers.get('x-flix-sync')
       if (st === 'done' && tries > 0) { if (subPick != null) { mountTrack(s); applySubs() } return }
@@ -3112,6 +3254,24 @@ function resumePoint(p) {
 }
 
 /* end-resume-hold */
+
+/**
+ * One look at a file's status while its picture has not started: has this copy delivered nothing for long enough to be
+ * given up on? `seen` is what the last look kept ({ frac, at }: the file's progress and when it last moved), and the answer
+ * is what to keep for the next one and whether the copy is dead. Only a file the engine is actually fetching counts --
+ * not one that is whole, being checked, moved or queued behind others -- and any byte of it arriving, or any speed at
+ * all, starts the wait again.
+ */
+/* no-data */
+const NO_DATA_MS = 25_000
+function noDataStep(seen, s, now) {
+  const frac = Number(s?.fileProgress) || 0
+  if (frac >= 0.999 || !/^(downloading|forcedDL|metaDL|forcedMetaDL|stalledDL)$/.test(String(s?.state ?? ''))) return { seen: null, dead: false }
+  if (!seen || frac > seen.frac || Number(s?.dlspeed) > 0) return { seen: { frac, at: now }, dead: false }
+  if (now - seen.at < NO_DATA_MS) return { seen, dead: false }
+  return { seen: null, dead: true }
+}
+/* end-no-data */
 
 /**
  * Report what the player felt, so a hitch has a time on both ends: the browser knows it ran dry and when, the server knows
