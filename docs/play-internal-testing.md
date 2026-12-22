@@ -152,7 +152,9 @@ Known errors:
    - the installer line from step 6.5
 
 Notes:
-- The car screen works only while parked. Flix pauses and covers the page when the car reports that it is moving.
+- The car screen works only while parked. Flix pauses and covers the page unless the car reports that it is standing
+  still. The first time it opens, the phone asks to let Flix see the car's speed; until that is allowed (and on a car
+  that reports no speed) the page stays covered.
 - The phone's Flix must have been opened and signed in at least once. Otherwise the car shows
   "Open Flix on your phone and enter your server's address first."
 - TVs can keep using the sideloaded APK from the GitHub releases page, or install from Play the same way.

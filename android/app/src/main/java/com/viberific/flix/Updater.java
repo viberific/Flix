@@ -34,6 +34,10 @@ import java.util.Locale;
  * system installer. Installing over the running app needs the same signing key as the build that is installed, so
  * the release publishes the fingerprint of the key it was signed with and this class compares it before it tries:
  * a build signed with a different key can only ever land by hand, and saying so beats failing in silence.
+ *
+ * Once the app has installed itself, Android 12+ installs the next update with no confirmation and closes the running
+ * app to do it. So nothing is downloaded or installed while an episode is open (watching, kept by FlixMedia from what
+ * the page reports): the update waits for a return to the app with nothing playing.
  */
 public class Updater {
     private static final String TAG = "FlixUpdater";
@@ -46,14 +50,23 @@ public class Updater {
     private static final String KEY_FAILED_CODE = "failed_code";
     private static final String KEY_FAILED_AT = "failed_at";
     private static final String KEY_PENDING_CODE = "pending_code";
+    /** The update the user was last sent to the "install unknown apps" screen for: they are asked once per version. */
+    private static final String KEY_ASKED_CODE = "asked_install_code";
     private static long lastCheck;
     private static boolean busy;
+    /** The user was just sent to the "install unknown apps" screen: the first return to the app looks again at once. */
+    private static boolean askedJustNow;
+    /** An episode is open in the app (set from the page's reports by FlixMedia): an install now would close it. */
+    static volatile boolean watching;
 
     public static void check(Activity a) {
+        if (watching) return;
         long now = System.currentTimeMillis();
         synchronized (Updater.class) {
-            if (busy || now - lastCheck < EVERY_MS) return;
+            boolean back = askedJustNow && canInstall(a);
+            if (busy || (!back && now - lastCheck < EVERY_MS)) return;
             busy = true;
+            askedJustNow = false;
             lastCheck = now;
         }
         Thread t = new Thread(() -> {
@@ -120,17 +133,29 @@ public class Updater {
             return;
         }
 
-        // Installing from inside the app is a permission the user grants once ("install unknown apps").
-        if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
+        // Installing from inside the app is a permission the user grants once ("install unknown apps"). They are sent to
+        // that screen once per version, with a word first on why: someone who goes Back without allowing it is not sent
+        // there again on every return to the app (which made Flix unusable), only when the next version comes out.
+        if (!canInstall(a)) {
+            if (prefs(a).getLong(KEY_ASKED_CODE, 0) == remote) return;
+            prefs(a).edit().putLong(KEY_ASKED_CODE, remote).apply();
+            String name = info.optString("versionName", "");
             a.runOnUiThread(() -> {
+                if (a.isFinishing() || watching) return;
+                Toast.makeText(a.getApplicationContext(), "Flix " + name + " is ready. To let Flix update itself, allow it to install apps on the next screen, then press Back.", Toast.LENGTH_LONG).show();
                 try {
                     a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
+                    synchronized (Updater.class) { askedJustNow = true; } // allowed there, the update goes on at the return
                 } catch (Exception e) { Log.w(TAG, "cannot open the install-permission screen: " + e); }
             });
-            synchronized (Updater.class) { lastCheck = 0; } // look again as soon as the user is back
             return;
         }
+        if (watching) return; // an episode was opened while this looked
         install(a, apkUrl, remote);
+    }
+
+    private static boolean canInstall(Context c) {
+        return Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls();
     }
 
     private static String assetUrl(JSONArray assets, String name) throws Exception {
@@ -187,6 +212,12 @@ public class Updater {
                     failed(c, remote, "Flix could not download the update: the APK came back as " + total + " bytes.");
                     return;
                 }
+                // An episode opened while the APK downloaded: installing now would close it. The next check starts again.
+                if (watching) {
+                    pi.abandonSession(id);
+                    synchronized (Updater.class) { lastCheck = 0; }
+                    return;
+                }
                 Intent cb = new Intent(c, Result.class).setPackage(c.getPackageName());
                 // The installer's verdict arrives in another process state: remember which version was being installed.
                 prefs(c).edit().putLong(KEY_PENDING_CODE, remote).apply();
@@ -241,7 +272,7 @@ public class Updater {
     }
 
     private static void forget(Context c) {
-        prefs(c).edit().remove(KEY_FAILED_CODE).remove(KEY_FAILED_AT).remove(KEY_MESSAGE).remove(KEY_PENDING_CODE).apply();
+        prefs(c).edit().remove(KEY_FAILED_CODE).remove(KEY_FAILED_AT).remove(KEY_MESSAGE).remove(KEY_PENDING_CODE).remove(KEY_ASKED_CODE).apply();
     }
 
     /** Records why an update did not land: shown now, and again on the next launch if this one is missed. */

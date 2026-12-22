@@ -19,7 +19,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
@@ -55,11 +54,14 @@ public class MainActivity extends Activity {
     private FlixMedia media;
     private View setup, fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
+    /** The server's own pages: the only ones kept in the WebView and given the bridges (see PageTrust). */
+    private final PageTrust trust = new PageTrust();
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // The screen is kept on only while an episode plays (FlixMedia), not whenever the app is open: a TV left on the
+        // home screen must still reach its screensaver and standby, and a phone must still sleep.
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         setContentView(root);
@@ -117,6 +119,7 @@ public class MainActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     private void openFlix(String url, Bundle state) {
         if (setup != null) { root.removeView(setup); setup = null; }
+        trust.reset(url);
         if (web == null) {
             web = new WebView(this);
             web.setBackgroundColor(BG);
@@ -178,10 +181,33 @@ public class MainActivity extends Activity {
             CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
             web.setWebViewClient(new WebViewClient() {
+                // Only the server's own pages stay inside the app (sign-in links included, which are the server's). Any
+                // other address -- "Find it on YouTube", a link with target="_blank" -- opens in the system browser
+                // instead of replacing the app in its own WebView, where it would also have been given the bridges.
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                    return false; // everything, sign-in links included, stays inside the app
+                    if (trust.keeps(req)) return false;
+                    openOutside(req.getUrl());
+                    return true;
                 }
+
+                // Android 6, whose WebView calls only this one and cannot say whether it is a redirect.
+                @SuppressWarnings("deprecation")
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                    if (trust.keeps(url, false)) return false;
+                    openOutside(Uri.parse(url));
+                    return true;
+                }
+
+                @Override
+                public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                    // A new page has no player open: whatever the last one reported is over.
+                    if (media != null) media.pageChanged();
+                }
+
+                @Override
+                public void onPageFinished(WebView view, String url) { trust.loaded(); }
 
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
@@ -212,14 +238,30 @@ public class MainActivity extends Activity {
             stage.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             stage.requestApplyInsets(); // the padding above is set the moment the window reports its insets
             // The TV's own player, for the files a WebView cannot play the sound of (AC-3 / E-AC-3): see NativeVideo.
-            nativeVideo = new NativeVideo(this, root, stage, web, BG, isTv());
+            nativeVideo = new NativeVideo(this, root, stage, web, BG, isTv(), trust);
             web.addJavascriptInterface(nativeVideo, "FlixNative");
             // The media session: Google Assistant and the system's media controls (see FlixMedia).
-            media = new FlixMedia(this, web);
+            media = new FlixMedia(this, web, trust);
             web.addJavascriptInterface(media, "FlixMedia");
             web.requestFocus();
         }
-        if (state == null || web.restoreState(state) == null) web.loadUrl(url);
+        // A page restored from before the app was closed is kept only if it is the server's own; anything else (an old
+        // outside page, or a server the app has since been pointed away from) starts again from the server.
+        android.webkit.WebBackForwardList restored = state == null ? null : web.restoreState(state);
+        android.webkit.WebHistoryItem item = restored == null ? null : restored.getCurrentItem();
+        if (item == null || !trust.owns(item.getUrl())) {
+            trust.loading();
+            web.loadUrl(url);
+        }
+    }
+
+    /** An address that is not the server's: the system browser, or a word on why not (a TV often has no browser). */
+    private void openOutside(Uri uri) {
+        try {
+            startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addCategory(android.content.Intent.CATEGORY_BROWSABLE));
+        } catch (Exception e) {
+            Toast.makeText(this, "There is no browser on this device to open " + (uri.getHost() == null ? uri : uri.getHost()) + ".", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void leaveFullscreen() {
@@ -439,7 +481,6 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         CookieManager.getInstance().flush(); // keep the sign-in if the TV kills the app in the background
-        if (nativeVideo != null) nativeVideo.onPause();
         if (web != null) web.onPause();
     }
 
@@ -452,14 +493,25 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         if (nativeVideo != null) nativeVideo.onStop();
+        if (media != null) media.setVisible(false);
+        // Once the page has paused, its timers stop too, so nothing polls the server for a screen nobody sees. Not while
+        // the car screen is open: pauseTimers holds every WebView in the app, and the car's is one of them.
         if (web != null) web.evaluateJavascript("(function(){try{window.__flixAway&&window.__flixAway()}catch(e){}"
-                + "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})})()", null);
+                + "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})})()",
+                done -> { if (web != null && !isStarted && !com.viberific.flix.car.FlixCarService.carScreenOpen()) web.pauseTimers(); });
+        isStarted = false;
         super.onStop();
     }
+
+    /** Between onStart and onStop: the pause above must not land after the app is back on screen. */
+    private boolean isStarted;
 
     @Override
     protected void onStart() {
         super.onStart();
+        isStarted = true;
+        if (web != null) web.resumeTimers();
+        if (media != null) media.setVisible(true);
         if (nativeVideo != null) nativeVideo.onStart();
     }
 
@@ -477,7 +529,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (nativeVideo != null) { nativeVideo.release(); nativeVideo = null; }
+        if (nativeVideo != null) { nativeVideo.destroy(); nativeVideo = null; }
         if (media != null) { media.release(); media = null; }
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
