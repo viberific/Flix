@@ -34,6 +34,23 @@ export const nativeOk = () => nativeAudio().length > 0
 let current = null
 window.__flixNative = (snap) => { try { current?.onSnap(snap) } catch { /* a bad message must not take the page down */ } }
 
+/* vtt-text */
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' }
+/**
+ * A cue's text as it reads: its tags (<i>, <c.yellow>, <00:01.000>) taken out and its character references turned back
+ * into the characters. ffmpeg writes "&" as "&amp;" and "<" as "&lt;" in WebVTT, and those used to reach the screen as
+ * written -- then escaped once more by the painter, so "Tom & Jerry" read "Tom &amp; Jerry".
+ */
+export function vttText(raw) {
+  return String(raw ?? '').replace(/<[^>]*>/g, '').replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
+      return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m
+    }
+    return ENTITY[e.toLowerCase()] ?? m
+  }).trim()
+}
+
 /** WebVTT as [{ start, end, text }], seconds. Only what the player shows: the timing line and the text under it. */
 export function parseVtt(text) {
   const out = []
@@ -45,9 +62,16 @@ export function parseVtt(text) {
     const [a, b] = lines[i].split('-->')
     const start = t(a), end = t(b.trim().split(/\s+/)[0])
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue
-    out.push({ start, end, text: lines.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').trim() })
+    out.push({ start, end, text: vttText(lines.slice(i + 1).join('\n')) })
   }
   return out
+}
+/* end-vtt-text */
+
+/** A browser cue's text as it reads (see vttText): the browser's own reading where it offers one. */
+export function cueText(c) {
+  try { const f = c.getCueAsHTML?.(); if (f) return (f.textContent ?? '').trim() } catch { /* not a VTTCue */ }
+  return vttText(c?.text)
 }
 
 /**
@@ -121,25 +145,48 @@ export function makeNative(el) {
   val('removeAttribute', (n) => { if (n === 'src') { s.src = ''; reset(); b.stop(); document.documentElement.classList.remove('native-video') } else rmAttr.call(el, n) })
   el.classList.add('n-native')
 
-  // Subtitles: the player's own <track> elements, read here and drawn in a layer over the picture.
+  // Subtitles: the player's own <track> elements, read here and drawn in a layer over the picture. The browser loads a
+  // track itself as soon as it is switched on, so its cues are taken from there rather than fetched a second time; only a
+  // track the browser could not load, or has not loaded five seconds after it was switched on, is fetched here.
   const layer = document.createElement('div')
   layer.className = 'n-cues'
   el.parentElement?.appendChild(layer)
+  const fetchCues = (t) => {
+    if (t.__fetched || !t.src) return
+    t.__fetched = true
+    fetch(t.src, { cache: 'no-store' }).then((r) => r.text()).then((x) => { if (!t.__cues?.length) { t.__cues = parseVtt(x); paintCues() } }).catch(() => {})
+  }
   const read = (t) => {
-    if (t.__cues || !t.src) return
-    t.__cues = []
-    fetch(t.src, { cache: 'no-store' }).then((r) => r.text()).then((x) => { t.__cues = parseVtt(x); paintCues() }).catch(() => {})
+    if (t.__wired || !t.src) return
+    t.__wired = true
+    const take = () => {
+      const list = t.track?.cues
+      if (!list) return
+      t.__cues = [...list].map((c) => ({ start: c.startTime, end: c.endTime, text: cueText(c) }))
+      paintCues()
+    }
+    t.addEventListener('load', take)
+    t.addEventListener('error', () => fetchCues(t))
+    if (t.readyState === 2) take() // HTMLTrackElement.LOADED: it came in before this looked
   }
   let painted = ''
   const paintCues = () => {
     const now = clock()
     const lines = []
     for (const t of el.querySelectorAll('track')) {
-      if (t.track?.mode !== 'showing' || !t.__cues) continue
+      if (t.track?.mode !== 'showing') continue
+      if (!t.__cues) {
+        t.__shownAt ??= performance.now()
+        if (performance.now() - t.__shownAt > 5000) fetchCues(t)
+        continue
+      }
       for (const c of t.__cues) if (c.start <= now && now < c.end) lines.push(c.text)
     }
-    const html = lines.map((l) => l.split('\n').map((x) => `<span>${x.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch])}</span>`).join('<br>')).join('<br>')
-    if (html !== painted) { painted = html; layer.innerHTML = html }
+    const text = lines.join('\n')
+    if (text === painted) return
+    painted = text
+    // Written as text, never as markup: the cue's characters are shown as they are.
+    layer.replaceChildren(...(text ? text.split('\n') : []).flatMap((x, i) => { const sp = document.createElement('span'); sp.textContent = x; return i ? [document.createElement('br'), sp] : [sp] }))
   }
   const watch = new MutationObserver(() => { for (const t of el.querySelectorAll('track')) read(t) })
   watch.observe(el, { childList: true })
