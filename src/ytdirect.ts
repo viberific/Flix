@@ -11,8 +11,8 @@
  * its own Python) and refreshed weekly, because YouTube changes and an old yt-dlp stops working. Anything that goes wrong
  * here answers 502 at once, and the page falls back to YouTube's own player as before.
  */
-import { spawn } from 'node:child_process'
-import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { config } from './config.ts'
@@ -89,6 +89,25 @@ export function ytDlp(): Promise<string | null> {
   return installing
 }
 
+/**
+ * Where yt-dlp unpacks itself. The standalone yt-dlp is a one-file bundle: the process started is a small launcher that
+ * unpacks Python into a temporary folder and runs it as a child, and ffmpeg runs under that to join picture and sound.
+ * Killing the launcher alone left the child downloading, and the unpacked folder (tens of MB) behind each time. So
+ * yt-dlp runs in a process group of its own, a timeout stops the whole group (asked first, so the launcher can tidy up,
+ * then made to), and its temporary folders are kept here, where prune() clears any left over.
+ */
+const YT_TMP = join(config.dataDir, 'trailers', '.tmp')
+function spawnGroup(cmd: string, args: string[], opts: SpawnOptions): ChildProcess {
+  mkdirSync(YT_TMP, { recursive: true })
+  return spawn(cmd, args, { ...opts, detached: true, env: { ...process.env, TMPDIR: YT_TMP, TMP: YT_TMP, TEMP: YT_TMP } })
+}
+/** Stop a process started with spawnGroup and everything under it. */
+function stopGroup(p: ChildProcess) {
+  const signal = (sig: NodeJS.Signals) => { try { if (p.pid) process.kill(-p.pid, sig) } catch { try { p.kill(sig) } catch { /* gone */ } } }
+  signal('SIGTERM')
+  setTimeout(() => signal('SIGKILL'), 5000).unref()
+}
+
 export interface Direct { url: string; headers: Record<string, string>; type: string; expires: number }
 const cache = new Map<string, Direct>()
 const inflight = new Map<string, Promise<Direct | null>>()
@@ -105,11 +124,11 @@ function resolveWith(bin: string, videoId: string): Promise<Direct | null> {
     // 448-pixel card, so 360p is plenty, and one progressive file is what a plain <video> can play without help.
     const args = ['-J', '--no-playlist', '--no-warnings', '--no-progress', '-f', '18/22/best[ext=mp4][vcodec!=none][acodec!=none][height<=720]',
       '--js-runtimes', `node:${process.execPath}`, `https://www.youtube.com/watch?v=${videoId}`]
-    const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
-    let out = '', err = ''
-    p.stdout.on('data', (d) => { if (out.length < 8_000_000) out += d })
-    p.stderr.on('data', (d) => { if (err.length < 4000) err += d })
-    const kill = setTimeout(() => p.kill('SIGKILL'), 45_000)
+    const p = spawnGroup(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = '', err = '', timedOut = false
+    p.stdout!.on('data', (d) => { if (out.length < 8_000_000) out += d })
+    p.stderr!.on('data', (d) => { if (err.length < 4000) err += d })
+    const kill = setTimeout(() => { timedOut = true; stopGroup(p) }, 45_000)
     p.on('error', (e) => { clearTimeout(kill); noteFail(videoId, `yt-dlp would not start: ${e.message}`); done(null) })
     p.on('close', (code) => {
       clearTimeout(kill)
@@ -117,7 +136,7 @@ function resolveWith(bin: string, videoId: string): Promise<Direct | null> {
         // The line that says why, not the last one (often a hint about --verbose).
         const lines = err.trim().split('\n'), why = (lines.find((l) => /^ERROR:/.test(l)) ?? lines.pop() ?? '').slice(0, 300)
         console.warn(`[trailer] yt-dlp ${videoId}: exit ${code}: ${why}`)
-        noteFail(videoId, code === null ? 'yt-dlp took longer than 45 seconds' : why || `yt-dlp exit ${code}`)
+        noteFail(videoId, timedOut || code === null ? 'yt-dlp took longer than 45 seconds' : why || `yt-dlp exit ${code}`)
         return done(null)
       }
       try {
@@ -287,8 +306,28 @@ export function keepTrailer(videoId: string): Promise<void> {
   return job
 }
 
-/** At most KEEP trailers are kept on the box: the oldest go. */
+/** How old a partial file or unpacked folder has to be before prune() takes it for a leftover rather than work under way. */
+const STALE_MS = 3600_000
+
+/**
+ * At most KEEP trailers are kept on the box: the oldest go. Leftovers go too, once an hour old: yt-dlp's own partial
+ * downloads (`.dl.`), a half-written copy (`.part`) or levelling (`.level.mp4`), and folders it unpacked itself into.
+ */
 function prune() {
+  const cutoff = Date.now() - STALE_MS
+  try {
+    for (const f of readdirSync(TRAILER_DIR)) {
+      if (!f.includes('.dl.') && !f.endsWith('.part') && !f.endsWith('.level.mp4')) continue
+      const path = join(TRAILER_DIR, f)
+      try { if (lstatSync(path).mtimeMs < cutoff) rmSync(path, { force: true }) } catch { /* gone */ }
+    }
+  } catch { /* nothing kept yet */ }
+  try {
+    for (const f of readdirSync(YT_TMP)) {
+      const path = join(YT_TMP, f)
+      try { if (lstatSync(path).mtimeMs < cutoff) rmSync(path, { recursive: true, force: true }) } catch { /* gone */ }
+    }
+  } catch { /* none */ }
   try {
     const all = readdirSync(TRAILER_DIR).filter((f) => f.endsWith('.mp4') && !f.includes('.dl.') && !f.endsWith('.level.mp4'))
       .map((f) => { const st = statSync(join(TRAILER_DIR, f)); return { f, t: st.mtimeMs, size: st.size } }).sort((x, y) => y.t - x.t)
@@ -329,21 +368,21 @@ export function downloadTrailer(videoId: string): Promise<boolean> {
       mkdirSync(TRAILER_DIR, { recursive: true })
       clean()
       const ok = await new Promise<boolean>((done) => {
-        const p = spawn('nice', ['-n', '10', bin, '--no-playlist', '--no-warnings', '--no-progress', '--no-mtime', '--max-filesize', '200M',
+        const p = spawnGroup('nice', ['-n', '10', bin, '--no-playlist', '--no-warnings', '--no-progress', '--no-mtime', '--max-filesize', '200M',
           // H.264 (every television decodes it) up to 1080p, picture and sound joined; YouTube's single files stop at 360p.
           '-f', 'bv*[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc1][height<=1080]/bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b',
           '--merge-output-format', 'mp4', '--js-runtimes', `node:${process.execPath}`,
           '-o', `${base}.%(ext)s`, `https://www.youtube.com/watch?v=${videoId}`], { stdio: ['ignore', 'ignore', 'pipe'] })
-        let err = ''
-        p.stderr.on('data', (d) => { if (err.length < 4000) err += d })
-        const kill = setTimeout(() => p.kill('SIGKILL'), 120_000)
+        let err = '', timedOut = false
+        p.stderr!.on('data', (d) => { if (err.length < 4000) err += d })
+        const kill = setTimeout(() => { timedOut = true; stopGroup(p) }, 120_000)
         p.on('error', (e) => { clearTimeout(kill); noteFail(videoId, `yt-dlp would not start: ${e.message}`); done(false) })
         p.on('close', (code) => {
           clearTimeout(kill)
           if (code === 0) return done(true)
           const lines = err.trim().split('\n'), why = (lines.find((l) => /^ERROR:/.test(l)) ?? lines.pop() ?? '').slice(0, 300)
           console.warn(`[trailer] yt-dlp could not download ${videoId}: exit ${code}: ${why}`)
-          noteFail(videoId, code === null ? 'yt-dlp took longer than two minutes to download it' : why || `yt-dlp exit ${code}`)
+          noteFail(videoId, timedOut || code === null ? 'yt-dlp took longer than two minutes to download it' : why || `yt-dlp exit ${code}`)
           done(false)
         })
       })
@@ -360,7 +399,7 @@ export function downloadTrailer(videoId: string): Promise<boolean> {
       downloadFailed.set(videoId, Date.now())
       console.warn(`[trailer] could not download ${videoId}: ${e?.message ?? e}`)
       return false
-    } finally { clean(); release() }
+    } finally { clean(); prune(); release() }
   })().finally(() => downloads.delete(videoId))
   downloads.set(videoId, job)
   return job
