@@ -2490,10 +2490,33 @@ async function seriesView(id) {
       } catch { /* the next tick tries again */ }
       if (alive) { paintDl(); paintSum() }
     }
-    const pollServer = () => {
-      if (pollT) return
-      pollT = setInterval(async () => { await refreshEps(); if (!alive || !episodes.some(goingOf)) { clearInterval(pollT); pollT = null } }, 4000)
+    // Every 4 seconds while the rings are moving. Nothing is asked while the page is hidden (another app, a locked phone),
+    // and when a tick brings no change (a pack with no peers can sit still for hours) the next one waits longer, up to a
+    // minute, back to 4 seconds as soon as anything moves.
+    // One chain only: pollT is the next look, pollBusy one that is out.
+    let pollGap = 4000, pollWas = '', pollBusy = false
+    const pollState = () => episodes.filter((e) => goingOf(e) || serverGoing.has(key(e))).map((e) => `${key(e)}:${e.onServer ? 1 : e.fileProgress ?? 0}`).join()
+    const pollNext = (ms) => { clearTimeout(pollT); pollT = setTimeout(pollTick, ms) }
+    const pollTick = async () => {
+      pollT = null
+      if (!alive || pollBusy) return
+      if (document.hidden) return // picked up again by onVisible
+      pollBusy = true
+      try { await refreshEps() } finally { pollBusy = false }
+      if (!alive || !episodes.some(goingOf)) return
+      const now = pollState()
+      pollGap = now === pollWas ? Math.min(60_000, pollGap * 2) : 4000
+      pollWas = now
+      pollNext(pollGap)
     }
+    const pollServer = () => {
+      if (pollBusy) { pollGap = 4000; return } // the look that is out schedules the next one
+      if (pollT && pollGap <= 4000) return
+      pollGap = 4000; pollWas = pollState() // something new was asked for: look again soon
+      pollNext(pollGap)
+    }
+    const onVisible = () => { if (!document.hidden && alive && !pollT && !pollBusy && episodes.some(goingOf)) { pollGap = 4000; pollNext(0) } }
+    document.addEventListener('visibilitychange', onVisible)
     const saveEp = (e) => dl.start({ seriesId: +id, season: e.season, label: e.label, title: e.title, seriesName: series.name },
       () => api('/api/watch', { seriesId: +id, season: e.season ?? null, label: e.label }))
     const paint = () => {
@@ -2525,9 +2548,15 @@ async function seriesView(id) {
         const old = side.querySelector('.dlb'), t = document.createElement('template')
         t.innerHTML = dlButton(e)
         const next = t.content.firstElementChild
-        if (old && next && old.className === next.className) { if (old.innerHTML !== next.innerHTML) old.innerHTML = next.innerHTML; if (old.title !== next.title) old.title = next.title }
-        else if (old && next) old.replaceWith(next)
-        else if (old) old.remove()
+        // Pressing OK on the button changes it at once (arrow -> ring, ring -> "Cancel?", and on to done or an error). Swapping
+        // in a new element took a remote's highlight with the old one, so the next arrow press started from the middle of
+        // the screen: the button is updated where it stands instead, and if it goes, the highlight moves to its episode.
+        if (old && next) {
+          if (old.className !== next.className) old.className = next.className
+          for (const a of ['title', 'aria-label']) if (old.getAttribute(a) !== next.getAttribute(a)) old.setAttribute(a, next.getAttribute(a) ?? '')
+          if (old.innerHTML !== next.innerHTML) old.innerHTML = next.innerHTML
+        }
+        else if (old) { const had = old === document.activeElement; old.remove(); if (had) b.focus({ preventScroll: true }) }
         else if (next) side.appendChild(next)
         // The status words under the title follow along (Starting… -> Downloading 42% -> Ready on Flix).
         const est = b.querySelector('.est')
@@ -2555,7 +2584,7 @@ async function seriesView(id) {
     const onDl = async (ev) => { if (ev?.detail?.done === true) for (const m of await dl.list()) saved.add(m.id); if (alive) paintDl() }
     let alive = true
     addEventListener('flix-dl', onDl)
-    cleanup = () => { alive = false; clearInterval(pollT); removeEventListener('flix-dl', onDl) }
+    cleanup = () => { alive = false; clearTimeout(pollT); pollT = null; removeEventListener('flix-dl', onDl); document.removeEventListener('visibilitychange', onVisible) }
     // The server drew this before its lookups were done (episode titles and pictures, the trailer, the cast: `filling`),
     // rather than holding the page for them. Ask once more, waiting for them this time, and redraw the page where it stands.
     const fillIn = async () => {
@@ -2652,15 +2681,24 @@ const READY_KEY = 'flix.readyWatch'
 let readyList = []
 try { readyList = JSON.parse(sessionStorage.getItem(READY_KEY) || '[]') } catch { readyList = [] }
 const saveReady = () => { try { sessionStorage.setItem(READY_KEY, JSON.stringify(readyList)) } catch { /* private window */ } }
-let readyT = 0
+let readyT = 0, readyTicking = false
 /** Watch for an episode's file to finish: { torrentId, fileIndex, seriesId, season, label, series }. */
 function readyWatch(x) {
   if (!x?.torrentId || readyList.some((r) => r.torrentId === x.torrentId && r.fileIndex === x.fileIndex)) return
   readyList.push({ ...x, at: Date.now() }); saveReady()
-  if (!readyT) readyT = setTimeout(readyTick, 10_000)
+  // One chain of checks at a time: a watch added while a check is out is picked up when it reschedules. A second chain
+  // could find the same file ready too and show the card twice (on a TV, grabbing the highlight back).
+  if (!readyT && !readyTicking) readyT = setTimeout(readyTick, 10_000)
 }
 async function readyTick() {
   readyT = 0
+  if (readyTicking) return
+  readyTicking = true
+  try { await readyCheck() } finally { readyTicking = false }
+  clearTimeout(readyT); readyT = 0
+  if (readyList.length) readyT = setTimeout(readyTick, 15_000)
+}
+async function readyCheck() {
   for (const r of [...readyList]) {
     // Given up on after six hours: a download that long is not one anybody is waiting at the screen for.
     if (Date.now() - r.at > 6 * 3600_000) { readyList = readyList.filter((y) => y !== r); continue }
@@ -2672,7 +2710,6 @@ async function readyTick() {
     readyCard(r)
   }
   saveReady()
-  if (readyList.length) readyT = setTimeout(readyTick, 15_000)
 }
 if (readyList.length) readyT = setTimeout(readyTick, 5000)
 /** The card: the show's poster, "Ready to watch", which episode, and Play. It goes by itself after 15 seconds. */
