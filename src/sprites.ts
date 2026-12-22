@@ -97,7 +97,7 @@ export async function buildSprite(t: number, f: number, source: string, duration
     const timer = setTimeout(() => finish(null), TIMEOUT_MS)
     proc.stdout!.on('data', (d: Buffer) => chunks.push(d))
     proc.on('error', () => finish(null))
-    proc.on('exit', (code) => { const out = Buffer.concat(chunks); finish(code === 0 && out.length > 2000 ? out : null) })
+    proc.on('close', (code) => { const out = Buffer.concat(chunks); finish(code === 0 && out.length > 2000 ? out : null) })
   })
   if (!buf) return null
   const meta: SpriteMeta = { tileW: TILE_W, tileH: TILE_H, cols: COLS, rows: ROWS, interval, duration: Math.round(duration), count, at: Date.now() }

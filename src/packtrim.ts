@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { qb, type QbTorrent } from './qb.ts'
-import { engineFiles, engineFailure, forgetFileDone, type EngineFile } from './wanted.ts'
+import { engineFiles, engineFailure, fileOnBox, forgetFileDone, noteWholeFiles, trimmedPackWhole, type EngineFile } from './wanted.ts'
 import { canView, getRating, parseAllowed } from './ratings.ts'
 import { inside } from './folder.ts'
 import { seedStatus, PRUNE_BUSY_SEC } from './retention.ts'
@@ -132,7 +132,8 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
   const rel = db.prepare('SELECT is_pack, season, series_id FROM releases WHERE torrent_id = ?').get(torrentId) as { is_pack: number; season: number | null; series_id: number | null } | undefined
   const d = db.prepare("SELECT leaving_at, origin FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId) as { leaving_at: number | null; origin: string } | undefined
   if (!rel || !rel.is_pack || !d) return no('not a season pack that Flix holds')
-  if (t.amount_left > 0 || t.progress < 1) return no('the pack is not fully downloaded yet')
+  // A pack trimmed before is short of the edges those episodes took with them, and is still a whole pack.
+  if ((t.amount_left > 0 || t.progress < 1) && !trimmedPackWhole(torrentId)) return no('the pack is not fully downloaded yet')
   if (!seedStatus(t).met) return no('the pack has not met BTN’s seeding goal yet')
   if (!watched) return no('nobody has watched an episode of it yet')
   const since = now() - PRUNE_BUSY_SEC
@@ -167,7 +168,7 @@ export async function trimPlan(torrentId: number, t: Pick<QbTorrent, 'hash' | 'a
       skip(engineDown ? `the download engine could not be asked (${engineDown})` : 'the download engine does not list this file')
       continue
     }
-    if (ef.progress < 0.999) { skip('the file is not all on disk'); continue }
+    if (!fileOnBox(torrentId, ef)) { skip('the file is not all on disk'); continue }
     if (db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND file_index = ? AND updated_at > ?').get(torrentId, i, since)) { skip('watched in the last half hour'); continue }
     if (held.get(torrentId, i, autoCutoff, cutoff)) { skip('somebody has it lined up to watch'); continue }
     // Everyone allowed to see it has watched or let go of this episode, unless the Leaving soon window already ran out.
@@ -210,6 +211,9 @@ export async function trimPack(torrentId: number, wanted: number[], reason: stri
   if (!picked.length) throw new Error(`Nothing was removed: ${opts.anyway ? 'nobody has watched those episodes, or someone is watching or holding them' : 'those episodes are not ones everyone has finished'}`)
   const all = await qb.files(d.info_hash)
   const props = await qb.properties(d.info_hash)
+  // The whole pack is here at this moment (trimPlan checked), and the re-check below will say otherwise of the episodes next
+  // to the ones deleted: they lose the pieces they shared with them. Noted first, so they still count as on the box.
+  noteWholeFiles(d.info_hash, all)
   stopJobsFor(torrentId)
   stopOfflineFor(torrentId)
   await qb.filePrio(d.info_hash, picked.map((f) => f.index), 0)

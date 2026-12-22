@@ -2,15 +2,17 @@ import { db } from './db.ts'
 import { catalogVersion, changedSince } from './seasons.ts'
 import { copyOnly } from './settings.ts'
 import type { Cand } from './pick.ts'
+import './wanted.ts' // makes the file_done table read below
 
 export interface Row extends Cand { season: number | null; episode: number | null; episode_end: number | null; label: string; is_pack: number }
 
 /** Every release we know for a show, with whether we already hold it on disk. */
 export function candidatesFor(seriesId: number): Row[] {
   const rows = db.prepare(`SELECT r.torrent_id, r.season, r.episode, r.episode_end, r.label, r.is_pack, r.resolution, r.codec, r.seeders, r.size, r.time, r.dead_at, r.release_name,
-      EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = r.torrent_id AND d.state = 'active') AS on_server
+      EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = r.torrent_id AND d.state = 'active') AS on_server,
+      EXISTS(SELECT 1 FROM file_done fd WHERE fd.torrent_id = r.torrent_id) AS whole
     FROM releases r WHERE r.series_id = ?`).all(seriesId) as any[]
-  return rows.map((r) => ({ ...r, on_server: !!r.on_server, dead: r.dead_at ? 1 : 0 }))
+  return rows.map((r) => ({ ...r, on_server: !!r.on_server, whole: !!r.on_server && !!r.whole, dead: r.dead_at ? 1 : 0 }))
 }
 
 /**

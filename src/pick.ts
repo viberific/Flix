@@ -4,6 +4,8 @@ import { config } from './config.ts'
 export interface Cand {
   torrent_id: number; resolution: string | null; codec: string | null
   seeders: number | null; size: number | null; on_server: boolean
+  /** Of a copy on the box: seen all here, not one still being fetched (file_done in wanted.ts). */
+  whole?: boolean
   /** Set when BTN no longer serves this release's .torrent: it is never picked again, whatever its cached seeders say. */
   dead?: number | boolean | null
   /** When BTN published it: between two copies of the same episode, the newer one is the one still being talked about. */
@@ -121,6 +123,8 @@ export function pickRelease<T extends Cand>(cands: T[]): T | undefined {
     // resolution and the English tag, a sharper or English-named copy listed after this one was downloaded took the
     // episode over, and the player put the first-download screen over an episode that was on the box all along.
     Number(!a.on_server) - Number(!b.on_server) ||
+    // ...and of two on it, one that is all here before one still arriving: that one is a download, however sharp.
+    Number(!a.whole) - Number(!b.whole) ||
     Number(!isAlive(a)) - Number(!isAlive(b)) ||
     // With the picture never re-encoded, the cheapest thing to play wins before the sharpest: a 720p H.264 is
     // copied in seconds, where a 1080p HEVC would need a full encode. Otherwise resolution leads, as it always has.

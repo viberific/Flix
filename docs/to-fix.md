@@ -34,6 +34,22 @@ real devices.
       but the 15-second countdown only starts with 15 seconds of file left. A show that keeps playing under its credits
       should play them out; Play now still moves on at once.
 
+## Download screen, and the speed pass (2026-12-22, check on the real box)
+
+- [ ] **An episode on the box never opens on the download screen**: three ways it still did are fixed. (1) The episode next to
+      one Flix deleted after it was watched: deleting it breaks the piece of the torrent the two share, so the engine called
+      the one left "98% downloaded". (2) "Try another copy", when the other copy was on the box. (3) A copy only just started
+      being picked over a whole one. To check: in a season pack where an episode has been removed after watching, open the
+      next one. It should show the Flix logo alone. A new episode must still get the download screen.
+- [ ] **Watched packs leave again**: a season pack with episodes trimmed out of it read "still downloading" for ever, so no
+      more of it was ever removed. Settings → Torrents may show several packs become removable at once; the seeding goal
+      and people partway through still hold them, as before.
+- [ ] **The GPU when two conversions start together**: the second one used to run on the CPU. Look for fewer
+      `encode fell behind real time` and `player waited for a segment` lines.
+- [ ] **The daily backup** is made on its own thread, as `flix-DATE.db.part` until it is whole. Settings → health should
+      still name today's backup, and no `.part` file should be left behind.
+- [ ] **First start after the update** takes a little longer once: three new indexes are built on the library.
+
 ## Single episodes first, and the full-disk notice (0.3.191, check on the real box)
 
 - [ ] **Singles over packs**: a show whose season is on BTN both as a season pack and as every single episode should now

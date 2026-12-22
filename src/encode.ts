@@ -169,27 +169,36 @@ let chosen: Encoder | null | undefined
  * for every job afterwards. Nothing here can fail a conversion: no /dev/dri, no working encoder, or hardware switched
  * off all end at libx264, which is the floor.
  */
-export async function pickEncoder(force = false): Promise<Encoder> {
-  if (chosen !== undefined && !force) return chosen ?? 'libx264'
-  chosen = null
-  caps = null
+export function pickEncoder(force = false): Promise<Encoder> {
+  // Asked again while the first look is still going on: the same look is waited for. Answering "the CPU" meanwhile had a
+  // conversion that started beside another one done the slow way on a box with a working GPU.
+  if (picking) return picking
+  if (chosen !== undefined && !force) return Promise.resolve(chosen ?? 'libx264')
+  const look = findEncoder().then((found) => {
+    if (picking === look) { caps = found; chosen = found?.encoder ?? null } // else the switch was changed meanwhile (resetEncoder)
+    return found?.encoder ?? 'libx264'
+  }).finally(() => { if (picking === look) picking = null })
+  return (picking = look)
+}
+let picking: Promise<Encoder> | null = null
+
+async function findEncoder(): Promise<HwCaps | null> {
   if (config.transcode.hardware && gpuPresent()) {
     for (const step of probePlan()) {
       if (!(await runProbe(step.args))) continue
-      caps = { encoder: step.encoder, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated }
-      chosen = step.encoder
       diag('encode', `using hardware encoder ${step.encoder}`, { device: GPU_DEVICE, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated })
-      break
+      return { encoder: step.encoder, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated }
     }
-    if (!chosen) hitch('encode', 'GPU is present but no hardware encoder opened a session; using the CPU', { device: GPU_DEVICE })
+    hitch('encode', 'GPU is present but no hardware encoder opened a session; using the CPU', { device: GPU_DEVICE })
   } else if (config.transcode.hardware) {
     hitch('encode', 'no /dev/dri in this container, so transcoding is on the CPU', { hint: 'the app needs the GPU permission for /dev/dri' })
   }
-  return chosen ?? 'libx264'
+  return null
 }
 
 /** Forget the answer: the switch changed, so the next conversion decides again. */
 export function resetEncoder() {
+  picking = null
   chosen = undefined
   caps = null
 }

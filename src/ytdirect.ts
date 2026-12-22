@@ -259,14 +259,18 @@ export function keepTrailer(videoId: string): Promise<void> {
     if (head.total > 200 * 1024 * 1024) return // not a trailer
     const part = fileOf(videoId) + '.part'
     const out = createWriteStream(part)
+    // A disk with no room left says so here. Unheard, it took the whole server down; and the loop below waited for ever.
+    let broke: Error | null = null
+    out.on('error', (e) => { broke = e })
     try {
       out.write(head.first)
       for (let pos = head.first.length; pos < head.total;) {
         const { buf } = await piece(videoId, pos, Math.min(head.total - 1, pos + PIECE - 1))
-        if (!out.write(buf)) await new Promise((r) => out.once('drain', r))
+        if (broke) throw broke
+        if (!out.write(buf)) await new Promise((r) => { out.once('drain', r); out.once('close', r) })
         pos += buf.length
       }
-      await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())))
+      await new Promise<void>((r, j) => { if (broke) return j(broke); out.once('error', j); out.end((e?: Error | null) => (e ? j(e) : r())) })
       // One trailer is mixed far louder than the next. Kept, its sound is levelled to one loudness (the picture is copied
       // as it is); should ffmpeg fail, the trailer is kept as it came.
       const level = fileOf(videoId) + '.level.mp4'

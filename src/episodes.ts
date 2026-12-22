@@ -1,12 +1,14 @@
-import { db, now } from './db.ts'
+import { db, dbStamp, now } from './db.ts'
 import { META_JOIN, canViewSeries, ratingClause } from './ratings.ts'
 import type { User } from './auth.ts'
 import { isAlive, pickRelease, qualityLabel } from './pick.ts'
 import { parseEpisodeTag } from './btn/parse.ts'
 import { candidatesFor, type Row } from './candidates.ts'
-import { seasonsOf } from './seasons.ts'
+import { catalogVersion, seasonsOf } from './seasons.ts'
+import { config } from './config.ts'
 import { packEpisodes, packFor } from './packs.ts'
 import { STARTED_AT } from './gate.ts'
+import { doneFiles } from './wanted.ts'
 
 export { candidatesFor }
 export interface Episode {
@@ -55,6 +57,20 @@ export function episodeOfFile(userId: number, torrentId: number, fileIndex: numb
  */
 /** `avoid` lists sources that did not work for this viewer; the next-best release is used instead. */
 export function buildEpisodes(seriesId: number, userId: number, avoid?: Set<number>): Episode[] {
+  if (avoid?.size) return listEpisodes(seriesId, userId, avoid)
+  // The Home screen asks for the same show up to three times (what is finished, what is being watched, what is next), and the
+  // page's other requests ask again a moment later: worked out once for as long as nothing has been written.
+  const at = `${dbStamp()} ${catalogVersion()} ${config.transcode.mode}`
+  if (at !== builtAt) { built.clear(); builtAt = at }
+  const key = `${userId} ${seriesId}`
+  let eps = built.get(key)
+  if (!eps) built.set(key, eps = listEpisodes(seriesId, userId))
+  return eps.slice()
+}
+let builtAt = ''
+const built = new Map<string, Episode[]>()
+
+function listEpisodes(seriesId: number, userId: number, avoid?: Set<number>): Episode[] {
   const seasons = seasonsOf(seriesId)
   if (!seasons) return []
   const rows = candidatesFor(seriesId).filter((r) => !avoid?.has(r.torrent_id))
@@ -87,7 +103,7 @@ export function buildEpisodes(seriesId: number, userId: number, avoid?: Set<numb
       }
       continue
     }
-    const packId = packFor(seriesId, season, avoid)
+    const packId = packFor(seriesId, season, avoid, rows)
     const pack = rows.find((r) => r.torrent_id === packId)
     if (!pack) continue
     const files = packEpisodes(pack.torrent_id)
@@ -98,11 +114,14 @@ export function buildEpisodes(seriesId: number, userId: number, avoid?: Set<numb
     // A single of this episode already on the box plays before the pack's copy, which may not be here: a season moves to its
     // pack when its singles stop covering it (one of them went dead), and the episodes already downloaded as singles then
     // opened on the pack's file -- a fresh download and the first-download screen, for an episode that was here all along.
-    // Not when the pack itself is here: its file is then the one the box has been keeping (and trimming, see packtrim.ts).
+    // When the pack is here too, its own file plays as soon as it is whole (it is the one the box keeps, and trims: see
+    // packtrim.ts); until then a whole single still does. A pack counts as here from the moment it is asked for, and every
+    // episode already downloaded as a single was then a download again until the pack had got to it.
     const held = new Map<string, Row[]>()
-    if (!pack.on_server) for (const r of rows) if (r.on_server && !r.is_pack && r.season === season && r.episode !== null) (held.get(r.label) ?? held.set(r.label, []).get(r.label)!).push(r)
+    for (const r of rows) if (r.on_server && !r.is_pack && r.season === season && r.episode !== null && (!pack.on_server || r.whole)) (held.get(r.label) ?? held.set(r.label, []).get(r.label)!).push(r)
+    const inPack = held.size && pack.on_server ? doneFiles(pack.torrent_id) : null
     for (const f of files) {
-      const single = held.size ? pickRelease(held.get(epLabel(season, f.episode)) ?? []) : undefined
+      const single = held.size && !inPack?.has(f.idx) ? pickRelease(held.get(epLabel(season, f.episode)) ?? []) : undefined
       if (single) {
         add({ season, episode: single.episode, label: single.label, isPack: false, torrentId: single.torrent_id, quality: qualityLabel(single.resolution), available: true, onServer: true, fileIndex: null })
         continue

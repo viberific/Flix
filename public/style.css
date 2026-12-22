@@ -2174,6 +2174,15 @@ html:not(.tv) .p-frame img { animation: frameDrift 26s ease-in-out infinite alte
 .p-wait .p-bar i::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%); background-size: 220% 100%; animation: barShine 2.6s ease-in-out infinite; mix-blend-mode: soft-light; }
 @keyframes barShine { from { background-position: 130% 0; } to { background-position: -130% 0; } }
 html.tv .p-wait .p-bar i::before { display: none; }
+/* The window and its light are the download screen's alone (.first). Anything else that waits under the logo -- another copy of
+   the episode being opened -- is the logo in the middle with a line under it, like any episode that is on the box. */
+.p-wait:not(.first):has(> .mark) > .p-art, .p-wait:not(.first):has(> .mark) .p-frame { display: none; }
+.p-wait:not(.first):not(.gone):has(> .mark) { grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr); }
+.p-wait:not(.first):not(.gone):has(> .mark) > .mark { grid-row: 2; align-self: center; width: 84px; height: 84px; margin: 0; }
+.p-wait:not(.first):not(.gone):has(> .mark) > .p-under { grid-row: 3; align-self: start; padding-top: 26px; grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
+.p-wait:not(.first):has(> .mark) .p-title { grid-column: 1; margin-top: 0; text-align: center; }
+.p-wait:not(.first):has(> .mark) #msg { text-align: center; }
+.p-wait:not(.first):has(> .mark) #cnc { justify-self: center; }
 /* what it is, and how long */
 .p-wait:has(> .mark) .p-title { display: block; grid-column: 1; grid-row: 3; margin-top: 18px; min-height: 28px; animation: waitIn .6s var(--ease-out) .25s backwards; }
 .p-title b { display: inline; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }

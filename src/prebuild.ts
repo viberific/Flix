@@ -24,7 +24,7 @@ import { diag } from './diag.ts'
 import { fileInfo } from './streaming.ts'
 import { existsSync } from 'node:fs'
 import { audioDirect, bestEnglishSub, buildHead, copyPictureFor, directPlay, ensureHls, evictHls, hlsBusy, hlsCacheBytes, keepHls, playingNow, probe, stopHeadRuns, subtitleCachePath, subtitleVtt, type ProbeOptions } from './transcode.ts'
-import { engineFiles } from './wanted.ts'
+import { settledFiles } from './wanted.ts'
 import { isVideo } from './btn/parse.ts'
 
 /**
@@ -74,7 +74,7 @@ export interface Candidate { torrentId: number; fileIndex: number; size: number;
  * ones somebody picked have arrived), and not the kind of file that plays as it is -- a file that needs no playlist needs
  * no copy, and one whose picture has to be re-encoded is left to the play rather than tying the box up for an hour.
  */
-export async function prebuildCandidates(filesOf: typeof engineFiles = engineFiles): Promise<Candidate[]> {
+export async function prebuildCandidates(filesOf: typeof settledFiles = settledFiles): Promise<Candidate[]> {
   // No alias is named `group`: GROUP is a keyword in SQLite, and `r.group_name AS group` is a syntax error at prepare time,
   // not a bad row -- which threw this whole query every tick for seven versions and copied nothing ahead (0.3.89-0.3.96).
   // test/prebuild-candidates.test.ts runs this statement against real rows so a keyword can never silence it again.

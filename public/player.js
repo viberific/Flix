@@ -1367,6 +1367,7 @@ export function playView(seriesId, season, label) {
       clog('fail', {}, { message: String(msg).slice(0, 300), said: friendly(msg, haveFrac >= 1).slice(0, 200), fileRetry, convertPic, tries, recoveries, coldTries, mediaError: v?.error?.code ?? null, mediaMessage: String(v?.error?.message ?? '').slice(0, 200), haveFrac: Math.round(haveFrac * 100) / 100 })
       api('/api/report', { torrentId: play?.torrentId, seriesId: +seriesId, label, kind: 'auto', message: msg }).catch(() => {})
       clearInterval(timer); clearTimeout(subT); hls?.destroy(); hls = null; ambEnd()
+      paintArt()
       $('.mark')?.remove(); introOff(true); frameTr?.(true); $('#wait')?.classList.remove('first'); restoreWait(); $('#pmean')?.remove(); clearInterval(tipT); if ($('#pwhile')) $('#pwhile').hidden = true; if ($('#psub')) $('#psub').hidden = true
       const said = friendly(msg, haveFrac >= 1)
       $('#msg').innerHTML = `<div style="max-width:34ch;line-height:1.5">${esc(said)}</div>${me?.is_admin && said.replace(/\.$/, '') !== String(msg).trim().replace(/\.$/, '') && !/^Something went wrong playing this\.( Go back and try again\.)?$/i.test(msg) ? `<div class="dim" style="font-size:12px;margin-top:8px;color:rgba(255,255,255,.55)">${esc(msg)}</div>` : ''}
@@ -1385,6 +1386,7 @@ export function playView(seriesId, season, label) {
     function switchSource(why = 'No data arrived, so another source was tried') {
       sendReport('auto', why)
       report()
+      const wasPlaying = started
       avoid.push(play.torrentId); tries++; started = false
       // The old source's intro hold must not fire on the new one: it took the wait screen down while the new file was still
       // being fetched, and left `holding` set for a picture that had never been held.
@@ -1400,7 +1402,11 @@ export function playView(seriesId, season, label) {
       // viewer to the next episode while the episode they are watching is still being fetched.
       clearInterval(cdT); upNextBox = null
       $('.p-next')?.remove()
-      restoreWait(); $('#msg').textContent = 'Finding a faster source…'
+      // Nor does how much of the old copy was here: the new one is on the box or it is a download, and the screen follows that
+      // (begin, showWaiting). The download screen stays up only if it was up, until the server has said which.
+      fetching = false; seenWhole = false; shortSeen = 0; fetchSeenAt = null; rate = 0; barAt = 0
+      if (wasPlaying) endFirstScreen()
+      restoreWait(); $('#msg').textContent = 'Finding a faster source…'; msgNow = ''
       t0 = Date.now(); begin()
     }
     // One tap used to swap the copy at once, so a stray tap reloaded the episode with no word of why. It asks now, and says
@@ -1448,11 +1454,14 @@ export function playView(seriesId, season, label) {
     /**
      * The show's own picture, shown twice from one download: sharp in the frame on the wait screen, and blurred behind
      * everything as the light that frame casts. The banner if there is one, else the poster; nothing if neither loads.
-     * Asked for once, as soon as the screen is up, so it is usually there by the time the status line is.
+     * Only for the screens that show it: a first download (asked for as soon as the server says it is one, so it is there by
+     * the time the screen is) and an error. An episode on the box never shows it, so it is not fetched or decoded for one.
      */
+    let artAsked = false
     function paintArt() {
       const frame = $('#pframe'), glow = $('#part')
-      if (!frame || !glow || frame.firstChild) return
+      if (!frame || !glow || artAsked) return
+      artAsked = true
       const im = new Image(); im.alt = ''; im.decoding = 'async'
       im.onload = () => {
         const sharp = im.cloneNode(); sharp.className = 'in'
@@ -1472,6 +1481,7 @@ export function playView(seriesId, season, label) {
     function startWhileYouWait() {
       if (wyw || !$('#pwhile') || !play) return
       wyw = true
+      paintArt()
       $('#wait').classList.add('first')
       // The facts card's place is kept from the start (style.css, .p-wait.first), so it fades in where it stands; with no facts
       // to show it is given up instead.
@@ -1489,6 +1499,14 @@ export function playView(seriesId, season, label) {
       // start, so the facts card has the width to itself rather than changing size later.
       meanP ??= api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
       meanP.then((r) => { if (alive && !started && !r?.item) $('#wait')?.classList.add('nomean') })
+    }
+    /** The download screen put away: what plays next is on the box, or not yet known not to be. */
+    function endFirstScreen() {
+      $('#wait')?.classList.remove('first', 'nofacts', 'nomean')
+      frameTr?.(true); clearInterval(tipT)
+      wyw = false; factsP = null; meanwhileAsked = false; meanP = null; meanStep = null
+      $('#pmean')?.remove()
+      for (const id of ['#pwhile', '#pnow', '#psub']) if ($(id)) $(id).hidden = true
     }
     /**
      * The first download's window: the show's trailers, then its clips (the cast and makers talking about it, looks behind
@@ -1727,6 +1745,9 @@ export function playView(seriesId, season, label) {
       barAt = Math.max(barAt, Math.min(1, frac / goal))
       const barPct = Math.round(barAt * 100)
       if (frac >= 0.999) seenWhole = true
+      // The server's word on whether the file is on the box, asked again every second: the answer given as the episode was
+      // opened may have been a guess (the engine slow to say), and this one is not.
+      if (!fetching && typeof s.onBox === 'boolean' && play) play.firstTime = !s.onBox
       // Already all on the box: what is left is the player opening it, which is the opening screen's job, not a download
       // screen with a full bar and "Ready — opening it now" over it.
       if (seenWhole && !fetching) { shortSeen = 0; return }
@@ -1862,7 +1883,6 @@ export function playView(seriesId, season, label) {
     $('#cnc').onclick = () => { clearInterval(timer); leavePlayer() }
 
     async function begin() {
-      paintArt()
       try {
         const askedAt = Date.now()
         play = await api('/api/watch', { seriesId: +seriesId, season: season === 'x' ? null : +season, label, avoid, play: true })
@@ -1870,7 +1890,9 @@ export function playView(seriesId, season, label) {
         if (!alive) return
         // An episode still to fetch: what its download screen shows (the facts, something to watch meanwhile) is asked for
         // now, so both are on it the moment it comes up rather than arriving seconds later.
-        if (play.firstTime) {
+        if (!play.firstTime) endFirstScreen()
+        else {
+          paintArt()
           factsP = api(`/api/series/${seriesId}/facts`).catch(() => null)
           meanP = api(`/api/meanwhile?not=${encodeURIComponent(seriesId)}`).catch(() => null)
         }

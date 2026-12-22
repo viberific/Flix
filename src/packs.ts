@@ -34,8 +34,8 @@ async function list(torrentId: number, season: number) {
 }
 
 /** The pack the show's pack-sourced seasons play from (the best living one for that season). */
-export function packFor(seriesId: number, season: number, avoid?: Set<number>): number | undefined {
-  return pickRelease(candidatesFor(seriesId).filter((r) => r.is_pack && r.season === season && !avoid?.has(r.torrent_id)))?.torrent_id
+export function packFor(seriesId: number, season: number, avoid?: Set<number>, rows = candidatesFor(seriesId)): number | undefined {
+  return pickRelease(rows.filter((r) => r.is_pack && r.season === season && !avoid?.has(r.torrent_id)))?.torrent_id
 }
 
 /** Make sure every pack-sourced season of this show has its episode list. A pack that can't be read keeps showing as one "Season N" entry. */

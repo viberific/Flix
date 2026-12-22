@@ -122,7 +122,7 @@ export function stderrOf(args: string[]): Promise<string | null> {
       if (bytes <= 4 << 20) chunks.push(d) // a long file prints a lot; the head of it is where the runs are
     })
     proc.on('error', () => finish(null))
-    proc.on('exit', (code) => finish(code === 0 ? Buffer.concat(chunks).toString('utf8') : null))
+    proc.on('close', (code) => finish(code === 0 ? Buffer.concat(chunks).toString('utf8') : null))
   })
 }
 

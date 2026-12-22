@@ -7,6 +7,29 @@ mkdirSync(config.dataDir, { recursive: true })
 export const db = new DatabaseSync(process.env.DB_PATH ?? join(config.dataDir, 'flix.db'))
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
 
+/**
+ * Prepared statements are kept and reused. Most of Flix asks for its statement where it uses it, so one Home screen had SQLite
+ * parse and plan the same few statements about 300 times over. Every use here runs to the end in one call (all, get, run), so
+ * one statement is never in use twice at once. The least recently used go first: a search writes its ids into the SQL.
+ */
+const STATEMENTS = 400
+const statements = new Map<string, ReturnType<typeof db.prepare>>()
+const prepare = db.prepare.bind(db)
+db.prepare = (sql: string) => {
+  let s = statements.get(sql)
+  if (s) statements.delete(sql)
+  else { s = prepare(sql); if (statements.size >= STATEMENTS) statements.delete(statements.keys().next().value!) }
+  statements.set(sql, s)
+  return s
+}
+const changes = prepare('SELECT total_changes() AS n')
+/**
+ * A number that moves whenever any row is written, by anything (this is the only connection to the database). An answer worked
+ * out from the database alone is good for as long as it stays the same, which is what lets one request, or two that come
+ * together, work something out once without anyone having to remember to say it changed.
+ */
+export const dbStamp = (): number => (changes.get() as { n: number }).n
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -120,7 +143,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS pack_files (
 );
 CREATE TABLE IF NOT EXISTS pack_listed (torrent_id INTEGER PRIMARY KEY, listed_at INTEGER NOT NULL);
 -- Watched episodes taken out of a season pack that is otherwise still on disk (packtrim.ts): the file is gone, the rest of the pack stays.
-CREATE TABLE IF NOT EXISTS pack_trimmed (torrent_id INTEGER NOT NULL, file_index INTEGER NOT NULL, trimmed_at INTEGER NOT NULL, bytes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (torrent_id, file_index));`)
+CREATE TABLE IF NOT EXISTS pack_trimmed (torrent_id INTEGER NOT NULL, file_index INTEGER NOT NULL, trimmed_at INTEGER NOT NULL, bytes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (torrent_id, file_index));
+-- Who holds, watched or is playing a download is asked by torrent, several times for each one, every minute (retention.ts);
+-- the table's own key starts with the viewer, so each of those read every row of it.
+CREATE INDEX IF NOT EXISTS interests_torrent ON interests(torrent_id, file_index);
+-- "Which release is this torrent in the engine?" (folder.ts, each sweep).
+CREATE INDEX IF NOT EXISTS releases_hash ON releases(info_hash COLLATE NOCASE);
+-- The most-wanted shows (peersByShow in server.ts), answered from the index alone rather than from every release's row.
+CREATE INDEX IF NOT EXISTS releases_wanted ON releases(series_id, leechers, seeders, fetched_at) WHERE leechers > 0 AND dead_at IS NULL;`)
 
 // What the home screen and the library rules know about each show (TMDB/TVmaze): service, premiere, popularity, spoken language, episodes per season.
 db.exec(`CREATE TABLE IF NOT EXISTS series_net (

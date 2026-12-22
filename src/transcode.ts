@@ -163,6 +163,17 @@ export async function probe(torrentId: number, fileIndex: number, opts: ProbeOpt
   // report no height (or no audio stream) and that answer was kept for ever before, which is what made a playable 4K file
   // announce itself as needing converting.
   if (hit && (hit.complete || !opts.complete)) return hit.p
+  // One read at a time for a file: warming the next episode, opening it and the background passes can all ask at once, and
+  // each used to walk the same file off the same drive.
+  const asking = `${key}:${opts.complete ? 1 : 0}`
+  let p = probing.get(asking)
+  if (!p) { p = readProbe(torrentId, fileIndex, opts).finally(() => probing.delete(asking)); probing.set(asking, p) }
+  return p
+}
+const probing = new Map<string, Promise<Probe>>()
+
+async function readProbe(torrentId: number, fileIndex: number, opts: ProbeOptions): Promise<Probe> {
+  const key = `${torrentId}:${fileIndex}`
   // The disk when the file is whole, /raw when it is not (see probeSource above): this is the one read that walks it.
   const input = probeSource(torrentId, fileIndex, opts)
   const ask = (ms: number) => execFileP('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-show_chapters', input], { timeout: ms, maxBuffer: 8 << 20 })
@@ -1214,9 +1225,13 @@ export async function fileSubtitleVtt(path: string): Promise<string> {
   let utf8 = true
   try { new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { utf8 = false }
   const r = await execFileP('ffmpeg', ['-v', 'error', ...(utf8 ? [] : ['-sub_charenc', 'CP1252']), '-i', path, '-f', 'webvtt', '-'], { timeout: 60_000, maxBuffer: 16 << 20 })
-    .catch((e) => { console.warn(`[subs] ${path}: ${String(e.stderr || e.message).slice(0, 200)}`); return { stdout: VTT_HEAD } })
-  xvtt.set(path, r.stdout || VTT_HEAD)
-  return xvtt.get(path)!
+    .catch((e) => { console.warn(`[subs] ${path}: ${String(e.stderr || e.message).slice(0, 200)}`); return null })
+  // One that could not be read is tried again on the next ask: kept, a single bad moment left CC empty until a restart.
+  if (!r) return VTT_HEAD
+  const vtt = r.stdout || VTT_HEAD
+  if (xvtt.size > 200) xvtt.delete(xvtt.keys().next().value!)
+  xvtt.set(path, vtt)
+  return vtt
 }
 
 // ---- subtitles ------------------------------------------------------------------------------------------

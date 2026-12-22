@@ -1,5 +1,6 @@
 import { db } from './db.ts'
 import { qb } from './qb.ts'
+import { isVideo } from './btn/parse.ts'
 
 /**
  * What a DOWNLOAD holds, as opposed to what the engine holds.
@@ -11,7 +12,9 @@ import { qb } from './qb.ts'
  */
 
 /** One file inside a torrent, as qBittorrent reports it. */
-export interface EngineFile { index: number; size: number; progress: number; priority: number; name: string }
+export interface EngineFile { index: number; size: number; progress: number; priority: number; name: string
+  /** The first and last piece of the torrent this file lies in: pieces are shared with the files either side of it. */
+  piece_range?: [number, number] }
 
 const TTL = 4000
 const cache = new Map<string, { at: number; files: EngineFile[] }>()
@@ -27,6 +30,7 @@ export function engineFailure(hash: string): string | null {
 /** Forget every cached engine answer and failure. For tests, and for a caller that has just changed the torrent. */
 export function forgetEngineFiles(): void {
   cache.clear()
+  settled.clear()
   failed.clear()
 }
 
@@ -46,11 +50,28 @@ export async function engineFiles(hash: string): Promise<EngineFile[]> {
     failed.set(hash, e?.message ?? 'the download engine did not answer')
     return hit?.files ?? []
   }
-  const files = raw.map((f) => ({ index: f.index, size: f.size, progress: f.progress, priority: f.priority, name: f.name }))
+  const files = raw.map((f) => ({ index: f.index, size: f.size, progress: f.progress, priority: f.priority, name: f.name, ...(f.piece_range ? { piece_range: f.piece_range } : {}) }))
   if (files.length) {
     if (cache.size > 200) cache.delete(cache.keys().next().value!)
     cache.set(hash, { at: Date.now(), files })
+    noteWholeFiles(hash, files)
   }
+  return files
+}
+
+/**
+ * The same list for a job that goes through every download again and again (prebuild.ts, each minute): a torrent whose files
+ * are all here has nothing new to say, so it is asked about every ten minutes, not every time. Never for anything a viewer
+ * is waiting on: a file that has gone since is only noticed when the job comes to use it.
+ */
+const SETTLED_MS = 10 * 60_000
+const settled = new Map<string, { at: number; files: EngineFile[] }>()
+export async function settledFiles(hash: string): Promise<EngineFile[]> {
+  const hit = settled.get(hash)
+  if (hit && Date.now() - hit.at < SETTLED_MS) return hit.files
+  settled.delete(hash)
+  const files = await engineFiles(hash)
+  if (files.length && files.every((f) => f.progress >= 1 && f.priority > 0)) settled.set(hash, { at: Date.now(), files })
   return files
 }
 
@@ -105,7 +126,10 @@ export async function wantedBytes(torrentId: number): Promise<Wanted | null> {
 db.exec(`CREATE TABLE IF NOT EXISTS file_done (torrent_id INTEGER NOT NULL, file_index INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (torrent_id, file_index));
 CREATE TRIGGER IF NOT EXISTS file_done_gone AFTER UPDATE OF state ON downloads WHEN NEW.state = 'removed'
   BEGIN DELETE FROM file_done WHERE torrent_id = NEW.torrent_id; END;`)
-const doneIns = db.prepare('INSERT OR IGNORE INTO file_done (torrent_id, file_index, at) VALUES (?, ?, ?)')
+// Never for a file trimmed out of its pack: it is deleted before the engine is told to look again, and until it has the
+// engine still says 100% about it.
+const doneIns = db.prepare(`INSERT OR IGNORE INTO file_done (torrent_id, file_index, at) SELECT ?1, ?2, ?3
+  WHERE NOT EXISTS (SELECT 1 FROM pack_trimmed WHERE torrent_id = ?1 AND file_index = ?2)`)
 const doneGet = db.prepare(`SELECT 1 FROM file_done fd JOIN downloads d ON d.torrent_id = fd.torrent_id AND d.state = 'active'
   WHERE fd.torrent_id = ? AND fd.file_index = ?`)
 /** Note that a file is all on the box (called wherever its progress is seen at 100%). */
@@ -114,15 +138,104 @@ export function markFileDone(torrentId: number, fileIndex: number) { try { doneI
 export function fileWasDone(torrentId: number, fileIndex: number): boolean { try { return !!doneGet.get(torrentId, fileIndex) } catch { return false } }
 /** A file deleted from its pack: no longer on the box. */
 export function forgetFileDone(torrentId: number, fileIndex: number) { try { db.prepare('DELETE FROM file_done WHERE torrent_id = ? AND file_index = ?').run(torrentId, fileIndex) } catch { /* fine */ } }
+/** A torrent put into the engine afresh, though it was thought to be there: nothing of it is on the box until it is seen again. */
+export function forgetTorrentDone(torrentId: number) { try { db.prepare('DELETE FROM file_done WHERE torrent_id = ?').run(torrentId) } catch { /* fine */ } }
 
-/** A single file's own progress, or null when the engine does not have the torrent. */
-export async function fileProgress(torrentId: number, fileIndex: number): Promise<number | null> {
-  const rel = db.prepare('SELECT info_hash FROM releases WHERE torrent_id = ?').get(torrentId) as { info_hash: string } | undefined
-  if (!rel) return null
-  const f = (await engineFiles(rel.info_hash)).find((x) => x.index === fileIndex)
-  if (f && f.progress >= 0.999) markFileDone(torrentId, fileIndex)
-  return f ? Math.min(1, Math.max(0, f.progress)) : null
+const heldByHash = db.prepare(`SELECT d.torrent_id AS id, r.is_pack FROM downloads d JOIN releases r ON r.torrent_id = d.torrent_id WHERE d.state = 'active' AND lower(d.info_hash) = lower(?)`)
+const doneOf = db.prepare('SELECT file_index AS i FROM file_done WHERE torrent_id = ?')
+const trimmedOf = db.prepare('SELECT file_index AS i FROM pack_trimmed WHERE torrent_id = ?')
+const indexes = (q: typeof doneOf, torrentId: number) => new Set((q.all(torrentId) as { i: number }[]).map((r) => r.i))
+
+/**
+ * Note every episode of a torrent that is all on the box, whichever file was asked about. Only the file somebody opened
+ * used to be noted, so an episode that arrived with the rest of its season and was never opened was not known to be here:
+ * the moment the engine said less than 100% about it, it was taken for a first download (see edgeShort).
+ * In a single-file release only the episode itself counts, not a sample or a subtitle that arrived before it.
+ */
+export function noteWholeFiles(hash: string, files: Pick<EngineFile, 'index' | 'name' | 'size' | 'progress'>[]): void {
+  try {
+    const d = heldByHash.get(hash) as { id: number; is_pack: number } | undefined
+    if (!d) return
+    let vids = files.filter((f) => isVideo(f.name))
+    if (!d.is_pack) vids = vids.sort((a, b) => b.size - a.size).slice(0, 1)
+    vids = vids.filter((f) => f.progress >= 0.999)
+    if (!vids.length) return
+    const known = indexes(doneOf, d.id)
+    for (const f of vids) if (!known.has(f.index)) markFileDone(d.id, f.index)
+  } catch { /* only a hint */ }
 }
+
+/**
+ * A file of a pack that is short only of the pieces it shares with an episode deleted beside it. Trimming a watched episode
+ * (packtrim.ts) deletes its file, and the engine then finds the pieces that ran across its edges broken: the episode after
+ * it, whole until then, reads 99-point-something percent and "downloading" until those few megabytes are fetched again.
+ * A pack is only ever trimmed once all of it was here, so that is an episode on the box, not a new download.
+ */
+function edgeShort(torrentId: number, f: Pick<EngineFile, 'index' | 'progress' | 'piece_range'>): boolean {
+  const n = f.piece_range ? f.piece_range[1] - f.piece_range[0] + 1 : 0
+  if (n < 20 || (1 - f.progress) > 2 / (n - 2)) return false // more missing than one piece at each end
+  const gone = indexes(trimmedOf, torrentId)
+  return gone.size > 0 && !gone.has(f.index)
+}
+
+/**
+ * Whether an episode's file is on the box, from what the engine says of it now: all here, seen all here before (the engine
+ * reports less while it re-checks a finished file), or short only of the edges a trimmed neighbour took with it. Everything
+ * that decides between the opening logo and the download screen asks this, so the two cannot disagree.
+ */
+export function fileOnBox(torrentId: number, f: Pick<EngineFile, 'index' | 'progress' | 'piece_range'>): boolean {
+  if (f.progress >= 0.999) { if (!fileWasDone(torrentId, f.index)) markFileDone(torrentId, f.index); return true }
+  if (fileWasDone(torrentId, f.index)) return true
+  if (!edgeShort(torrentId, f)) return false
+  markFileDone(torrentId, f.index)
+  return true
+}
+
+/** fileOnBox for a file by its index, or null when the engine cannot say (it has no such torrent, or did not answer). */
+export async function episodeOnBox(torrentId: number, fileIndex: number): Promise<boolean | null> {
+  if (fileWasDone(torrentId, fileIndex)) return true
+  const rel = db.prepare('SELECT info_hash FROM releases WHERE torrent_id = ?').get(torrentId) as { info_hash: string } | undefined
+  const f = rel && (await engineFiles(rel.info_hash)).find((x) => x.index === fileIndex)
+  return f ? fileOnBox(torrentId, f) : null
+}
+
+/** The episodes taken out of a pack that is on the box, or null when nothing was: for telling what a trim did to the files left. */
+export function trimmedFrom(hash: string): { torrentId: number; gone: Set<number> } | null {
+  try {
+    const d = heldByHash.get(hash) as { id: number; is_pack: number } | undefined
+    const gone = d?.is_pack ? indexes(trimmedOf, d.id) : null
+    return gone?.size ? { torrentId: d!.id, gone } : null
+  } catch { return null }
+}
+
+const packIdx = db.prepare('SELECT idx AS i FROM pack_files WHERE torrent_id = ?')
+/**
+ * A pack that episodes were trimmed from, with every other episode of it known to be here. The engine counts it as short for
+ * good, by the pieces the deleted files shared with their neighbours, and stopped as it is it never fetches them: it read
+ * "still downloading" for ever, so no more of its episodes could go and neither could the pack.
+ */
+export function trimmedPackWhole(torrentId: number): boolean {
+  try {
+    const gone = indexes(trimmedOf, torrentId)
+    if (!gone.size) return false
+    const all = indexes(packIdx, torrentId), done = indexes(doneOf, torrentId)
+    return all.size > 0 && [...all].every((i) => gone.has(i) || done.has(i))
+  } catch { return false }
+}
+
+/** Whether every episode of a torrent is already noted as seen whole (or trimmed since), so there is nothing left to note. */
+export function allNoted(torrentId: number): boolean {
+  const all = indexes(packIdx, torrentId), done = indexes(doneOf, torrentId)
+  if (!all.size) return done.size > 0
+  const gone = indexes(trimmedOf, torrentId)
+  return [...all].every((i) => done.has(i) || gone.has(i))
+}
+
+/** The files of a torrent that have been seen whole on the box. */
+export const doneFiles = (torrentId: number): Set<number> => indexes(doneOf, torrentId)
+
+/** Whether any episode of this torrent has been seen whole on the box. */
+export function anyFileDone(torrentId: number): boolean { return indexes(doneOf, torrentId).size > 0 }
 
 /** One episode's place in a pack, before its file state is filled in. */
 export interface EpisodeFile { torrentId: number; isPack: boolean; fileIndex: number | null }
@@ -150,14 +263,18 @@ export async function withFileProgress<T extends EpisodeFile & { onServer: boole
     if (!rel) { out.push({ ...e, fileProgress: null, inPack: false }); continue }
     if (!rel.is_pack) {
       const p = whole.get(rel.info_hash.toLowerCase())
-      out.push({ ...e, fileProgress: p === undefined ? 0 : p, onServer: p !== undefined && p >= 0.999, inPack: false })
+      // Seen whole before counts here as it does in the player (fileOnBox): an engine that is down, or re-checking the file,
+      // made episodes that were on the box look as if they still had to be fetched.
+      const here = (p !== undefined && p >= 0.999) || anyFileDone(e.torrentId)
+      out.push({ ...e, fileProgress: here ? 1 : p ?? 0, onServer: here, inPack: false })
       continue
     }
     if (e.fileIndex === null) { out.push({ ...e, fileProgress: null, inPack: false }); continue } // a pack that could not be listed: leave as it was
     const files = await engineFiles(rel.info_hash)
     const f = files.find((x) => x.index === e.fileIndex)
-    if (!f) { out.push({ ...e, fileProgress: files.length ? 0 : null, onServer: false, inPack: files.length > 0 }); continue }
-    out.push({ ...e, fileProgress: f.progress, onServer: f.progress >= 0.999, inPack: f.priority <= 0 && f.progress < 0.999 })
+    if (!f) { const here = !files.length && fileWasDone(e.torrentId, e.fileIndex); out.push({ ...e, fileProgress: here ? 1 : files.length ? 0 : null, onServer: here, inPack: files.length > 0 }); continue }
+    const here = fileOnBox(e.torrentId, f)
+    out.push({ ...e, fileProgress: here ? 1 : f.progress, onServer: here, inPack: f.priority <= 0 && !here })
   }
   return out
 }
