@@ -584,9 +584,12 @@ test('a television set to remove animations still shows the light round the post
   try {
     await firstTile(p)
     await p.waitForSelector('.pv-glow', { timeout: 2000 })
-    const g = await p.evaluate(() => { const el = document.querySelector('.pv-glow') as HTMLElement; return { display: getComputedStyle(el).display, spin: getComputedStyle(el.querySelector('b') as Element, '::before').animationName } })
+    const g = await p.evaluate(() => { const el = document.querySelector('.pv-glow') as HTMLElement; const b = getComputedStyle(el.querySelector('b') as Element, '::before'); return { display: getComputedStyle(el).display, spin: b.animationName, dur: b.animationDuration, runs: b.animationIterationCount } })
     assert.notEqual(g.display, 'none', 'the light is drawn')
     assert.equal(g.spin, 'pvSpin', 'and the tracer goes round')
+    // The page-wide reduced-motion blanket (.01ms, once) used to outrank this on a TV, leaving the tracer still.
+    assert.equal(g.dur, '2.4s', 'at its own pace')
+    assert.equal(g.runs, 'infinite', 'for as long as the hold lasts')
   } finally { await p.close() }
 })
 

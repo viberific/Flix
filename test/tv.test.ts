@@ -182,7 +182,9 @@ test('every episode opens on the warp logo; only an episode still to fetch swaps
   assert.match(app, /\$\('\.mark'\)\?\.remove\(\); introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\); restoreWait\(\)/, 'an error never shows under the opening')
   assert.doesNotMatch(app, /introOff\(\), 9000/, 'an episode already on the box keeps the logo however long it takes to start: no timer swaps in the download screen')
   assert.match(app, /if \(frac < 0\.999\) introOff\(\)/, 'only a file the server says is still arriving gets the download screen')
-  assert.match(css, /html\.tv \.p-intro \.pi-fx i, html\.tv \.p-intro \.pi-flash \{ mix-blend-mode: normal; \}/, 'no blending on a television')
+  // No blending anywhere (a television never had it, and over the opening's black it looks the same): one compositor pass
+  // fewer per streak while the decoder starts.
+  assert.doesNotMatch(css, /mix-blend-mode: screen/, 'no screen blending on the opening, on any device')
 })
 
 test('a remote reaches the logo: Left and Right leave a text field at the edge of its text', () => {
