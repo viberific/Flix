@@ -27,7 +27,10 @@ const { fetchTorrentFile, DeadTorrentLinkError } = await import('../src/btn/clie
 const { withSourceFallback } = await import('../src/streaming.ts')
 
 before(async () => {
-  stub = createServer((_req, res) => {
+  stub = createServer((req, res) => {
+    // A link that sends the download on elsewhere, to a page that is not there.
+    if (req.url === '/moved') { res.writeHead(302, { location: '/nowhere' }); return res.end() }
+    if (req.url === '/nowhere') { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<html>not found</html>') }
     res.writeHead(answer.status, { 'content-type': 'text/html' })
     res.end(answer.body)
   })
@@ -54,9 +57,12 @@ test('fetchTorrentFile: a link BTN no longer serves is a dead release, a refused
   // release is skipped for this play and the row is kept.
   answer = { status: 403, body: 'forbidden' }
   await assert.rejects(() => fetchTorrentFile(`http://127.0.0.1:${PORT}/x`), (e: any) => e instanceof DeadTorrentLinkError && e.permanent === false)
-  // An answer that is not a torrent at all (a login page, an error page) is a dead link too.
+  // An answer that is not a torrent at all (a login, maintenance or "invalid passkey" page, an empty body) moves the play
+  // on, but proves nothing about the release: BTN serves the same page for every link while something is wrong.
   answer = { status: 200, body: '<html><body>please sign in</body></html>' }
-  await assert.rejects(() => fetchTorrentFile(`http://127.0.0.1:${PORT}/x`), (e: any) => e instanceof DeadTorrentLinkError && e.permanent === true)
+  await assert.rejects(() => fetchTorrentFile(`http://127.0.0.1:${PORT}/x`), (e: any) => e instanceof DeadTorrentLinkError && e.permanent === false)
+  answer = { status: 200, body: '' }
+  await assert.rejects(() => fetchTorrentFile(`http://127.0.0.1:${PORT}/x`), (e: any) => e instanceof DeadTorrentLinkError && e.permanent === false)
   // A real torrent body still comes back as bytes.
   answer = { status: 200, body: 'd4:infod4:name4:teste' }
   assert.equal((await fetchTorrentFile(`http://127.0.0.1:${PORT}/x`))[0], 0x64)
@@ -127,4 +133,18 @@ test('a failure that is not about the link does not move the play', async () => 
   }), /Timed out/)
   assert.deepEqual(tried, [41], 'a slow swarm on one release is not the next release\'s problem to fix')
   assert.equal(alive(41), null)
+})
+
+test('a 404 reached through a redirect is the page it was sent to, not proof the release is gone', async () => {
+  await assert.rejects(() => fetchTorrentFile(`http://127.0.0.1:${PORT}/moved`), (e: any) => e instanceof DeadTorrentLinkError && e.permanent === false)
+})
+
+test('a release marked dead comes back when BTN lists it again', async () => {
+  const { storeTorrents } = await import('../src/catalog.ts')
+  release(51, { seriesId: 9005 })
+  db.prepare('UPDATE releases SET dead_at = ? WHERE torrent_id = 51').run(now())
+  assert.ok(alive(51))
+  storeTorrents([{ GroupName: 'Get Jiro - S01E04', GroupID: '1', TorrentID: '51', SeriesID: '9005', Series: 'Get Jiro', ReleaseName: 'x',
+    Category: 'Episode', Codec: 'H.264', Container: 'MKV', Source: 'WEB-DL', Resolution: '1080p', Origin: 'P2P', Size: '1', Time: '1', InfoHash: 'cd'.repeat(20) }])
+  assert.equal(alive(51), null, 'BTN lists it, so it is alive')
 })
