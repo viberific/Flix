@@ -133,3 +133,21 @@ test('an episode is compared with its neighbours first: the one before, then the
   assert.deepEqual(nearestFirst(4, [{ episode: 3, same: 0 }, { episode: 5, same: 0 }, { episode: 3, same: 1 }]).map((e) => [e.episode, e.same]), [[3, 1], [3, 0], [5, 0]],
     'the one before first, and the same release first among copies of it')
 })
+
+// B98: a print that could not be read this time (a timeout on a busy box, a file not there) is not "no sound" for good.
+test('a fingerprint that failed is not kept as no sound; a file that really has none is', { skip: hasPrint ? false : 'needs an ffmpeg with chromaprint' }, async () => {
+  const { storedPrint, printOf } = await import('../src/segments.ts')
+  const { db } = await import('../src/db.ts')
+  const row = (t: number) => db.prepare('SELECT data FROM audio_print WHERE torrent_id = ? AND part = ?').get(t, 'head') as { data: unknown } | undefined
+  assert.equal(await printOf(join(tmp, 'not-there.mkv'), 0, 30), undefined)
+  assert.equal(await storedPrint(31, 0, 'head', join(tmp, 'not-there.mkv'), 600), undefined)
+  assert.equal(row(31), undefined, 'nothing kept: the next pass asks again')
+  const silent = join(tmp, 'picture-only.mkv')
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=5:size=160x90:rate=5', '-c:v', 'mpeg4', '-y', silent])
+  assert.equal(await storedPrint(32, 0, 'head', silent, 5), null)
+  assert.ok(row(32) && row(32)!.data === null, 'a file with no sound track is kept as such')
+  // A comparison whose own print could not be read saves nothing, so it does not use up one of its three goes.
+  await measureSegments({ t: 33, f: 0, source: join(tmp, 'gone.mkv'), duration: 600 }, [])
+  assert.equal(segmentsNeedWork(33, 0), true)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM segment_marker WHERE torrent_id = 33').get()!.n, 0)
+})

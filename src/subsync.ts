@@ -188,10 +188,18 @@ export function speechFrom(silence: Run[], duration: number): Run[] {
 export async function speechRuns(file: string, durationSec: number): Promise<Run[] | null> {
   if (!existsSync(file) || !Number.isFinite(durationSec) || durationSec < 60) return null
   const err = await stderrOf(['-hide_banner', '-nostdin', '-loglevel', 'info', '-threads', '1', '-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '8000',
-    '-af', 'silencedetect=noise=-30dB:d=0.25', '-threads', '1', '-f', 'null', '-'])
+    '-af', 'silencedetect=noise=-30dB:d=0.25', '-threads', '1', '-f', 'null', '-'], speechTimeoutMs(durationSec))
   if (err == null) return null
   return speechFrom(parseSilencedetect(err, durationSec), durationSec)
 }
+
+/**
+ * How long the whole-file read may take. This is a read of every byte of the file (the demuxer walks the picture to get at
+ * the sound), and a flat six minutes was too short for a film on a busy USB drive: it timed out, and an hour later the same
+ * read began again and timed out again, for ever (I53). Six minutes, or 0.12 s per second of runtime when that is longer
+ * (about fourteen minutes for a two-hour film).
+ */
+export const speechTimeoutMs = (durationSec: number) => Math.max(6 * 60_000, Math.round(durationSec * 120))
 
 export interface Estimate { offsetMs: number; confidence: number; peak: number; rival: number; scored: number }
 
@@ -407,6 +415,17 @@ export function shiftFor(t: number, f: number, key: string): Shift {
 const running = new Set<string>()
 const failedAt = new Map<string, number>()
 const RETRY_MS = 60 * 60_000
+/** After this many failed reads of the same subtitle's file, it is not read again until a restart (I53). */
+const GIVE_UP = 2
+const failures = new Map<string, number>()
+/** A read that failed: counted, and the wait starts. Exported for its test. */
+export function noteSyncFailed(id: string) {
+  failedAt.set(id, Date.now())
+  failures.set(id, (failures.get(id) ?? 0) + 1)
+  if (failures.size > 2000) failures.delete(failures.keys().next().value!)
+}
+/** Whether a measurement may start for this subtitle now: not too soon after a failure, and not after giving up on it. */
+export const syncMayStart = (id: string, at = Date.now()) => (failures.get(id) ?? 0) < GIVE_UP && at - (failedAt.get(id) ?? 0) >= RETRY_MS
 
 /**
  * Measure a subtitle against the sound in the background and remember the answer. Returns at once; the request that asked
@@ -419,16 +438,16 @@ const RETRY_MS = 60 * 60_000
  */
 export function startSync(t: number, f: number, key: string, source: string, durationSec: number, vtt: string): void {
   const id = `${t}:${f}:${key}`
-  if (running.size || Date.now() - (failedAt.get(id) ?? 0) < RETRY_MS) return
+  if (running.size || !syncMayStart(id)) return
   if (!needsMeasure(syncRow(t, f, key))) return
   const cues = cueStarts(vtt)
   if (!cues.length) return // nothing to line up (an empty read, or a track with no text): not worth a decode
   running.add(id)
   void speechRuns(source, durationSec)
     .then((runs) => {
-      if (!runs?.length) { failedAt.set(id, Date.now()); return }
+      if (!runs?.length) { noteSyncFailed(id); return }
       saveSync(t, f, key, fitSync(cues, runs, durationSec))
     })
-    .catch(() => { failedAt.set(id, Date.now()) })
+    .catch(() => { noteSyncFailed(id) })
     .finally(() => running.delete(id))
 }

@@ -36,8 +36,10 @@ tmpdir=$(mktemp -d)
 output=$tmpdir/qsv-check.mkv
 trap 'rm -rf "$tmpdir"' EXIT
 
+# The device is NAMED hw (qsv=hw), so -filter_hw_device can find it; the second hw is the implementation to open. The old
+# "qsv:hw,..." named nothing, and the check failed on a working Quick Sync (B99). encode.ts opens it the same way.
 ffmpeg -hide_banner -loglevel error -nostdin \
-  -init_hw_device "qsv:hw,child_device=$DEVICE" -filter_hw_device hw \
+  -init_hw_device "qsv=hw:hw,child_device=$DEVICE" -filter_hw_device hw \
   -f lavfi -i 'testsrc2=size=640x360:rate=24' -frames:v 48 \
   -vf 'format=nv12,hwupload' -c:v h264_qsv -y "$output"
 codec=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name \

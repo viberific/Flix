@@ -1,12 +1,12 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
-import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs'
+import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync, statSync, openSync, readSync, closeSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { config } from './config.ts'
 import { hitch, diag, errInfo, redact } from './diag.ts'
 import { inside } from './folder.ts'
-import { videoEncode, notePace, demoteHardware, type EncodeTarget } from './encode.ts'
+import { videoEncode, notePace, hardwareFailedOn, type EncodeTarget } from './encode.ts'
 
 const execFileP = promisify(execFile)
 export const rawUrl = (t: number, f: number) => `http://127.0.0.1:${config.port}/api/stream/${t}/${f}/raw?k=${config.internalKey}`
@@ -232,20 +232,50 @@ async function readProbe(torrentId: number, fileIndex: number, opts: ProbeOption
 }
 
 /** One ffmpeg started at segment `from`; `stopAt` is the first segment that was already on disk then (it ends there on its own). */
-interface Run { proc: ChildProcess; from: number; stopAt: number; exited: boolean }
+interface Run {
+  proc: ChildProcess; from: number; stopAt: number; exited: boolean
+  /** How ffmpeg ended, and the last of what it said: a run stopped on purpose (a signal) is no failure (B94). */
+  code?: number | null; signal?: NodeJS.Signals | null; said: string
+  /** Started below the play on screen (niced, one decode thread): a job that is raised restarts it (B38, B42). */
+  low: boolean
+  /** The furthest piece a player has asked this run for, and when it last did: a run far ahead of what is asked is paused
+      (I16), and one a waiting request depends on is never killed to start another (B8). */
+  askedTo: number; usedAt: number
+  /** Where the look for this run's finished pieces has got, so a poll reads what is new and no more (I52). */
+  scan: number
+}
 /**
  * A copy that is served as a complete playlist from the first request, with ffmpeg started wherever the viewer actually is.
  * `bounds` holds where each piece starts, plus the end: SEG apart for a converted picture (its keyframes are forced
  * there), and on the file's own keyframes for a copied one, because a copied picture can only be cut on a keyframe.
  */
 interface Vod {
-  count: number; bounds: number[]; copy?: boolean; start: (from: number, stopAt: number) => string[]; run: Run | null; done: Set<number>
+  count: number; bounds: number[]; copy?: boolean; start: (from: number, stopAt: number) => string[]
+  /** The ffmpeg runs of this job. Usually one; two screens at different places in the same file get one each (B8). */
+  runs: Run[]
+  done: Set<number>
+  /** The pieces requests are waiting for right now, one entry per request. */
+  waiting: Map<symbol, number>
+  /** How much of each segment list (a copied run's CSV) has been read already (I52). */
+  read: Map<string, number>
   /** Rebuild the encoder flags on the CPU after a hardware encode failed on this file, once. */
-  rebuild?: () => Promise<void>
+  rebuild?: (why: string) => Promise<void>
   retried?: boolean
+  /** How long a run that finished on its own took for how much video: a converted cut of a whole file only (B45). */
+  pace?: (tookMs: number, videoMs: number) => void
 }
 interface Job {
   proc: ChildProcess | null; dir: string; idle: NodeJS.Timeout; torrentId: number; ready: Promise<void>; vod?: Vod; touched: number; low?: boolean
+  /** The key this job is filed under, so a timer can check it is still this job's before it stops anything (B39). */
+  key: string
+  /** Made ahead of the play (prebuild): one decode thread and the idle disk class, until a play joins it (B38). */
+  background?: boolean
+  /** Below the play on screen only because the box was over its job cap when it started: lifted once it is not (B42). */
+  capLow?: boolean
+  /** A play has joined a job a prebuild is still setting up: its keyframe wait is cut to the play's 20 s from here (B38). */
+  joined?: () => void
+  /** stopJob was called on purpose: an ffmpeg that ends now is not a failure (B40). */
+  stopping?: boolean
   /** Which file, and which rendition of it, this job is: what keepHls needs to mark the folder kept once the job stops. */
   fileIndex: number; audio: number; hdr: boolean; encode: boolean; maxH: number
   /** This job holds one of the box's encode slots. A copied picture does not: see planCap. */
@@ -263,6 +293,18 @@ interface Job {
 }
 const jobs = new Map<string, Job>()
 const hlsRoot = () => join(config.dataDir, 'hls')
+
+/**
+ * Stop this job after `ms`, unless its key belongs to another job by then. A timer armed for a job that had since been
+ * replaced fired about twelve hours later, killed the conversion holding the key at that moment and deleted its folder
+ * under the player (B39): every idle timer goes through here, so a timer only ever stops the job it was armed for.
+ */
+function armIdle(j: Job, ms: number) {
+  clearTimeout(j.idle)
+  j.idle = setTimeout(() => { if (jobs.get(j.key) === j) stopJob(j.key) }, ms).unref()
+}
+/** The runs of a job still going. */
+const liveRuns = (v: Vod) => v.runs.filter((r) => !r.exited && r.proc.exitCode === null && r.proc.signalCode === null)
 
 /**
  * ffmpeg at a lower priority than everything else, for the copies made ahead of time (prebuild.ts). A copy built while
@@ -414,15 +456,19 @@ export function beginPlayback(torrentId: number, fileIndex?: number): number {
   notePlaying(torrentId, fileIndex)
   const now = Date.now()
   const stopped: string[] = []
+  // The file on screen is kept, not the whole torrent: a season pack is one torrent, and the head cut of ANOTHER episode of it
+  // is background work like any other (B100).
+  const mine = fileIndex === undefined ? `${torrentId}:` : `${torrentId}:${fileIndex}:`
   for (const [key, j] of [...jobs]) {
-    if (key.startsWith(`${torrentId}:`)) continue
+    if (key.startsWith(mine)) continue
     // A second screen is not background: a job a player is reading (played, or touched within ACTIVE_MS) is left alone, so
-    // one person pressing play never stops the episode somebody else is watching.
-    if (j.played || now - j.touched < ACTIVE_MS) continue
-    const run = j.vod?.run
-    const live = (!!run && !run.exited && run.proc.exitCode === null) || (!!j.proc && j.proc.exitCode === null)
+    // one person pressing play never stops the episode somebody else is watching. Work made in the background (a head cut)
+    // is touched only when it is made, which is no sign of a player: it stands down whenever it was started.
+    if (j.played || (!j.background && now - j.touched < ACTIVE_MS)) continue
+    const runs = j.vod ? liveRuns(j.vod) : []
+    const live = runs.length > 0 || (!!j.proc && j.proc.exitCode === null)
     if (!live) continue
-    run?.proc.kill('SIGKILL')
+    for (const r of runs) r.proc.kill('SIGKILL')
     if (j.proc) j.proc.kill('SIGKILL')
     j.head = false
     stopped.push(key)
@@ -494,27 +540,46 @@ function enforceJobCap(startKey: string, startingEnc: boolean): boolean {
   return plan.low
 }
 
-function stopJob(key: string) {
+/** Stop a job. `drop` deletes its pieces even where the job would keep them for a re-watch (the cache guard, a torrent gone). */
+function stopJob(key: string, drop = false) {
   const j = jobs.get(key)
   if (!j) return
   clearTimeout(j.idle)
+  j.stopping = true
+  // Out of the map BEFORE keepHls is asked below. keepHls looks the job up by its key: while the dying job was still filed
+  // there it armed a new twelve-hour timer on it, and that timer later stopped whatever job held the key by then (B39).
+  jobs.delete(key)
   j.proc?.kill('SIGKILL')
-  j.vod?.run?.proc.kill('SIGKILL')
+  if (j.vod) for (const r of j.vod.runs) if (!r.exited) r.proc.kill('SIGKILL')
   // The pieces already cut stay on disk for a while (see releaseHls): deleting them here made every re-watch a rebuild
   // from zero, and the cache guard trims them by age and size like any other folder once they are no longer needed.
-  if (j.keepMs) {
+  if (j.keepMs && !drop) {
     keepHls(j.torrentId, j.fileIndex, j.keepMs, j.audio, j.hdr, j.encode, j.maxH)
-    jobs.delete(key)
     return
   }
   rmSync(j.dir, { recursive: true, force: true })
-  jobs.delete(key)
 }
-export function stopJobsFor(torrentId: number) {
-  for (const k of [...jobs.keys()]) if (k.startsWith(`${torrentId}:`)) stopJob(k)
-  forgetKeyframes(torrentId)
-  for (const k of [...vttCache.keys()]) if (k.startsWith(`${torrentId}:`)) vttCache.delete(k)
-  if (existsSync(hlsRoot())) for (const d of readdirSync(hlsRoot())) if (d.startsWith(`${torrentId}-`)) rmSync(join(hlsRoot(), d), { recursive: true, force: true })
+
+/** The torrent and file a cache file belongs to (`12-3`, `12-3-a1-x`, `12-3.json`, `12-3-0.vtt`), or null. */
+const fileOf = (name: string) => { const m = /^(\d+)-(\d+)(?:[-.]|$)/.exec(name); return m ? { t: Number(m[1]), f: Number(m[2]) } : null }
+
+/**
+ * Everything kept for a torrent's files: their conversions and folders, keyframe lists, subtitles read out of them and what
+ * their probes said. `files` names the files that are going, when it is not the whole torrent: trimming a pack's watched
+ * episodes used to stop and delete the conversion of every episode in it, including the one on screen (B43).
+ */
+export function stopJobsFor(torrentId: number, files?: number[]) {
+  const ours = (t: number, f: number) => t === torrentId && (!files || files.includes(f))
+  for (const [k, j] of [...jobs]) if (ours(j.torrentId, j.fileIndex)) stopJob(k, true)
+  forgetKeyframes(torrentId, files)
+  for (const k of [...vttCache.keys()]) { const [t, f] = k.split(':').map(Number); if (ours(t, f)) vttCache.delete(k) }
+  for (const [k, fl] of [...followers]) { const [t, f] = k.split(':').map(Number); if (ours(t, f)) { fl.stop(); followers.delete(k) } }
+  // What the probes said and the subtitles read out are of no use once the file is gone, and nothing else removes them (I55).
+  for (const k of [...probes.keys()]) { const [t, f] = k.split(':').map(Number); if (ours(t, f)) probes.delete(k) }
+  for (const [root, dirs] of [[hlsRoot(), true], [subsCacheDir(), false]] as const) {
+    if (!existsSync(root)) continue
+    for (const d of readdirSync(root)) { const o = fileOf(d); if (o && ours(o.t, o.f)) rmSync(join(root, d), { recursive: dirs, force: true }) }
+  }
 }
 export function cleanHlsCache() { rmSync(hlsRoot(), { recursive: true, force: true }) }
 
@@ -558,8 +623,10 @@ export function evictHls(maxBytes: number, keep: string[] = []): { removed: stri
   let freed = 0
   for (const x of removable) {
     if (left <= maxBytes) break
-    if (x.key) stopJob(x.key)
-    else rmSync(join(hlsRoot(), x.dir), { recursive: true, force: true })
+    // Removed, not handed to the keep: a job stopped with keepMs keeps its folder, and the guard was counting that folder
+    // as freed while every byte of it was still on the disk (B39).
+    if (x.key) stopJob(x.key, true)
+    rmSync(join(hlsRoot(), x.dir), { recursive: true, force: true })
     left -= x.bytes; freed += x.bytes; removed.push(x.dir)
   }
   return { removed, freed, left }
@@ -581,9 +648,8 @@ export function keepHls(torrentId: number, fileIndex: number, ms: number, audio 
     if (existsSync(jobDir(torrentId, fileIndex, audio, hdr, encode, maxH))) watched.set(`${torrentId}-${fileIndex}`, Date.now())
     return false
   }
-  clearTimeout(j.idle)
   j.keepMs = ms
-  j.idle = setTimeout(() => stopJob(key), ms).unref()
+  armIdle(j, ms)
   return true
 }
 
@@ -617,46 +683,146 @@ export function hdrCopyOk(p: Probe, clientSaysHdr: boolean) {
 }
 
 const AHEAD = 2 // a request this many segments past where ffmpeg is working waits for it; further away, ffmpeg is started there instead
+/**
+ * How far a run may get past the furthest piece a player has asked it for before it is paused (I16): about two minutes of
+ * pieces, more than the player's own 90 s buffer asks ahead. A conversion used to run on to the end of the episode whatever
+ * the viewer did -- a whole core, or the GPU, for an episode watched for five minutes. A paused run is started again by the
+ * next piece asked for that is not there, exactly as a seek is.
+ */
+const LEAD = 30
+/** A run a player read this recently is somebody's, and is not killed to start a run for somebody else (B8). */
+const RUN_HOLD_MS = 10_000
+/** At most this many ffmpeg runs for one job: two screens on the same file at different places get one each (B8). */
+const MAX_RUNS = 2
 const segPath = (j: Job, n: number) => join(j.dir, `seg${String(n).padStart(5, '0')}.ts`)
 
 /**
- * A converted segment is written under a temporary name and renamed when whole, so a name that exists can be served. A
- * copied one comes from ffmpeg's segment muxer, which has no temporary names: it is whole once its run's list names it.
+ * Everything already in the folder, read in full: when a run is started and when one ends. A converted segment is written
+ * under a temporary name and renamed when whole, so a name that exists can be served. A copied one comes from ffmpeg's
+ * segment muxer, which has no temporary names: it is whole once its run's list names it.
  */
 function scanDone(j: Job) {
   const v = j.vod!
   for (const f of readdirSync(j.dir)) {
     const m = /^seg(\d{5})\.ts$/.exec(f)
     if (m && !v.copy) v.done.add(Number(m[1]))
-    if (v.copy && /^list\d+\.csv$/.test(f)) {
-      for (const line of readFileSync(join(j.dir, f), 'utf8').split('\n')) { const s = /^seg(\d{5})\.ts,/.exec(line); if (s) v.done.add(Number(s[1])) }
-    }
+    if (v.copy && /^list\d+\.csv$/.test(f)) readList(j, f)
+  }
+}
+
+/** The lines a copied run's segment list has gained since the last look, and only those (I52). */
+function readList(j: Job, name: string) {
+  const v = j.vod!
+  const path = join(j.dir, name)
+  let size: number
+  try { size = statSync(path).size } catch { return }
+  let at = v.read.get(name) ?? 0
+  if (size < at) at = 0 // written again from the start by a later run
+  if (size === at) return
+  const buf = Buffer.alloc(size - at)
+  const fd = openSync(path, 'r')
+  try { readSync(fd, buf, 0, buf.length, at) } finally { closeSync(fd) }
+  const text = buf.toString('latin1')
+  const end = text.lastIndexOf('\n')
+  if (end < 0) return // half a line: read it when it is whole
+  for (const line of text.slice(0, end).split('\n')) { const s = /^seg(\d{5})\.ts,/.exec(line); if (s) v.done.add(Number(s[1])) }
+  v.read.set(name, at + end + 1)
+}
+
+/**
+ * What the runs going now have finished since the last look. A waiting request asks this every 60 ms, and it used to list
+ * the folder and read every segment list each time: about sixteen directory listings a second per waiting request (I52).
+ * Now it is one small read of a list that grew, or one stat of the piece a converting run is on.
+ */
+function refresh(j: Job) {
+  const v = j.vod!
+  for (const r of v.runs) {
+    if (v.copy) readList(j, `list${r.from}.csv`)
+    else while (r.scan < Math.min(r.stopAt, v.count) && (v.done.has(r.scan) || existsSync(segPath(j, r.scan)))) v.done.add(r.scan++)
   }
 }
 
 function vodNext(v: Vod, r: Run) { let n = r.from; while (v.done.has(n)) n++; return n }
+const isLive = (r: Run) => !r.exited && r.proc.exitCode === null && r.proc.signalCode === null
+/** Whether this run will make piece `n` soon enough that a request for it should wait for the run rather than start another. */
+const covers = (v: Vod, r: Run, n: number) => isLive(r) && n >= r.from && n < r.stopAt && n <= vodNext(v, r) + AHEAD
 
-/** `limit` ends the run before that piece even when nothing is there yet: a head cut ahead of the play stops at its last piece. */
-function startRun(j: Job, n: number, limit = Infinity) {
+/** Start one ffmpeg for pieces [n, stopAt). Every run of a job goes through here. */
+function launch(j: Job, n: number, stopAt: number, askedTo: number): Run {
+  const v = j.vod!
+  const end = stopAt >= v.count ? Infinity : stopAt
+  if (v.copy) v.read.delete(`list${n}.csv`) // the run writes its list from the start
+  const low = !!j.low
+  const started = Date.now()
+  const proc = spawnFf(v.start(n, end), low)
+  const run: Run = { proc, from: n, stopAt: end, exited: false, said: '', low, askedTo, usedAt: Date.now(), scan: n }
+  proc.stderr?.on('data', (d: Buffer) => { run.said = (run.said + String(d)).slice(-1500) })
+  proc.on('error', () => { run.exited = true; v.runs = v.runs.filter((r) => r !== run) })
+  proc.on('exit', (code, signal) => {
+    run.exited = true; run.code = code; run.signal = signal
+    v.runs = v.runs.filter((r) => r !== run)
+    try { scanDone(j) } catch { /* folder already removed */ }
+    // Real timings, so a profile that cannot keep up shows up in the log instead of being felt as a hitch. Only a run that
+    // went the way a play's runs go counts (B45): finished on its own, at full priority, from a whole file. A run that was
+    // stopped, niced, or waited on a download says nothing about how fast the encoder is.
+    if (code === 0 && !signal && !low) v.pace?.(Date.now() - started, (v.bounds[Math.min(stopAt, v.count)] - v.bounds[n]) * 1000)
+  })
+  v.runs.push(run)
+  ensureTicker()
+  return run
+}
+
+/**
+ * Start a run at piece `n`, for the request `me` (none for a head cut). `limit` ends the run before that piece even when
+ * nothing is there yet: a head cut ahead of the play stops at its last piece.
+ *
+ * Two screens on the same converted episode share this job, and each asks for its own place in it. This used to kill the
+ * one run there was and start it again at the other screen's piece, every 60 ms each way, so neither screen ever got a piece
+ * and both gave up after two minutes (B8). Now a run that another waiting request depends on, or that a player read within
+ * RUN_HOLD_MS, is left running and the new one is started beside it; the runs' ranges never overlap, so two ffmpeg never
+ * write the same piece. Only a run nobody is reading -- the place a single viewer has just seeked away from -- is stopped.
+ */
+function startRun(j: Job, n: number, limit = Infinity, me?: symbol): Run | null {
   const v = j.vod!
   // Background work does not start while somebody is watching (see beginPlayback): the box has four cores, and the one the
   // player needs is the one a copy cut for another episode is using.
-  if (!backgroundRunAllowed(j)) return
-  v.run?.proc.kill('SIGKILL')
+  if (!backgroundRunAllowed(j)) return null
+  if (j.capLow) liftCap(j)
   scanDone(j)
+  const now = Date.now()
+  const others = [...v.waiting].filter(([k, m]) => k !== me && !v.done.has(m)).map(([, m]) => m)
+  const waitedOn = (r: Run) => others.some((m) => covers(v, r, m))
+  const held = (r: Run) => waitedOn(r) || now - r.usedAt < RUN_HOLD_MS
+  let live = liveRuns(v)
+  for (const r of live) if (!held(r)) r.proc.kill('SIGKILL')
+  live = live.filter(held)
+  if (live.length >= MAX_RUNS) {
+    // The run read least lately that no request is waiting on makes way. When every one has a request waiting on it, this
+    // request waits its turn instead of taking a run away from somebody who is waiting too.
+    const spare = live.filter((r) => !waitedOn(r)).sort((a, b) => a.usedAt - b.usedAt)[0]
+    if (!spare) return null
+    spare.proc.kill('SIGKILL')
+    live = live.filter((r) => r !== spare)
+  }
+  // Stop where the next piece already exists, or where another run begins, instead of making it again.
+  const fence = Math.min(limit, ...live.map((r) => r.from).filter((f) => f > n))
   let stopAt = n + 1
-  while (stopAt < v.count && stopAt < limit && !v.done.has(stopAt)) stopAt++ // stop where the next piece already exists instead of encoding it again
-  const started = Date.now()
-  const proc = spawnFf(v.start(n, stopAt >= v.count ? Infinity : stopAt), !!j.low)
-  const run: Run = { proc, from: n, stopAt: stopAt >= v.count ? Infinity : stopAt, exited: false }
-  proc.on('exit', () => {
-    run.exited = true
-    try { scanDone(j) } catch { /* folder already removed */ }
-    // Real timings, so a profile that cannot keep up shows up in the log instead of being felt as a hitch.
-    if (!v.copy) notePace('segment', Date.now() - started, (v.bounds[Math.min(stopAt, v.count)] - v.bounds[n]) * 1000)
-  })
-  v.run = run
+  while (stopAt < v.count && stopAt < fence && !v.done.has(stopAt)) stopAt++
+  // A run below this one that would carry on into it must not: a copied piece is written straight into its final name, so
+  // two runs reaching the same piece would write over each other. When a request is waiting on that run (another screen),
+  // it is started again to stop where this one begins; when none is, it is the place this viewer has just seeked away
+  // from, and it simply stops.
+  for (const r of live) {
+    if (!(r.from < n && r.stopAt > n)) continue
+    r.proc.kill('SIGKILL')
+    const at = vodNext(v, r)
+    if (waitedOn(r) && at < n) launch(j, at, n, r.askedTo).usedAt = r.usedAt
+  }
+  return launch(j, n, stopAt, Number.isFinite(limit) ? limit - 1 : n)
 }
+
+/** A hardware encode's failure, as ffmpeg words it. A run that ended for any other reason is not the GPU's fault (B94). */
+const HW_FAULT = /qsv|vaapi|\bmfx|libva|hwupload|hw_?device|hw ?frames?|hwaccel|device creation|opening encoder|initializing output stream/i
 
 /**
  * The path of segment `file`, encoding it first if it is not there yet. ffmpeg runs from the segment the viewer asked for
@@ -665,9 +831,10 @@ function startRun(j: Job, n: number, limit = Infinity) {
  */
 export async function vodSegment(torrentId: number, fileIndex: number, file: string, signal: AbortSignal, audio = 0, hdr = false, encode = false, maxH = 0): Promise<string | null | undefined> {
   const j = jobs.get(jobKey(torrentId, fileIndex, audio, hdr, encode, maxH))
-  // A player is on this job: the cap and the prebuild both read `touched`. A head cut ahead of the play was background
-  // work and runs at full priority from here; any other job keeps the priority planCap gave it (a second screen stays niced).
-  if (j) { j.touched = Date.now(); if (j.head && !j.played) j.low = false; j.played = true }
+  // A player is on this job: the cap and the prebuild both read `touched`. A job made in the background (a plan or a head
+  // cut ahead of the play) is the play's from here, at the play's priority; any other job keeps the priority planCap gave
+  // it (a second screen stays niced).
+  if (j) { j.touched = Date.now(); joinPlay(j); j.played = true }
   const v = j?.vod
   if (!j || !v) return undefined
   const m = /^seg(\d{5})\.ts$/.exec(file)
@@ -675,43 +842,105 @@ export async function vodSegment(torrentId: number, fileIndex: number, file: str
   if (n < 0 || n >= v.count) return null
   if (j.openedAt && j.firstAsk === undefined) j.firstAsk = n
   const deadline = Date.now() + 120_000
-  let startedFor = -1
   const asked = Date.now()
-  for (;;) {
-    if (signal.aborted) throw new Error('aborted')
-    scanDone(j)
-    if (v.done.has(n)) {
-      // A segment the encoder was not ready with is a hitch on screen: the player had nothing to play for that wait. Recorded
-      // with the job it came from, so a slow CPU (every segment late) looks nothing like one late seek.
-      const waited = Date.now() - asked
-      if (waited > 600) {
-        // How late the box itself was. The player asks for this before it blames the line (see hlsLateness): on 2026-11-04
-        // the line was gigabit, the file local, and every step down the ladder started another encoder.
-        j.late = waited; j.lateAt = Date.now()
-        hitch('hls', 'player waited for a segment', { torrent: torrentId, file: fileIndex, seg: n, waitedMs: waited, made: v.done.size, of: v.count })
+  const me = Symbol('request')
+  /** The run this request started, if it had to start one: how that run ends says whether the piece failed. */
+  let mine: Run | null = null
+  v.waiting.set(me, n)
+  try {
+    for (;;) {
+      // The job was stopped under this request (the torrent removed, the rendition dropped): no run is started for it.
+      if (jobs.get(j.key) !== j) throw new Error('the conversion was stopped')
+      if (signal.aborted) {
+        // The player went elsewhere (a seek): what it was waiting on is nobody's any more, unless another request is on it.
+        for (const r of v.runs) if (covers(v, r, n) && ![...v.waiting].some(([k, o]) => k !== me && covers(v, r, o))) r.usedAt = 0
+        throw new Error('aborted')
       }
-      return segPath(j, n)
-    }
-    const r = v.run
-    if (!(r && !r.exited && n >= r.from && n < r.stopAt && n <= vodNext(v, r) + AHEAD)) {
-      if (startedFor === n && r?.exited) {
-        // A hardware encode that passed its probe can still stumble on one file. Demote to the CPU and rebuild the
-        // flags once instead of failing the play: hardware here is for speed, never a permission to break a stream.
-        if (v.rebuild && !v.retried) { v.retried = true; await v.rebuild(); startRun(j, n); startedFor = n; continue }
-        diag('hls', 'gave up on a segment: ffmpeg stopped before it was made', { torrent: torrentId, file: fileIndex, seg: n, made: v.done.size, of: v.count, copy: !!v.copy, encode, maxH, retried: !!v.retried, waitedMs: Date.now() - asked }, 'error')
-        throw new Error('ffmpeg failed')
+      refresh(j)
+      // Whichever run makes this piece, it is being read: it is held for this player, and not paused while it is ahead.
+      for (const r of v.runs) if (n >= r.from && n < r.stopAt) { r.askedTo = Math.max(r.askedTo, n); r.usedAt = Date.now() }
+      if (v.done.has(n)) {
+        // A segment the encoder was not ready with is a hitch on screen: the player had nothing to play for that wait. Recorded
+        // with the job it came from, so a slow CPU (every segment late) looks nothing like one late seek.
+        const waited = Date.now() - asked
+        if (waited > 600) {
+          // How late the box itself was. The player asks for this before it blames the line (see hlsLateness): on 2026-11-04
+          // the line was gigabit, the file local, and every step down the ladder started another encoder.
+          j.late = waited; j.lateAt = Date.now()
+          hitch('hls', 'player waited for a segment', { torrent: torrentId, file: fileIndex, seg: n, waitedMs: waited, made: v.done.size, of: v.count })
+        }
+        return segPath(j, n)
       }
-      startRun(j, n); startedFor = n
+      if (!v.runs.some((r) => covers(v, r, n))) {
+        if (mine && !mine.exited) { await sleep(60); continue } // it has ended, and how it ended is a moment away
+        if (mine && !mine.signal) {
+          // A hardware encode that passed its probe can still stumble on one file. That file is rebuilt on the CPU once
+          // instead of failing the play -- but only when ffmpeg ended on its own with an error that names the hardware. A run
+          // that was stopped on purpose, or whose input gave up, is no reason to take the GPU away (B94).
+          const said = mine.said
+          if (v.rebuild && !v.retried && mine.code !== 0 && HW_FAULT.test(said)) { v.retried = true; await v.rebuild(said); mine = startRun(j, n, Infinity, me); continue }
+          diag('hls', 'gave up on a segment: ffmpeg stopped before it was made', { torrent: torrentId, file: fileIndex, seg: n, made: v.done.size, of: v.count, copy: !!v.copy, encode, maxH, retried: !!v.retried, code: mine.code ?? null, waitedMs: Date.now() - asked }, 'error')
+          throw new Error('ffmpeg failed')
+        }
+        mine = startRun(j, n, Infinity, me) ?? mine
+      }
+      if (Date.now() > deadline) {
+        diag('hls', 'gave up on a segment after two minutes', { torrent: torrentId, file: fileIndex, seg: n, made: v.done.size, of: v.count, copy: !!v.copy, encode, maxH, running: liveRuns(v).length, runFrom: liveRuns(v)[0]?.from ?? null }, 'error')
+        throw new Error('Timed out starting transcode')
+      }
+      await sleep(60)
     }
-    if (Date.now() > deadline) {
-      diag('hls', 'gave up on a segment after two minutes', { torrent: torrentId, file: fileIndex, seg: n, made: v.done.size, of: v.count, copy: !!v.copy, encode, maxH, running: !!(v.run && !v.run.exited), runFrom: v.run?.from ?? null }, 'error')
-      throw new Error('Timed out starting transcode')
-    }
-    await sleep(60)
-  }
+  } finally { v.waiting.delete(me) }
 }
 
-/** The complete playlist of a job made by ensureHls, or null when that job plays from disk as it is written. */export function vodPlaylist(torrentId: number, fileIndex: number, audio = 0, hdr = false, encode = false, maxH = 0): string | null {
+/**
+ * Every two seconds while any run is going: pause the runs that are far ahead of what anyone asked for (I16), and lift a
+ * job that was only below the play because of the job cap once the cap allows it (B42).
+ */
+let ticker: NodeJS.Timeout | null = null
+function ensureTicker() { if (!ticker) ticker = setInterval(tickRuns, 2000).unref() }
+function tickRuns() {
+  let going = false
+  for (const j of [...jobs.values()]) {
+    if (j.capLow) liftCap(j)
+    const v = j.vod
+    if (!v) continue
+    for (const r of liveRuns(v)) {
+      going = true
+      try { refresh(j) } catch { continue }
+      const waited = [...v.waiting.values()].some((m) => covers(v, r, m))
+      if (!waited && vodNext(v, r) > r.askedTo + LEAD) r.proc.kill('SIGKILL') // started again where the next ask finds a gap
+    }
+  }
+  if (!going && ticker) { clearInterval(ticker); ticker = null }
+}
+
+/** A job running below the play because the box was over its cap: raised once the cap no longer calls for it (B42). */
+function liftCap(j: Job) {
+  if (jobs.get(j.key) !== j || j.background) return
+  const plan = planCap([...jobs].map(([key, o]) => ({ key, touched: o.touched, enc: !!o.enc })), config.transcode.maxJobs, j.key, !!j.enc, Date.now())
+  if (!plan.low && !plan.close.length) raise(j)
+}
+
+/** Full priority from here: the next run gets every decode thread and no nice, and a run started low makes way for it. */
+function raise(j: Job) {
+  if (!j.low && !j.capLow) return
+  j.low = false; j.capLow = false
+  if (j.vod) for (const r of liveRuns(j.vod)) if (r.low) r.proc.kill('SIGKILL') // the next piece asked for starts it again
+  hitch('encode', 'a conversion that started below the play is at full priority now', { job: j.key })
+}
+
+/** A play has reached a job made in the background (the prebuild's plan, or a head cut): it is the play's now (B38). */
+function joinPlay(j: Job) {
+  if (!j.background) return
+  j.background = false
+  j.joined?.()
+  j.capLow = !!j.enc && enforceJobCap(j.key, true)
+  if (!j.capLow) raise(j) // a background job is always low, so this lifts it
+}
+
+/** The complete playlist of a job made by ensureHls, or null when that job plays from disk as it is written. */
+export function vodPlaylist(torrentId: number, fileIndex: number, audio = 0, hdr = false, encode = false, maxH = 0): string | null {
   const v = jobs.get(jobKey(torrentId, fileIndex, audio, hdr, encode, maxH))?.vod
   if (!v) return null
   const len = (n: number) => Math.max(0.001, v.bounds[n + 1] - v.bounds[n])
@@ -738,7 +967,7 @@ export function hlsLateness(torrentId: number, fileIndex: number, withinMs = 45_
   let lateMs = 0, agoMs: number | null = null, encoding = false
   for (const [key, j] of jobs) {
     if (!key.startsWith(prefix)) continue
-    if (j.enc && j.vod?.run && !j.vod.run.exited) encoding = true
+    if (j.enc && j.vod && liveRuns(j.vod).length) encoding = true
     if (!j.late || !j.lateAt || now - j.lateAt > withinMs) continue
     if (j.late > lateMs) { lateMs = j.late; agoMs = now - j.lateAt }
   }
@@ -747,7 +976,7 @@ export function hlsLateness(torrentId: number, fileIndex: number, withinMs = 45_
 
 /** Every HLS job running now, and how far each has got: enough to tell a job that is encoding faster than it plays from one that is not. */
 export function hlsSummary() {
-  return [...jobs.entries()].map(([key, j]) => ({ job: key, segs: j.vod ? j.vod.done.size : null, of: j.vod ? j.vod.count : null, running: !!j.proc && j.proc.exitCode === null, dir: j.dir }))
+  return [...jobs.entries()].map(([key, j]) => ({ job: key, segs: j.vod ? j.vod.done.size : null, of: j.vod ? j.vod.count : null, running: (!!j.proc && j.proc.exitCode === null) || (!!j.vod && liveRuns(j.vod).length > 0), runs: j.vod ? liveRuns(j.vod).length : 0, low: !!j.low, dir: j.dir }))
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -766,7 +995,7 @@ export function hlsBuild(torrentId: number, fileIndex: number): { made: number; 
     if (Number(t) !== torrentId || Number(f) !== fileIndex) continue
     const made = j.vod.done.size, of = j.vod.count
     if (!best || made > best.made) best = { made, of }
-    if (j.vod.run && !j.vod.run.exited && j.vod.run.proc.exitCode === null) running = true
+    if (liveRuns(j.vod).length) running = true
   }
   // `running`: an ffmpeg is cutting this file's pieces right now. The player reads it before it gives up on a start that is
   // late: a box that is still working is waited for, not asked to begin again (see stuckT in public/app.js).
@@ -796,7 +1025,7 @@ export function warming(torrentId: number, fileIndex: number, now = Date.now()):
     if (!v || !j.openedAt || now - j.openedAt > WARM_MAX_MS) continue
     // Opened, and no piece asked for yet: the playlist and its first piece are on their way, and nothing is known.
     if (j.firstAsk === undefined) return true
-    try { scanDone(j) } catch { continue }
+    try { refresh(j) } catch { continue }
     const end = Math.min(v.count, j.firstAsk + WARM_PIECES)
     for (let n = j.firstAsk; n < end; n++) if (!v.done.has(n)) return true
   }
@@ -853,9 +1082,12 @@ export function keyframes(torrentId: number, fileIndex: number, source?: string,
   }
   return p
 }
-export function forgetKeyframes(torrentId: number) {
+export function forgetKeyframes(torrentId: number, files?: number[]) {
   if (!existsSync(kfRoot())) return
-  for (const f of readdirSync(kfRoot())) if (f.startsWith(`${torrentId}-`)) rmSync(join(kfRoot(), f), { force: true })
+  for (const name of readdirSync(kfRoot())) {
+    const o = fileOf(name)
+    if (o && o.t === torrentId && (!files || files.includes(o.f))) rmSync(join(kfRoot(), name), { force: true })
+  }
 }
 
 /**
@@ -885,15 +1117,28 @@ export function copyBounds(kf: number[], end: number, seg = SEG): number[] | nul
  * plan built without a truthful duration is a plan whose every seek lands at the wrong place.
  */
 /**
- * How long a copied piece's run asks ffmpeg for: its declared length in the playlist, plus one keyframe interval.
+ * Where a copied run asks the demuxer to seek, so that it lands ON the keyframe its first piece starts at, whichever way the
+ * demuxer rounds (B44).
  *
- * The interval is not padding for the eye, it is the hole being filled. The input seek lands on the keyframe at or BEFORE
- * the time asked (a request for 1149.148 starts the picture at 1147.146), so a piece cut to exactly its declared length
- * ends one interval short of where the playlist says it ends. A seek into that last interval finds no data at all: at
- * 1152.3 s of a [1149.148, 1153.152) piece the media stopped at 1151.067, and hls.js asked for the same place again every
- * 38 s for ever. One interval more, and the piece covers its own declared span.
+ * A seek lands on the keyframe at or before the time it is given -- but ffmpeg itself asks for 3/23 s (0.13 s) earlier than
+ * that for a format that cannot seek to a presentation time when the picture has B-frames: an MKV of a normal WEB-DL. Asked
+ * for a hair after the keyframe, an MKV landed one keyframe early and an MP4 landed on it, and the cuts can only be right for
+ * one of the two. Asked for 0.25 s after it, both land on it. The next keyframe bounds the ask, so it can never land there
+ * instead.
  */
-export const copyPieceLen = (b: number[], from: number, to: number, gap: number) => b[to] - b[from] + gap
+export const COPY_SEEK_PAST = 0.25
+export function copySeekAt(kf: number[], at: number): number {
+  const next = kf.find((t) => t > at + 0.001)
+  return at + Math.min(COPY_SEEK_PAST, next === undefined ? COPY_SEEK_PAST : (next - at) * 0.6)
+}
+/**
+ * The cut times of one run, from its first piece `from` to before piece `last`, as the segment muxer counts them: from the
+ * first packet it is given, which copySeekAt puts on b[from]. Each cut is then exactly on the keyframe the playlist says
+ * the piece starts at.
+ */
+export const copyCutTimes = (b: number[], from: number, last: number) => b.slice(from + 1, last).map((t) => t - b[from])
+/** A run's last piece runs this far past its declared end, so the frames shown just before the cut are never left out. */
+export const COPY_TAIL = 1
 
 export function copyPlanFor(kf: number[] | null, p: { duration?: number; startTime?: number }, complete: boolean): number[] | null {
   if (!complete || !kf || !kf.length) return null
@@ -952,8 +1197,12 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
     // ffmpeg runs writing into one folder, each wiping it under the other (measured 2026-11-04 14:10-14:11). A second
     // request for a job that is still being made now waits on the first instead of starting a second ffmpeg.
     mine = true
-    j = { proc: null, dir, idle: setTimeout(() => {}, 0), torrentId, ready: Promise.resolve(), touched: Date.now(), low: !!opts.lowPriority, fileIndex, audio, hdr, encode: encodeAsked, maxH }
+    j = { proc: null, dir, idle: setTimeout(() => {}, 0), torrentId, ready: Promise.resolve(), touched: Date.now(), low: !!opts.lowPriority, key, background: !!opts.lowPriority, fileIndex, audio, hdr, encode: encodeAsked, maxH }
     jobs.set(key, j)
+  } else if (!opts.lowPriority) {
+    // A play joining a job the prebuild made: it was niced, on one decode thread and in the idle disk class for the whole
+    // episode, and could wait out the prebuild's whole keyframe read (B38). From here it is the play's.
+    joinPlay(j)
   }
   if (mine) {
     const job = j
@@ -961,12 +1210,21 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
     // Does this one fit? Asked BEFORE any encoder flags are built, because the answer shapes them: a job that starts over
     // the cap is niced, so the screen already playing keeps the cores (see planCap). A copied picture takes no slot.
     job.enc = !hdr && (encodeAsked || !copyIntoTs(p))
-    job.low = !!opts.lowPriority || enforceJobCap(key, job.enc)
+    job.capLow = !opts.lowPriority && enforceJobCap(key, job.enc)
+    job.low = !!opts.lowPriority || job.capLow
     // Over the cap because the size this play left was still being read a moment ago: come back for it once it has really
-    // been abandoned, so one play cannot hold two encoders for the rest of the episode (see SUPERSEDE_MS).
-    if (job.low && job.enc) setTimeout(() => { if (jobs.has(key)) enforceJobCap(key, true) }, SUPERSEDE_MS + 500).unref()
+    // been abandoned, so one play cannot hold two encoders for the rest of the episode (see SUPERSEDE_MS). The answer is
+    // used: it used to be thrown away, and the new job stayed niced for the rest of the episode (B42).
+    if (job.capLow && job.enc) setTimeout(() => { if (jobs.get(key) === job && job.capLow && !enforceJobCap(key, true)) raise(job) }, SUPERSEDE_MS + 500).unref()
+    // A play that joins while this background build waits for the keyframe read gets the play's own 20 s wait, counted from
+    // when it joined, instead of the rest of a read that can take ten minutes (B38).
+    const joined = opts.lowPriority ? new Promise<void>((done) => { job.joined = () => { job.joined = undefined; done() } }) : null
+    // A job stopped while it is still being set up (the torrent removed during the keyframe read) is not carried on as an
+    // orphan that recreates its folder and runs ffmpeg with nothing to stop it (B97): every await is followed by this.
+    const alive = () => { if (jobs.get(key) !== job) throw new Error('stopped while it was being set up') }
     job.ready = (async () => {
     const tonemap = p.hdr && (await canToneMap())
+    alive()
     const copy = !hdr && !encodeAsked && copyIntoTs(p)
     const outH = Math.min(p.height ?? 720, 1080, maxH || 1080)
     const box = maxH ? QUALITIES[maxH] : null
@@ -985,17 +1243,20 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
     // segment of South Park S29E02 (measured 2026-11-04 14:53:56), which the player spent starving, and every piece made
     // after it was late too. An unfinished file still comes through the range endpoint, exactly as before.
     const disk = opts.complete && opts.source && existsSync(opts.source) ? opts.source : null
-    const input = disk
-      ? (job.low ? ['-threads', '1', '-i', disk] : ['-i', disk])
-      : job.low ? ['-threads', '1', '-i', rawUrl(torrentId, fileIndex)] : ['-i', rawUrl(torrentId, fileIndex)]
+    const src = disk ?? rawUrl(torrentId, fileIndex)
+    // Built for each run, not once: a job a play has joined, or one the cap has let go, is no longer background work. Only
+    // a copy made in the background decodes on one thread (I3): a second screen over the cap is niced, which keeps it below
+    // the first, and one thread on top of that made it several times slower than real time.
+    const input = () => [...(job.background ? ['-threads', '1'] : []), '-i', src]
     const maps = ['-map', '0:v:0', '-map', `0:a:${audio}?`, '-sn']
     const audioOut = [...AUDIO_LEVEL, '-c:a', 'aac', '-ac', '2', '-b:a', '160k']
     // Decided once per file: the profile does not change while it plays. The GPU when the container has one (see pickEncoder).
-    const encOpts = { capped: maxH > 0, scale: target, scaleExpr, filters }
+    const encOpts = { capped: maxH > 0, scale: target, scaleExpr, filters, codec: p.videoCodec, pixFmt: p.pixFmt }
     const enc = !hdr && !copy ? await videoEncode(outH, p.fps, encOpts, SEG) : null
+    alive()
     // Held so a failed hardware encode can be rebuilt on the CPU in place (see rebuild below and vodSegment).
     const encRef = { current: enc }
-    if (enc) diag('encode', `converting with ${enc.encoder} at ${enc.profile}`, { torrentId, fileIndex, height: outH, ...(maxH ? { quality: maxH } : {}) })
+    if (enc) diag('encode', `converting with ${enc.encoder} at ${enc.profile}`, { torrentId, fileIndex, height: outH, ...(maxH ? { quality: maxH } : {}), ...(enc.hwDecode ? { hwDecode: true } : {}) })
     // A copied picture of a whole file: its keyframes, read once, are where the pieces are cut. Waited for a while, since
     // a playlist that can be seeked is worth a few seconds; a read that takes longer carries on behind and the old
     // forwards-only remux is used this once.
@@ -1005,38 +1266,38 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
     // keyframes of this file are not read yet"), the file set aside for six hours, and the play that came later paid for the
     // read itself, at the same moment as its first pieces (2026-11-18, `could not copy an episode ahead of the play`, 588).
     const kfRead = copy && opts.complete && p.duration ? keyframes(torrentId, fileIndex, opts.source, (p.startTime ?? 0) + p.duration, !!opts.lowPriority) : null
-    const kf = kfRead ? await (opts.lowPriority ? kfRead : Promise.race([kfRead, sleep(20_000).then(() => null)])) : null
+    const cutoff = (from: Promise<unknown>) => from.then(() => sleep(20_000)).then(() => null)
+    const kf = kfRead ? await Promise.race([kfRead, cutoff(joined ?? Promise.resolve())]) : null
+    alive()
+    job.joined = undefined
     const copyPlan = copyPlanFor(kf, p, !!opts.complete)
     if (copy && copyPlan) {
       const b = copyPlan
       const count = b.length - 1
-      // One keyframe interval of overlap, measured from the list itself: the input seek lands on the keyframe at or
-      // BEFORE the time asked (asking for 1149.148 landed on 1147.146, two seconds early), so a piece cut to exactly its
-      // declared length ends a whole interval short of where the playlist says it ends. Those last two seconds are the
-      // hole a seek fell into -- at 1152.3 s of a [1149.148, 1153.152) piece the media simply stopped at 1151.067, and
-      // hls.js re-seeked to the same place every 38 s for ever. Cutting one interval past the declared end fills it, and
-      // the head of the piece being early is only a repeat of the two seconds before it.
-      const gap = (() => { let g = SEG; const k = kf ?? []; for (let i = 1; i < k.length; i++) { const d = k[i] - k[i - 1]; if (d > 0.01 && d < g) g = d } return g })()
-      // -copyts keeps the file's own clock, so pieces cut by different runs join exactly. The input seek lands on the
-      // keyframe at or before the time asked, so it is asked for a hair after the piece's own keyframe.
+      const kfs = kf ?? []
+      // Each run asks for its first piece's keyframe so that the demuxer lands ON it, whichever way it rounds, and the cuts
+      // after it are measured from there (B44). The segment muxer measures its cut times from the first packet it is given,
+      // and the old cuts assumed that packet was one keyframe early, which is where an MKV with B-frames lands; an MP4 lands
+      // exactly, so every piece after the first was a whole keyframe interval late and a seek into its start found nothing.
+      // -copyts keeps the file's own clock, so pieces cut by different runs join exactly.
       const start = (from: number, stopAt: number) => {
         const last = Number.isFinite(stopAt) ? stopAt : count
-        return ['-hide_banner', '-loglevel', 'error', '-ss', (b[from] + 0.05).toFixed(3), '-copyts', ...input, ...maps,
-          '-c:v', 'copy', ...audioOut, ...(last < count ? ['-to', (b[last] + gap).toFixed(3)] : []),
+        return ['-hide_banner', '-loglevel', 'error', '-ss', copySeekAt(kfs, b[from]).toFixed(3), '-copyts', ...input(), ...maps,
+          '-c:v', 'copy', ...audioOut, ...(last < count ? ['-to', (b[last] + COPY_TAIL).toFixed(3)] : []),
           '-muxdelay', '0', '-muxpreload', '0',
           '-f', 'segment', '-segment_format', 'mpegts', '-segment_time_delta', '0.05', '-segment_start_number', String(from),
-          ...(last - from > 1 ? ['-segment_times', b.slice(from + 1, last).map((_t, i) => copyPieceLen(b, from, from + 1 + i, gap).toFixed(3)).join(',')] : []),
+          ...(last - from > 1 ? ['-segment_times', copyCutTimes(b, from, last).map((t) => t.toFixed(3)).join(',')] : []),
           '-segment_list', join(dir, `list${from}.csv`), '-segment_list_type', 'csv', join(dir, 'seg%05d.ts')]
       }
       const kept = adoptCopy(dir, b)
       if (!kept) { rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true }) }
       try { writeFileSync(planPath(dir), JSON.stringify(b)) } catch { /* a folder that cannot be written is caught by the build itself */ }
-      Object.assign(j, { vod: { count, bounds: b, copy: true, start, run: null, done: kept ?? new Set() } })
+      Object.assign(job, { vod: { count, bounds: b, copy: true, start, runs: [], done: kept ?? new Set(), waiting: new Map(), read: new Map() } satisfies Vod })
     } else if (!hdr && !copy && p.duration && p.duration > 0) {
       rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true })
       const count = Math.max(1, Math.ceil(p.duration / SEG))
       const bounds = Array.from({ length: count }, (_, n) => n * SEG).concat(p.duration)
-      const start = (from: number, stopAt: number) => ['-hide_banner', '-loglevel', 'error', ...(from ? ['-ss', String(from * SEG)] : []), ...encRef.current!.inputArgs, ...input, ...maps,
+      const start = (from: number, stopAt: number) => ['-hide_banner', '-loglevel', 'error', ...(from ? ['-ss', String(from * SEG)] : []), ...encRef.current!.inputArgs, ...input(), ...maps,
         ...encRef.current!.codecArgs, ...encRef.current!.filterArgs, ...audioOut,
         ...(Number.isFinite(stopAt) ? ['-t', String((stopAt - from) * SEG)] : []),
         // The same clock whichever piece ffmpeg began at, so pieces made by different runs join without a jump.
@@ -1044,22 +1305,26 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
         '-f', 'hls', '-hls_time', String(SEG), '-hls_list_size', '0', '-start_number', String(from),
         '-hls_flags', 'independent_segments+temp_file', '-hls_segment_filename', join(dir, 'seg%05d.ts'), join(dir, `enc${from}.m3u8`)]
       // Only a hardware encode can come back as x264 here: it fails once on this file, the flags are rebuilt and the
-      // piece is retried on the CPU (vodSegment asks for this). x264 has nothing below it to fall back to.
+      // piece is retried on the CPU (vodSegment asks for this). x264 has nothing below it to fall back to. This file alone
+      // goes to the CPU (B94); encode.ts takes the GPU away from every file only once several have failed on it.
       const rebuild = encRef.current && encRef.current.encoder !== 'libx264'
-        ? async () => {
-          demoteHardware('ffmpeg exited without making the piece')
-          encRef.current = await videoEncode(outH, p.fps, encOpts, SEG)
+        ? async (why: string) => {
+          hardwareFailedOn(`${torrentId}:${fileIndex}`, why)
+          encRef.current = await videoEncode(outH, p.fps, { ...encOpts, cpu: true }, SEG)
           diag('encode', `retrying on ${encRef.current.encoder} after a hardware encode failed`, { torrentId, fileIndex })
         }
         : undefined
-      Object.assign(j, { vod: { count, bounds, start, run: null, done: new Set(), rebuild } })
+      // How fast the encoder really is, from runs of a file read off the disk only: a file still arriving times the swarm.
+      const pace = disk ? (tookMs: number, videoMs: number) => notePace('segment', tookMs, videoMs, encRef.current?.encoder) : undefined
+      Object.assign(job, { vod: { count, bounds, start, runs: [], done: new Set(), waiting: new Map(), read: new Map(), rebuild, pace } satisfies Vod })
     } else {
       // A background copy of a WHOLE file that could not get a plan falls back to remuxing the episode from its first byte,
       // and that ffmpeg then runs for as long as it takes, whatever a player does. Measured 2026-11-12: 3,914,000,000 bytes
-      // written into a folder nobody was watching while the episode on screen stalled. A play may do it; nothing else may.
-      if (opts.lowPriority && opts.complete && copy && !copyPlan) throw new Error('the keyframes of this file are not read yet: left for the play')
+      // written into a folder nobody was watching while the episode on screen stalled. A play may do it; nothing else may
+      // (a play that joined the build while it waited counts as a play).
+      if (job.background && opts.complete && copy && !copyPlan) throw new Error('the keyframes of this file are not read yet: left for the play')
       rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true })
-      const args = ['-hide_banner', '-loglevel', 'error', ...(enc?.inputArgs ?? []), ...input, ...maps,
+      const args = ['-hide_banner', '-loglevel', 'error', ...(enc?.inputArgs ?? []), ...input(), ...maps,
         ...(hdr
           ? ['-c:v', 'copy', '-tag:v', 'hvc1',
             '-color_primaries', 'bt2020', '-color_trc', p.hdrKind === 'hlg' ? 'arib-std-b67' : 'smpte2084', '-colorspace', 'bt2020nc']
@@ -1072,14 +1337,32 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
             '-hls_segment_filename', join(dir, 'seg%05d.m4s'), join(dir, 'index.m3u8')]
           : ['-f', 'hls', '-hls_time', '6', '-hls_list_size', '0', '-hls_playlist_type', 'event',
             '-hls_flags', 'independent_segments', '-hls_segment_filename', join(dir, 'seg%05d.ts'), join(dir, 'index.m3u8')])]
-      const proc = spawnFf(args, !!j.low)
-      j.proc = proc
-      proc.on('exit', () => { /* finished playlists stay on disk until idle timeout */ })
+      const proc = spawnFf(args, !!job.low)
+      job.proc = proc
+      let ended: { code: number | null; signal: NodeJS.Signals | null } | null = null
+      let failed: Error | null = null
+      let up = false
+      proc.on('error', (e) => { failed = e })
+      proc.on('exit', (code, signal) => {
+        ended = { code, signal }
+        // A remux of a file still downloading that ends before the file does -- its input gave up at the download edge, or
+        // it was killed -- was never started again, and every playlist request kept the dead job alive (B40). The job is
+        // let go instead, so the next request starts it again; a playlist that ffmpeg closed at the edge is opened again,
+        // or the player would take the download edge for the end of the episode.
+        if (!up || job.stopping || jobs.get(key) !== job) return
+        if (code === 0 && !signal && (opts.complete || remuxCovers(dir, p.duration))) return // finished: served until the idle timer
+        hitch('hls', 'the remux of an unfinished file stopped early: it starts again on the next request', { torrentId, fileIndex, code, signal })
+        reopenPlaylist(join(dir, 'index.m3u8'))
+        clearTimeout(job.idle)
+        jobs.delete(key)
+      })
       // This branch has no complete playlist to hand back: the caller's job is done once the first piece and the playlist
-      // are on disk, which is what the build itself waits for.
+      // are on disk, which is what the build itself waits for. An ffmpeg that could not start, was killed, or ended without
+      // a piece is a failure at once, not after the full 150 s (B96).
       for (let i = 0; i < 600; i++) {
-        if (existsSync(join(dir, hdr ? 'seg00000.m4s' : 'seg00000.ts')) && existsSync(join(dir, 'index.m3u8'))) return
-        if (proc.exitCode !== null && proc.exitCode !== 0) throw new Error('ffmpeg failed')
+        alive()
+        if (existsSync(join(dir, hdr ? 'seg00000.m4s' : 'seg00000.ts')) && existsSync(join(dir, 'index.m3u8'))) { up = true; return }
+        if (failed || ended) throw new Error('ffmpeg failed')
         await new Promise((r) => setTimeout(r, 250))
       }
       throw new Error('Timed out starting transcode')
@@ -1091,10 +1374,26 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
       throw e
     })
   }
-  clearTimeout(j.idle)
-  j.idle = setTimeout(() => stopJob(key), 10 * 60_000).unref() // a timer, not a reason to keep the process alive
+  armIdle(j, 10 * 60_000)
   await j.ready
   return j.dir
+}
+
+/** Whether a remux's playlist reaches the end of the episode (or there is no length to hold it to). */
+function remuxCovers(dir: string, duration?: number): boolean {
+  if (!duration) return true
+  try {
+    const secs = [...readFileSync(join(dir, 'index.m3u8'), 'utf8').matchAll(/#EXTINF:([\d.]+)/g)].reduce((n, m) => n + Number(m[1]), 0)
+    return secs >= duration - 12
+  } catch { return false }
+}
+
+/** Take the end marker off a playlist ffmpeg closed early, so the player keeps asking for it instead of ending there. */
+function reopenPlaylist(path: string) {
+  try {
+    const text = readFileSync(path, 'utf8')
+    if (text.includes('#EXT-X-ENDLIST')) writeFileSync(path, text.replace(/#EXT-X-ENDLIST\s*/g, ''))
+  } catch { /* nothing written yet */ }
 }
 
 /**
@@ -1109,7 +1408,7 @@ export function releaseHls(torrentId: number, fileIndex: number) {
     // after the next one, was rebuilding from second one every time (2026-12-08: Alone S13E04 restarted from 0:12 on
     // every attempt). The window is the cache's own keepHours, so a re-watch is instant and the guard still trims it.
     j.keepMs = Math.max(1, config.hls.keepHours) * 3600_000
-    j.idle = setTimeout(() => stopJob(key), 90_000).unref()
+    armIdle(j, 90_000)
   }
 }
 
@@ -1139,8 +1438,8 @@ export function touchHls(torrentId: number, fileIndex: number, audio = 0, hdr = 
   // playing for half an hour looked idle to both.
   j.touched = Date.now()
   j.played = true
-  clearTimeout(j.idle)
-  j.idle = setTimeout(() => stopJob(key), 10 * 60_000).unref()
+  joinPlay(j)
+  armIdle(j, 10 * 60_000)
   return true
 }
 
@@ -1166,19 +1465,19 @@ export function buildHead(torrentId: number, fileIndex: number, seconds: number,
   if (!j || !v || !v.copy || j.played) return 'none'
   for (const [k, o] of [...jobs]) if (k !== key && o.head && !o.played) stopJob(k) // one head at a time
   j.head = true
-  clearTimeout(j.idle)
-  j.idle = setTimeout(() => stopJob(key), keepMs).unref()
+  armIdle(j, keepMs)
   let want = 0
   while (want < v.count && v.bounds[want] - v.bounds[0] < seconds) want++
   try { scanDone(j) } catch { return 'none' }
   let n = 0
   while (n < want && v.done.has(n)) n++
   if (n >= want) return 'ready'
-  if (v.run && !v.run.exited) return 'building'
+  if (liveRuns(v).length) return 'building'
   // A file ffmpeg cannot cut is not started again on every ask.
   if ((j.headTries ?? 0) >= 3) return 'none'
   j.headTries = (j.headTries ?? 0) + 1
-  j.low = true
+  // Background work: niced, one decode thread, until a player reaches this job (joinPlay).
+  j.low = true; j.background = true
   startRun(j, n, want)
   return 'building'
 }
@@ -1187,8 +1486,9 @@ export function buildHead(torrentId: number, fileIndex: number, seconds: number,
 export function stopHeadRuns(): number {
   let n = 0
   for (const j of jobs.values()) {
-    if (!j.head || j.played || !j.vod?.run || j.vod.run.exited) continue
-    j.vod.run.proc.kill('SIGKILL')
+    const runs = !j.head || j.played || !j.vod ? [] : liveRuns(j.vod)
+    if (!runs.length) continue
+    for (const r of runs) r.proc.kill('SIGKILL')
     j.headTries = Math.max(0, (j.headTries ?? 1) - 1) // stopped on purpose, which is not a failure to count
     n++
   }
@@ -1269,24 +1569,76 @@ export function subtitleInput(torrentId: number, fileIndex: number, complete: bo
 }
 
 /**
- * A subtitle track as WebVTT. The file is still downloading in order while it plays, so only the part that has arrived can be
- * read: we extract the first N seconds (N follows the download, minus a safety margin, in 30 s steps) and the player asks again
- * as the file grows. A finished file is extracted whole, once, and then read from `subsCachePath` for ever after.
+ * A subtitle track of a file still downloading, read by ONE ffmpeg that follows the download from the first byte.
+ *
+ * It used to be read again from the start at every 30 s step of the download, each read limited with -t. Two things were
+ * wrong with that. ffmpeg does not stop at -t for a subtitle-only output: it waits for the next cue, which near the download
+ * edge has not arrived, so the read sat at the edge for up to five minutes and was then thrown away whole (B95). And every
+ * step re-read everything before it, several times the episode's size over one download (I18). The follower keeps every cue
+ * it has read, waits at the edge for the rest, and hands out what it has at once; if its input gives up (a stalled swarm), it
+ * is started again on a later ask and what was read before is kept until the new read passes it.
+ */
+interface Follower { out: string; best: string; proc: ChildProcess | null; endedAt: number; timer: NodeJS.Timeout | null; stop: () => void }
+const followers = new Map<string, Follower>()
+/** A follower nobody has asked for in this long is stopped: the player asks every minute and a half while it plays. */
+const FOLLOW_IDLE_MS = 10 * 60_000
+/** A follower whose input gave up is not started again sooner than this. */
+const FOLLOW_RETRY_MS = 30_000
+/** The whole cues of what ffmpeg has written so far: it is cut after the last complete one. */
+const wholeCues = (out: string) => { if (!out.startsWith('WEBVTT')) return VTT_HEAD; const end = out.lastIndexOf('\n\n'); return end < 0 ? VTT_HEAD : out.slice(0, end + 2) }
+
+async function followSubtitle(torrentId: number, fileIndex: number, n: number, low: boolean): Promise<string> {
+  const key = `${torrentId}:${fileIndex}:${n}`
+  let fl = followers.get(key)
+  if (!fl) {
+    const made: Follower = { out: '', best: VTT_HEAD, proc: null, endedAt: 0, timer: null, stop: () => { if (made.timer) clearTimeout(made.timer); made.proc?.kill('SIGKILL') } }
+    followers.set(key, made)
+    fl = made
+  }
+  const f = fl
+  if (f.timer) clearTimeout(f.timer)
+  f.timer = setTimeout(() => { f.stop(); if (followers.get(key) === f) followers.delete(key) }, FOLLOW_IDLE_MS).unref()
+  const read = () => { const now = wholeCues(f.out); return now.length > f.best.length ? now : f.best }
+  if (f.proc || Date.now() - f.endedAt < FOLLOW_RETRY_MS) return read()
+  const args = ['-v', 'error', '-i', rawUrl(torrentId, fileIndex), '-map', `0:s:${n}`, '-flush_packets', '1', '-f', 'webvtt', '-']
+  const proc = low && NICE ? spawn('nice', ['-n', '19', 'ffmpeg', ...args], { stdio: ['ignore', 'pipe', 'ignore'] })
+    : NICE ? spawn('nice', ['-n', '10', 'ffmpeg', ...args], { stdio: ['ignore', 'pipe', 'ignore'] }) : spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'ignore'] })
+  f.proc = proc
+  f.out = ''
+  proc.stdout?.on('data', (d: Buffer) => { f.out += String(d) })
+  const ended = new Promise<void>((done) => {
+    const end = () => { if (f.proc !== proc) return done(); f.best = read(); f.out = ''; f.proc = null; f.endedAt = Date.now(); done() }
+    proc.on('exit', end)
+    proc.on('error', end)
+  })
+  // The first ask waits a moment for the cues that are already on the disk, rather than answering with none at all.
+  await Promise.race([ended, sleep(4000)])
+  return read()
+}
+
+/**
+ * A subtitle track as WebVTT. A file still downloading is read by a follower that keeps up with the download (see
+ * followSubtitle), and the player asks again as the file grows. A finished file is extracted whole, once, and then read
+ * from `subsCachePath` for ever after.
  */
 export async function subtitleVtt(torrentId: number, fileIndex: number, n: number, progress: number, duration: number, source?: string, low = false, keep = false): Promise<{ vtt: string; complete: boolean }> {
   const complete = progress >= 1
   if (complete) {
     // Read out already: no ffmpeg, and no read of the episode, on any play after the first.
     try { const onDisk = readFileSync(subtitleCachePath(torrentId, fileIndex, n), 'utf8'); if (onDisk.startsWith('WEBVTT')) return { vtt: onDisk, complete } } catch { /* not read out yet */ }
+    // The file is whole now: the follower has nothing more to wait for.
+    const fl = followers.get(`${torrentId}:${fileIndex}:${n}`)
+    if (fl) { fl.stop(); followers.delete(`${torrentId}:${fileIndex}:${n}`) }
+  } else {
+    if (duration * progress < 30) return { vtt: VTT_HEAD, complete }
+    return { vtt: await followSubtitle(torrentId, fileIndex, n, low), complete }
   }
-  const seconds = complete ? 0 : Math.floor((duration * progress * 0.85) / 30) * 30
-  if (!complete && seconds < 30) return { vtt: VTT_HEAD, complete }
-  const key = `${torrentId}:${fileIndex}:${n}:${seconds}`
+  const key = `${torrentId}:${fileIndex}:${n}:whole`
   const hit = vttCache.get(key)
   if (hit !== undefined) return { vtt: hit, complete }
   let p = vttBusy.get(key)
   if (!p) {
-    const args = ['-v', 'error', '-i', subtitleInput(torrentId, fileIndex, complete, source), '-map', `0:s:${n}`, ...(complete ? [] : ['-t', String(seconds)]), '-f', 'webvtt', '-']
+    const args = ['-v', 'error', '-i', subtitleInput(torrentId, fileIndex, complete, source), '-map', `0:s:${n}`, '-f', 'webvtt', '-']
     // A whole track is a read of the whole episode. Read ahead of the play (prebuild) it is niced and in the idle disk class;
     // asked for by a player it is niced only, so it gives way on the cores but is never starved off the drive.
     const run = low && NICE
@@ -1300,7 +1652,7 @@ export async function subtitleVtt(torrentId: number, fileIndex: number, n: numbe
         // Only a real read is kept: a track ffmpeg could not open must be tried again next time, not pinned as an empty file.
         // `keep` is the player's own request: it is the first play of the file, and without writing it here the whole-file
         // read is paid again on every play after it (the prebuild refuses to run while anything plays, so it never filled it).
-        if (complete && (keep || low) && vtt.length > VTT_HEAD.length) {
+        if ((keep || low) && vtt.length > VTT_HEAD.length) {
           try { mkdirSync(subsCacheDir(), { recursive: true }); writeFileSync(subtitleCachePath(torrentId, fileIndex, n), vtt) } catch { /* a full disk is not a failed play */ }
         }
         return vtt

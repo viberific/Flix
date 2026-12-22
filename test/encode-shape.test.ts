@@ -95,3 +95,65 @@ test('a hardware conversion never walks away from the caps without saying so', a
   assert.equal(/hwupload/.test(chainOf(plan.filterArgs)), false)
   assert.equal(plan.codecArgs.includes('-low_power'), false)
 })
+
+// I3: the GPU decodes a source only where the startup probe proved that codec, and never under a software filter.
+test('a source the probe proved is decoded on the GPU, straight into the resize; anything else keeps the CPU decoder', async () => {
+  for (const encoder of ['h264_qsv', 'h264_vaapi'] as const) {
+    resetEncoder()
+    useCapsForTest(encoder, { encoder, lowPower: encoder === 'h264_qsv', gpuScale: true, rated: encoder === 'h264_vaapi', decode: ['h264'] })
+    const gpu = await videoEncode(720, 24, { scale: { w: 1280, h: 720 }, scaleExpr: 'scale=1280:720', codec: 'h264', pixFmt: 'yuv420p' }, 4)
+    assert.equal(gpu.hwDecode, true)
+    assert.ok(gpu.inputArgs.includes('-hwaccel') && gpu.inputArgs.includes('-hwaccel_output_format'), `${encoder}: decoded on the GPU`)
+    assert.match(chainOf(gpu.filterArgs), encoder === 'h264_qsv' ? /^vpp_qsv=w=1280:h=720:format=nv12$/ : /^scale_vaapi=w=1280:h=720:format=nv12$/)
+    assert.equal(/hwupload/.test(chainOf(gpu.filterArgs)), false, 'nothing is uploaded: the frames never left the GPU')
+    const cases: [string, { codec: string; pixFmt: string; filters?: string[] }][] = [
+      ['a codec the probe did not prove', { codec: 'hevc', pixFmt: 'yuv420p' }],
+      ['a 10-bit source', { codec: 'h264', pixFmt: 'yuv420p10le' }],
+      ['a software filter in the chain', { codec: 'h264', pixFmt: 'yuv420p', filters: ['tonemap'] }],
+    ]
+    for (const [why, opts] of cases) {
+      const cpu = await videoEncode(720, 24, { scale: { w: 1280, h: 720 }, scaleExpr: 'scale=1280:720', ...opts }, 4)
+      assert.equal(cpu.inputArgs.includes('-hwaccel'), false, `${encoder}: ${why} is decoded on the CPU`)
+    }
+  }
+  resetEncoder()
+})
+
+test('the decoder probe runs the same chain a conversion builds', async () => {
+  const { decodeProbeArgs } = await import('../src/encode.ts')
+  const args = decodeProbeArgs({ encoder: 'h264_qsv', lowPower: true, gpuScale: true, rated: false }, '/tmp/sample.mkv')
+  assert.deepEqual(args.slice(args.indexOf('-i') - 6, args.indexOf('-i')), ['-hwaccel', 'qsv', '-hwaccel_device', 'qsv', '-hwaccel_output_format', 'qsv'])
+  assert.ok(args.includes('-low_power'), 'the session the encode probe proved')
+})
+
+// B45: the profile is stepped down only on timings that measure the encoder.
+test('a slow run steps the CPU profile down, but not a short run, and never a hardware encode', async () => {
+  const { notePace, encoderStatus } = await import('../src/encode.ts')
+  const { config } = await import('../src/config.ts')
+  config.transcode.profile = 'balanced'
+  resetEncoder()
+  useCapsForTest('h264_qsv', { encoder: 'h264_qsv', lowPower: true, gpuScale: true, rated: false })
+  notePace('segment', 60_000, 40_000, 'h264_qsv') // slower than real time, on the GPU: the bitrate would only drop
+  assert.equal((await encoderStatus()).profile, 'balanced')
+  notePace('segment', 8_000, 4_000, 'libx264') // one piece: mostly ffmpeg starting up
+  assert.equal((await encoderStatus()).profile, 'balanced')
+  notePace('segment', 60_000, 40_000, 'libx264')
+  assert.equal((await encoderStatus()).profile, 'economy', 'a real run that fell behind on the CPU')
+  await (await import('../src/encode.ts')).encoderInfo().then((i) => i.retest()).catch(() => {})
+  resetEncoder()
+})
+
+// B94: one odd file, or a run stopped on purpose, no longer sends every later conversion to the CPU.
+test('a hardware failure on one file sends that file to the CPU, and only several files take the GPU away', async () => {
+  const { hardwareFailedOn, pickEncoder } = await import('../src/encode.ts')
+  resetEncoder()
+  useCapsForTest('h264_qsv', { encoder: 'h264_qsv', lowPower: true, gpuScale: true, rated: false })
+  const cpu = await videoEncode(720, 24, { cpu: true }, 4)
+  assert.equal(cpu.encoder, 'libx264', 'the file that failed is converted on the CPU')
+  hardwareFailedOn('1:0', 'Error while opening encoder for output stream')
+  hardwareFailedOn('2:0', 'Error while opening encoder for output stream')
+  assert.equal(await pickEncoder(), 'h264_qsv', 'two files are two odd files')
+  hardwareFailedOn('3:0', 'Error while opening encoder for output stream')
+  assert.equal(await pickEncoder(), 'libx264', 'three files are the hardware')
+  resetEncoder()
+})
