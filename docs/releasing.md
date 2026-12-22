@@ -2,20 +2,32 @@
 
 Merging to `main` is the whole release. Nobody has to bump a version, tag anything or edit the app store by hand.
 
-1. **Release** (`.github/workflows/release.yml`) runs on every push to `main`. Umbrel and Play only offer a version
+0. **Tests** (`.github/workflows/test.yml`) run on every push to `main` (and on every pull request). The unit job runs
+   every file in `test/`; the tests that need qBittorrent or a browser skip themselves there and run in the e2e job,
+   which is not required to pass yet. A merge whose tests fail is not released.
+1. **Release** (`.github/workflows/release.yml`) runs when the tests for a push to `main` have passed, on exactly the
+   commit that was tested. Umbrel and Play only offer a version
    they have not seen, so if `package.json`'s version is already published (as a git tag `v<version>` or a ghcr image),
    it bumps the patch number and commits `Release <version>` to `main`. It then tags the commit `v<version>` and starts
-   the two builds below on that tag. Release runs one at a time, so two quick merges never get the same version.
+   the builds below on that tag. Release runs one at a time, so two quick merges never get the same version. If GitHub
+   refuses its push while `main` has not moved (for example a protected `main`), the run fails and says so.
 2. **Container** (`docker.yml`) builds `ghcr.io/viberific/flix:<version>`. Once the image exists, it moves the Umbrel
    app-store package (`blofstedt-flix/` in `viberific/Autora`) to it: `version` in `umbrel-app.yml` and
    `docker-compose.yml`, the image tag, and `releaseNotes` (taken from this release's commit subjects). Umbrel's app
    store then shows the update.
-3. **Android** (`android.yml`) attaches the sideload APK to the GitHub release (TVs and sideloaded phones update
-   themselves from there), and uploads the Play bundle to the internal testing track. The Play app checks Play each time
+3. **Android** (`android.yml`) runs only when something under `android/` changed since the last Android release (the
+   newest GitHub release): the app is a shell around the server's web app, so a server-only merge needs no new app,
+   and TVs are not reinstalled for nothing. It attaches the sideload APK to a GitHub release for the tag (TVs and
+   sideloaded phones update themselves from the newest one), then uploads the Play bundle to the internal testing
+   track; a Play refusal is a warning and never holds the APK back. A server-only release therefore has a tag but no
+   GitHub release, and the app keeps the version number of the release it was built in. The Play app checks Play each time
    it is opened and installs a newer release straight away (`PlayUpdates.java`); Play's own background auto-update
    covers the times it is not opened.
 
 ## Secrets (repository Settings → Secrets and variables → Actions)
+
+Each secret is given only to the step that uses it, and only on a release tag: pull requests (whose own build code
+runs in these jobs) get none, and build the APK debug-signed.
 
 | Secret | Needed for | Without it |
 | --- | --- | --- |
@@ -36,6 +48,7 @@ Merging to `main` is the whole release. Nobody has to bump a version, tag anythi
 
 ## Starting a build by hand
 
-Actions → **Release** → *Run workflow* releases `main` again if it has changes since the last tag. Running
+Actions → **Release** → *Run workflow* releases `main` again if it has changes since the last tag, without waiting for
+the tests. Running
 **Build and publish container image** or **Build Android / TV app** directly on a branch only builds; on a `v<version>`
 tag it publishes.

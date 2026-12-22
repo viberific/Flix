@@ -10,16 +10,25 @@ name: Build and publish container image
 # image tag and release notes), which is what makes Umbrel offer the update.
 # That step needs the repository secret AUTORA_TOKEN: a fine-grained token
 # with "Contents: read and write" on the app-store repo (the variable
-# AUTORA_REPO overrides which one; default viberific/Autora).
+# AUTORA_REPO overrides which one; default viberific/Autora). Only that step
+# gets it.
+#
+# A pull request builds the image for amd64 only, as a check that it still
+# builds, and pushes nothing; the release builds both platforms. Layers are
+# cached in the registry (ghcr.io/viberific/flix:buildcache) rather than in
+# GitHub's cache, which is scoped to the ref that wrote it, so a release tag
+# never found one and every release rebuilt apt and npm for both platforms.
 
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ['android/**', 'docs/**', '**.md', '.github/workflows/android.yml', '.github/workflows/test.yml']
   workflow_dispatch:
 
+# A newer push to the same pull request replaces the older check; a release build is never cancelled.
 concurrency:
   group: docker-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -30,7 +39,6 @@ jobs:
       contents: read
       packages: write
     env:
-      AUTORA_TOKEN: ${{ secrets.AUTORA_TOKEN }}
       AUTORA_REPO: ${{ vars.AUTORA_REPO || 'viberific/Autora' }}
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +75,9 @@ jobs:
           fi
           echo "ghcr.io/viberific/flix:$version does not exist yet: this build publishes a new version."
 
+      # arm64 is built under emulation, which is most of the build's time: only a build that publishes needs it.
       - uses: docker/setup-qemu-action@v3
+        if: github.event_name != 'pull_request'
         with:
           image: mirror.gcr.io/tonistiigi/binfmt:latest
 
@@ -75,7 +85,9 @@ jobs:
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
+      # A pull request pushes nothing, so it does not sign in (the cache below is read anonymously, as the image is).
       - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -97,20 +109,34 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max,ignore-error=true
+          # The registry cache is what releases share; a pull request reads it and keeps its own in GitHub's cache for
+          # its next push. A cache that cannot be read or written never fails the build.
+          cache-from: |
+            type=registry,ref=ghcr.io/viberific/flix:buildcache
+            type=gha
+          cache-to: ${{ github.event_name == 'pull_request' && 'type=gha,mode=max,ignore-error=true' || 'type=registry,ref=ghcr.io/viberific/flix:buildcache,mode=max,ignore-error=true' }}
+
+      # Only whether the app-store token is there, as true or false: the token itself goes to the next step alone.
+      - name: Is the app-store token set
+        id: autora
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          AUTORA_TOKEN: ${{ secrets.AUTORA_TOKEN }}
+        run: |
+          if [ -n "$AUTORA_TOKEN" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "ready=false" >> "$GITHUB_OUTPUT"; fi
 
       # Umbrel offers an update only when the app-store package's version changes, and pulls the image tag named in
       # its docker-compose.yml, so both move here -- after the image exists, or the update would fail with
       # "manifest unknown". The release notes are this release's commit subjects.
       - name: Offer it on Umbrel (app-store package)
-        if: startsWith(github.ref, 'refs/tags/v') && env.AUTORA_TOKEN != ''
+        if: startsWith(github.ref, 'refs/tags/v') && steps.autora.outputs.ready == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          AUTORA_TOKEN: ${{ secrets.AUTORA_TOKEN }}
         run: |
           set -euo pipefail
           prev="$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)"
@@ -177,6 +203,6 @@ jobs:
           echo "::notice::Umbrel will now offer Flix $VERSION ($AUTORA_REPO)."
 
       - name: No app-store token
-        if: startsWith(github.ref, 'refs/tags/v') && env.AUTORA_TOKEN == ''
+        if: startsWith(github.ref, 'refs/tags/v') && steps.autora.outputs.ready != 'true'
         run: |
           echo "::warning::The image is published, but Umbrel will not offer it until blofstedt-flix/umbrel-app.yml and docker-compose.yml in ${AUTORA_REPO} say ${{ steps.version.outputs.version }}. Add the repository secret AUTORA_TOKEN (fine-grained token, Contents read/write on ${AUTORA_REPO}) to do this automatically."
