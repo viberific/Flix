@@ -2885,7 +2885,9 @@ async function settingsView(section = 'torrents') {
       <nav class="snav" aria-label="Settings sections"><div class="pills">${SETTINGS_PILLS.map(([id, l]) => `<a class="pill" href="#/settings/${id}" data-s="${id}">${l}</a>`).join('')}</div></nav>
       <style id="sshow"></style><section class="ssec" id="s-torrents"></section><section class="ssec" id="s-family"></section><section class="ssec" id="s-conn"></section></div>`
     downloadsPanel(downloads, $('#s-torrents')); familyPanel(family, $('#s-family')); settingsPanel(conns, $('#s-conn'))
-    quietSaves(app)
+    // On this page's own box, not on #app, which outlives it: each visit left an observer running a query on every change
+    // to every later page (the player's clock included) and kept the old panels in memory.
+    const stopQuiet = quietSaves(app.firstElementChild)
     // The frost behind the tabs is only there while they are stuck under the top bar with content passing beneath them.
     // A marker just above the tabs: once it has gone under the top bar, the tabs are stuck. An observer, so nothing is measured while scrolling.
     const snav = $('.snav'), mark = document.createElement('div')
@@ -2893,7 +2895,7 @@ async function settingsView(section = 'torrents') {
     const io = 'IntersectionObserver' in window && snav ? new IntersectionObserver(([en]) => snav.classList.toggle('stuck', !en.isIntersecting && en.boundingClientRect.top < 80), { rootMargin: '-67px 0px 0px 0px' }) : null
     io?.observe(mark)
     const prevCleanup = cleanup
-    cleanup = () => { prevCleanup?.(); io?.disconnect() }
+    cleanup = () => { prevCleanup?.(); io?.disconnect(); stopQuiet() }
     const pills = [...app.querySelectorAll('.snav .pill')]
     /*
      * A tab shows its own section and nothing else: the page used to stack all eight, 5,000 pixels of them, and the tabs only
@@ -2923,7 +2925,9 @@ function quietSaves(root) {
   mark()
   root.addEventListener('input', (e) => { const f = e.target.closest?.('form'); if (!f) return; f.dataset.dirty = '1'; f.querySelectorAll('button.btn.primary').forEach((b) => b.classList.remove('idle')) })
   root.addEventListener('submit', (e) => { const f = e.target; setTimeout(() => { delete f.dataset.dirty; if (f.isConnected) f.querySelectorAll('button.btn.primary:not([type=button])').forEach((b) => b.classList.add('idle')) }, 800) })
-  new MutationObserver(mark).observe(root, { childList: true, subtree: true })
+  const mo = new MutationObserver(mark)
+  mo.observe(root, { childList: true, subtree: true })
+  return () => mo.disconnect()
 }
 
 const dur = (sec) => { if (sec == null || sec < 0 || sec >= 8640000) return ''; const mins = Math.round(sec / 60), h = Math.floor(mins / 60), m = mins % 60; return h >= 24 ? Math.floor(h / 24) + 'd ' + (h % 24) + 'h' : h ? h + 'h ' + m + 'm' : Math.max(1, m) + 'm' }
@@ -3007,9 +3011,27 @@ function storageChart(el, h) {
     top of the page and left a television with nothing selected. */
 function keepFocus(root, fn) {
   const a = document.activeElement
-  const at = a && a !== document.body && root.contains(a) ? [...root.querySelectorAll(FOCUSABLE)].indexOf(a) : -1
+  const mine = a && a !== document.body && root.contains(a)
+  const at = mine ? [...root.querySelectorAll(FOCUSABLE)].indexOf(a) : -1
+  // By what the control is (which torrent, which show, which person), not by where it sat: when a torrent moves to another
+  // section between refreshes, the same position is another torrent's button, and the next OK acted on the wrong one.
+  const sel = mine ? focusKey(a) : null
   fn()
-  if (at >= 0) [...root.querySelectorAll(FOCUSABLE)][at]?.focus({ preventScroll: true })
+  const same = sel ? root.querySelector(sel) : null
+  if (same) same.focus({ preventScroll: true })
+  else if (at >= 0) [...root.querySelectorAll(FOCUSABLE)][at]?.focus({ preventScroll: true })
+}
+/** The attributes that say which thing a Settings control acts on (and not its counts or sizes, which a refresh changes). */
+const FOCUS_IDS = ['data-rm', 'data-trim', 'data-idx', 'data-gdel', 'data-season', 'data-gall', 'data-gexp', 'data-level', 'data-tmb', 'data-sf', 'data-ws', 'data-resh', 'data-dis', 'data-act', 'data-r', 'data-preset', 'data-s']
+function focusKey(el) {
+  const q = (v) => (window.CSS?.escape ? CSS.escape(v) : String(v).replace(/["\\]/g, '\\$&'))
+  if (el.id) return '#' + q(el.id)
+  const own = FOCUS_IDS.filter((n) => el.hasAttribute(n)).map((n) => `[${n}="${q(el.getAttribute(n))}"]`).join('')
+  if (!own) return null
+  // Within the same person's card, or the same part of the page (one torrent can have a Remove in three lists).
+  const host = el.parentElement?.closest('[data-id]'), box = el.parentElement?.closest('[id]')
+  const where = host ? `[data-id="${q(host.dataset.id)}"] ` : box ? `#${q(box.id)} ` : ''
+  return `${where}${el.tagName.toLowerCase()}${own}`
 }
 
 function downloadsPanel(data, root) {
@@ -3051,7 +3073,9 @@ function downloadsPanel(data, root) {
     const chev = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
     // Show > season > episode, one line each. The Remove beside a show or a season takes only what everybody has watched
     // (and that has met BTN's seeding goal); Delete show takes the lot, behind a confirmation dialog.
-    const gdel = (g, season, n, size, label, packs = 0) => `<button class="rm-btn" data-gdel="${g.seriesId}" data-season="${season == null ? '' : season}" data-count="${n}" data-packs="${packs}" data-size="${gb(size)}" title="${label}: ${eps(n)}, ${gb(size)}" aria-label="${label}: ${eps(n)}, ${gb(size)}">${trash}<span>${label}</span></button>`
+    // A torrent with no series id (a folder Flix adopted, say) has no group to act on: the server read "null" as series 0
+    // and removed nothing. Those are removed one at a time, by the Remove beside each.
+    const gdel = (g, season, n, size, label, packs = 0) => g.seriesId == null ? '' : `<button class="rm-btn" data-gdel="${g.seriesId}" data-season="${season == null ? '' : season}" data-count="${n}" data-packs="${packs}" data-size="${gb(size)}" title="${label}: ${eps(n)}, ${gb(size)}" aria-label="${label}: ${eps(n)}, ${gb(size)}">${trash}<span>${label}</span></button>`
     const meta = (parts) => parts.filter(Boolean).join(' · ')
     const epRow = (it) => `<li class="fg-ep"><span class="fg-ep-name"><b>${esc(it.label)}</b><span class="dim sm">${it.partway?.length ? `${esc(it.partway.join(', '))} is partway through it` : it.heldFor.length ? `Not watched yet by ${esc(it.heldFor.join(', '))}` : 'Watched'}</span></span>
       <span class="fg-size">${gb(it.size)}</span><button class="rm-btn icon" data-rm="${it.torrentId}" title="Remove ${esc(it.label)}" aria-label="Remove ${esc(it.label)}">${trash}</button></li>`
@@ -3145,6 +3169,7 @@ function downloadsPanel(data, root) {
     /** One trash per show, opening a menu: the safe removal first, the one that also takes unwatched episodes second and only
         when there is something unwatched left to take. Two trash icons side by side said nothing about which was which. */
     const delMenu = (g) => {
+      if (g.seriesId == null) return '' // see gdel: its episodes each have their own Remove
       const own = g.items.filter((i) => !i.pk), done = own.filter((i) => (i.x.left ?? 0) === 0 && i.x.seedMet), total = own.reduce((n, i) => n + i.held, 0)
       // In episodes: a pack is every episode still in it, not one.
       const epsIn = (i) => Math.max(1, (i.x.pack?.list ?? []).filter((e) => e.status !== 'trimmed').length)
@@ -3198,7 +3223,7 @@ function downloadsPanel(data, root) {
         const toGo = (n) => n >= GIB ? gb(n) : `${Math.max(1, Math.round(n / 2 ** 20))} MB`
         const left = (x.left ?? 0) > 0
           ? `${x.progress != null ? pctOf(x.progress) + '% downloaded' : 'still downloading'} · ${toGo(x.left)} to go${!x.dlspeed ? ' · not moving right now' : ''}`
-          : finished ? `${x.seedNote || 'Seeding goal met'}${x.notWatched?.length ? ` · not watched yet by ${esc(x.notWatched.join(', '))}` : ''}${x.leaving_at ? ' · leaving soon' : ''}`
+          : finished ? `${x.seedNote || 'Seeding goal met'}${x.notWatched?.length ? ` · not watched yet by ${x.notWatched.join(', ')}` : ''}${x.leaving_at ? ' · leaving soon' : ''}` // escaped once, where it is drawn
           : (x.seedNote || `${Math.max(0, req.minHours - x.seedHours).toFixed(0)} h more seeding, or ratio ${x.ratio.toFixed(2)} of ${req.minRatio}:1`)
         return `<li class="trow tgrp"><div class="tgrp-body">${tposter(x.series_id)}<span class="tgrp-txt"><b>${esc(x.series)}</b>
             <span class="dim sm"><span class="badge ${cls}">${state}</span> ${shortName(x)}${x.is_pack ? ' · season pack' : ''} · ${esc(left)}</span></span></div>
@@ -3324,6 +3349,10 @@ function downloadsPanel(data, root) {
     for (const seriesId of ids) {
       try { removed += (await api('/api/admin/downloads/group-delete', { seriesId, season: null, mode: 'watched' })).removed ?? 0 } catch { failed++ }
     }
+    // Ones with no series id cannot go by show (see gdel): each finished, watched one is removed on its own.
+    for (const x of lastData.downloads.filter((x) => x.state === 'active' && !x.missing && x.series_id == null && (x.left ?? 0) === 0 && x.seedMet && !(x.notWatched?.length) && !(x.watching?.length))) {
+      try { await api('/api/admin/downloads/' + x.torrent_id, null, 'DELETE'); removed++ } catch { failed++ }
+    }
     flashNote(`Removed ${removed} watched episode${removed === 1 ? '' : 's'}${failed ? `; ${failed} show${failed === 1 ? '' : 's'} could not be cleared` : ''}`)
     draw(await api('/api/admin/downloads')); loadChart()
   }
@@ -3342,7 +3371,8 @@ function downloadsPanel(data, root) {
     if (m) m.hidden = true
     if (b) b.setAttribute('aria-expanded', 'false')
   })
-  document.addEventListener('click', (e) => { if (!e.target.closest?.('.trash')) closeTrash() })
+  const onDocClick = (e) => { if (!e.target.closest?.('.trash')) closeTrash() }
+  document.addEventListener('click', onDocClick) // taken off in this panel's cleanup, below
   function wire(el) {
     if (!el) return
     el.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => onRemove(b) })
@@ -3428,17 +3458,23 @@ function downloadsPanel(data, root) {
     // Nobody is looking at the torrent list (another Settings tab, or the app in the background): the three requests and the
     // redraw of a few hundred rows were a pointless hitch every 15 seconds, felt most on a TV.
     if (document.hidden || !/^#\/settings(\/torrents)?$/.test(location.hash)) return
-    const d = await api('/api/admin/downloads').catch(() => data)
+    // A failed refresh leaves the page as it is. Falling back to the data the page opened with brought back torrents that
+    // had been removed since.
+    const d = await api('/api/admin/downloads').catch(() => null)
+    if (!d) return
     lastHealth = await api('/api/admin/health').catch(() => lastHealth)
-    const rp = (await api('/api/admin/reports').catch(() => ({ reports: [] }))).reports
-    // Not while a Remove is waiting for its second press: the redraw would put the button back and lose the first one.
-    if (root.querySelector('[data-sure="1"]')) return
+    const rp = (await api('/api/admin/reports').catch(() => null))?.reports
+    // Not while a Remove is waiting for its second press (the redraw would put the button back and lose the first one), nor
+    // while a trash menu is open (it was redrawn closed, under the hand or the remote's highlight).
+    if (root.querySelector('[data-sure="1"], .tmenu:not([hidden])')) return
+    if (!rp) { keepFocus(root, () => draw(d)); return }
     keepFocus(root, () => { draw(d); reports(rp) })
   }, 15000)
   const t2 = setInterval(loadChart, 300000)
   let rz; const onResize = () => { clearTimeout(rz); rz = setTimeout(() => chartData && storageChart($('#tchart'), chartData), 150) }
   addEventListener('resize', onResize)
-  cleanup = () => { clearInterval(t); clearInterval(t2); clearTimeout(rz); removeEventListener('resize', onResize) }
+  const prevCleanup = cleanup
+  cleanup = () => { prevCleanup?.(); clearInterval(t); clearInterval(t2); clearTimeout(rz); removeEventListener('resize', onResize); document.removeEventListener('click', onDocClick) }
 }
 
 function familyPanel(data, root) {
@@ -3518,8 +3554,6 @@ function familyPanel(data, root) {
         }
       })
     })
-    // A click anywhere else closes an open Manage menu.
-    if (!root.dataset.menus) { root.dataset.menus = '1'; addEventListener('click', () => root.querySelectorAll('.pmenu:not([hidden])').forEach((m) => { m.hidden = true; m.parentElement.querySelector('.pmore')?.setAttribute('aria-expanded', 'false') })) }
     const nr = $('#newr')
     // Which quick pick the ratings now amount to, if any: changing a pill by hand moves the highlight (or clears it).
     const litPreset = () => {
@@ -3539,6 +3573,11 @@ function familyPanel(data, root) {
     }
   }
   paint()
+  // A click anywhere else closes an open Manage menu. Once per visit, and taken off when Settings is left.
+  const closeMenus = () => root.querySelectorAll('.pmenu:not([hidden])').forEach((m) => { m.hidden = true; m.parentElement.querySelector('.pmore')?.setAttribute('aria-expanded', 'false') })
+  addEventListener('click', closeMenus)
+  const prevCleanup = cleanup
+  cleanup = () => { prevCleanup?.(); removeEventListener('click', closeMenus) }
 }
 
 /** The encoder section: what the box is actually using, how, and the two choices that matter. */
@@ -3583,12 +3622,14 @@ function paceSection(pc) {
         <div class="dim" id="pcm" role="status"></div></form></div>`
 }
 
-/** How well the box has done at rating its shows, and what is feeding it: the answer to "why does this show have no stars". */
-async function ratingStatus(el) {
+/** How well the box has done at rating its shows, and what is feeding it: the answer to "why does this show have no stars".
+    `ask` is the request for it, shared by the redraws of one visit (see settingsPanel). */
+async function ratingStatus(el, ask = () => api('/api/admin/ratings')) {
   if (!el) return
   const n = (x) => Number(x).toLocaleString()
   try {
-    const r = await api('/api/admin/ratings')
+    const r = await ask()
+    if (!el.isConnected) return
     const sources = [r.omdb.configured ? `OMDb (${n(r.omdb.today)} of ${n(r.omdb.cap)} lookups used today${r.omdb.resumesAt ? `; it is refusing for now, asked again at ${new Date(r.omdb.resumesAt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''})` : 'OMDb: no key', r.tmdb ? 'TMDB' : 'TMDB: no key', r.tvmaze ? 'TVmaze' : ''].filter(Boolean).join(' · ')
     const pct = (a) => (r.shows ? Math.round((a / r.shows) * 100) : 0)
     el.innerHTML = `<div class="sub-h" style="margin:0">Ratings coverage</div>
@@ -3611,6 +3652,14 @@ function tvmazeLine(s) {
 function settingsPanel(data, root) {  let btn = data.btn, qbs = data.qb, tm = data.tmdb, om = data.omdb, os = data.opensubtitles, tc = data.transcode, pc = data.pace
   let tv = data.tvmaze ?? { url: '', defaultUrl: 'https://api.tvmaze.com', lastOkAt: null, lastAt: null, lastError: null }
   const paint = () => keepFocus(root, paintNow)
+  // The ratings coverage is asked once a visit, and again only when the OMDb or TMDB key changes. Every save or toggle in
+  // this panel redraws it, and each redraw asked the server to count every show again.
+  let ratingsAsk = null, ratingsFor = ''
+  const ratings = () => {
+    const keys = [om.configured, om.hint, om.source, tm.configured, tm.hint, tm.source].join('|')
+    if (!ratingsAsk || keys !== ratingsFor) { ratingsFor = keys; const p = ratingsAsk = api('/api/admin/ratings'); p.catch(() => { if (ratingsAsk === p) ratingsAsk = null }) } // a failure is asked again next time
+    return ratingsAsk
+  }
   const paintNow = () => {
     const state = btn.configured ? `Key set (ends in <code>${esc(btn.hint)}</code>)${btn.source === 'environment' ? ', from the server environment' : ''}` : 'No key set yet'
     root.innerHTML = `<div id="s-btn" class="ssec"><h2 class="stitle2">BroadcasTheNet</h2>
@@ -3657,7 +3706,7 @@ function settingsPanel(data, root) {  let btn = data.btn, qbs = data.qb, tm = da
     wire()
   }
   const wire = () => {
-    ratingStatus($('#rstat'))
+    ratingStatus($('#rstat'), ratings)
     const pmsg = (t) => { const el = $('#tm2'); if (el) el.textContent = t }
     const ps = $('#tprofile')
     if (ps) ps.onchange = async () => {
