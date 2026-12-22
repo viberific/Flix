@@ -10,7 +10,8 @@ import { copyOnly } from './settings.ts'
 import { qb, type QbFile } from './qb.ts'
 import { DeadTorrentLinkError, fetchTorrentFile } from './btn/client.ts'
 import { isVideo, parseEpisodeTag } from './btn/parse.ts'
-import { assertSpace } from './health.ts'
+import { assertSpace, reserveSpace } from './health.ts'
+import { addingNow, inDownloads } from './folder.ts'
 import { SUBFILE } from './transcode.ts'
 import { diag, hitch } from './diag.ts'
 import { catalogChanged, releasesChanged } from './seasons.ts'
@@ -32,15 +33,23 @@ const adding = new Map<number, Promise<boolean>>()
  */
 async function ensureAdded(rel: Release, origin: 'flix' | 'auto' = 'flix', needBytes = Number(rel.size ?? 0)): Promise<boolean> {
   const hash = rel.info_hash
-  let from: 'flix' | 'auto' | 'adopted' = origin
+  let from: 'flix' | 'auto' | 'adopted' | 'external' = origin
   let heldBack = false // a season pack added stopped: playback turns on only the wanted file(s) and then resumes it
-  const existed = !!(await qb.info(hash))
-  if (existed) {
-    // Already in the engine but not ours (downloaded by hand in the Downloads folder): take it over rather than fetch a second copy.
-    if (!db.prepare(`SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'`).get(rel.torrent_id)) { from = 'adopted'; await qb.addTags(hash, 'flix').catch(() => {}) }
+  let done = () => {}
+  const held = await qb.info(hash)
+  const existed = !!held
+  if (held) {
+    if (!db.prepare(`SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'`).get(rel.torrent_id)) {
+      // Already in the engine but not Flix's. Downloaded by hand into the Downloads folder: taken over, like the folder sync
+      // does, rather than fetched a second time. Anywhere else (an existing qBittorrent seeding someone's library) it is
+      // played where it is and never deleted, moved or tagged: Flix only ever removes what it downloaded or took over from
+      // the Downloads folder.
+      if (inDownloads(held.save_path)) { from = 'adopted'; await qb.addTags(hash, 'flix').catch(() => {}) } else from = 'external'
+    }
   } else {
     assertSpace(needBytes) // a season pack is fetched whole
     const file = await fetchTorrentFile(rel.torrent_link)
+    done = addingNow(hash) // the folder sync must not take this for one added by hand before its row is written below
     try {
       heldBack = !!rel.is_pack
       await qb.add(file, config.downloadDir, { paused: heldBack }) // straight into the Downloads folder: qBittorrent puts each torrent in its own named folder there
@@ -49,28 +58,31 @@ async function ensureAdded(rel: Release, origin: 'flix' | 'auto' = 'flix', needB
       forgetTorrentDone(rel.torrent_id)
     } catch (e) {
       // The reply is not the proof: qBittorrent can take the torrent and still answer oddly. If it is in the engine now, it was added.
-      if (!(await qb.info(hash).catch(() => undefined))) throw e
+      if (!(await qb.info(hash).catch(() => undefined))) { done(); throw e }
     }
+    reserveSpace(needBytes) // not on disk yet, but it will be: the next play is judged with it counted
   }
-  // Somebody is waiting on this one (not a quiet ahead-of-time fetch): skip the engine's queue and find peers now.
-  if (origin === 'flix' && !heldBack) {
-    const cur = await qb.info(hash).catch(() => undefined)
-    if (!cur || cur.progress < 1) { void qb.reannounce(hash); void qb.prioritize(hash) } // one already on disk needs neither
-  }
-  // wait for metadata (files list)
-  const deadline = Date.now() + 60_000
-  for (;;) {
-    const files = await qb.files(hash).catch(() => [] as QbFile[])
-    if (files.length) break
-    if (Date.now() > deadline) throw new Error('Timed out waiting for torrent metadata from the tracker')
-    await sleep(200)
-  }
-  db.prepare(`INSERT INTO downloads (torrent_id, info_hash, state, added_at, origin) VALUES (?,?, 'active', ?, ?)
-    ON CONFLICT(torrent_id) DO UPDATE SET origin = CASE WHEN state = 'active' THEN origin ELSE excluded.origin END, state='active', removed_at=NULL, remove_reason=NULL`).run(rel.torrent_id, hash, now(), from)
-  catalogChanged([rel.series_id]) // a release on the server counts as alive and playable: the cached listings must see it
-  // Asking for a show to be downloaded is asking for it back: a hidden one stops being hidden.
-  if (rel.series_id != null) unhideSeries(rel.series_id)
-  return existed
+  try {
+    // Somebody is waiting on this one (not a quiet ahead-of-time fetch): skip the engine's queue and find peers now.
+    if (origin === 'flix' && !heldBack) {
+      const cur = await qb.info(hash).catch(() => undefined)
+      if (!cur || cur.progress < 1) { void qb.reannounce(hash); void qb.prioritize(hash) } // one already on disk needs neither
+    }
+    // wait for metadata (files list)
+    const deadline = Date.now() + 60_000
+    for (;;) {
+      const files = await qb.files(hash).catch(() => [] as QbFile[])
+      if (files.length) break
+      if (Date.now() > deadline) throw new Error('Timed out waiting for torrent metadata from the tracker')
+      await sleep(200)
+    }
+    db.prepare(`INSERT INTO downloads (torrent_id, info_hash, state, added_at, origin) VALUES (?,?, 'active', ?, ?)
+      ON CONFLICT(torrent_id) DO UPDATE SET origin = CASE WHEN state = 'active' THEN origin ELSE excluded.origin END, state='active', removed_at=NULL, remove_reason=NULL`).run(rel.torrent_id, hash, now(), from)
+    catalogChanged([rel.series_id]) // a release on the server counts as alive and playable: the cached listings must see it
+    // Asking for a show to be downloaded is asking for it back: a hidden one stops being hidden.
+    if (rel.series_id != null) unhideSeries(rel.series_id)
+    return existed
+  } finally { done() }
 }
 
 /** qBittorrent's states for a torrent that is fetching nothing right now: stopped (v5) or paused (v4), or stopped by an error such as a full disk. */
@@ -105,8 +117,34 @@ function pickFromPack(files: QbFile[], userId: number, torrentId: number, label?
   return vids.find((f) => !done.has(f.index)) ?? vids[0]
 }
 
-/** Disk a play will take: always the whole release -- a season is fetched whole, so a pack counts in full. */
-const bytesToFetch = (rel: Release): number => Number(rel.size ?? 0)
+/**
+ * Disk a play will take: the whole release -- a season is fetched whole, so a pack counts in full -- except for an episode
+ * fetched ahead of time out of a pack, which is that one file and nothing else.
+ */
+const bytesToFetch = (rel: Release, auto?: boolean, label?: string): number =>
+  (auto && rel.is_pack ? packFileFor(rel, label)?.size : undefined) ?? Number(rel.size ?? 0)
+
+/** The file of a pack that holds the episode named by `label` (S01E04), from the pack's own file list. */
+function packFileFor(rel: Release, label?: string): { idx: number; size: number } | undefined {
+  const want = label ? parseEpisodeTag(label) : null
+  if (!want) return undefined
+  return db.prepare(`SELECT idx, size FROM pack_files WHERE torrent_id = ? AND COALESCE(season, ?) = ? AND episode <= ? AND COALESCE(episode_end, episode) >= ?
+    ORDER BY idx LIMIT 1`).get(rel.torrent_id, rel.season, want.season, want.episode, want.episode) as { idx: number; size: number } | undefined
+}
+
+/**
+ * Whether the episode an ahead-of-time fetch is for has already been watched or let go of by this person. Asked BEFORE
+ * anything is added: asked after, the torrent had already been fetched again from BTN and started, and went on downloading
+ * (and then had to seed 130 h) for nobody.
+ */
+function finishedAlready(userId: number, rel: Release, fileIndex: number | undefined, label?: string): boolean {
+  const idx = fileIndex ?? (rel.is_pack ? packFileFor(rel, label)?.idx : undefined)
+  if (rel.is_pack && idx === undefined) return false // which file it is is only known once the engine lists them (checked again then)
+  const q = idx === undefined
+    ? db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)').get(userId, rel.torrent_id)
+    : db.prepare('SELECT 1 FROM interests WHERE user_id = ? AND torrent_id = ? AND file_index = ? AND (watched_at IS NOT NULL OR released_at IS NOT NULL)').get(userId, rel.torrent_id, idx)
+  return !!q
+}
 
 /**
  * How many other releases one play will try after the best one turns out to be dead. Two is enough to get past a stale
@@ -186,8 +224,10 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
   if (copyOnly() && convertCost(rel as any) !== 0 && !db.prepare("SELECT 1 FROM downloads WHERE torrent_id = ? AND state = 'active'").get(torrentId)) {
     throw new Error('This copy would have to be converted, and Flix is set never to convert the picture, so it is not downloaded.')
   }
+  // Started ahead of time: never bring back something this person finished or let go of (checked again below, by the file).
+  if (opts.auto && finishedAlready(userId, rel, fileIndex, opts.episodeLabel)) throw new Error('already finished')
   let p = adding.get(torrentId)
-  if (!p) { p = ensureAdded(rel, opts.auto ? 'auto' : 'flix', bytesToFetch(rel)).finally(() => adding.delete(torrentId)); adding.set(torrentId, p) }
+  if (!p) { p = ensureAdded(rel, opts.auto ? 'auto' : 'flix', bytesToFetch(rel, opts.auto, opts.episodeLabel)).finally(() => adding.delete(torrentId)); adding.set(torrentId, p) }
   const existed = await p
 
   const files = await qb.files(rel.info_hash)
@@ -201,7 +241,9 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
   const wanted = new Set<number>()
   // Episodes already watched and taken out of this pack (packtrim.ts) are not fetched again just because another one is played.
   const trimmed = new Set((db.prepare('SELECT file_index FROM pack_trimmed WHERE torrent_id = ?').all(torrentId) as { file_index: number }[]).map((r) => r.file_index))
-  if (rel.is_pack) for (const f of files) if (!trimmed.has(f.index)) wanted.add(f.index)
+  // Fetched ahead of time, a pack is only the one episode: the README promises never a whole season, and the prefetch limits
+  // were judged on one episode's size. The season comes whole once somebody presses play on it.
+  if (rel.is_pack && !opts.auto) for (const f of files) if (!trimmed.has(f.index)) wanted.add(f.index)
   wanted.add(file.index)
   for (const f of files) if (SUBFILE.test(f.name)) wanted.add(f.index) // tiny, and the player offers them as subtitles
   // A torrent already in the engine was never checked against the free space (ensureAdded checks only a new one): a pack
@@ -213,9 +255,12 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
     // An episode on the box that is only short of a trimmed neighbour's edge is not a download either: on a full disk those few
     // megabytes used to get it refused for want of room.
     const need = addedBytes(files.filter((f) => f.progress >= 1 || trimmed.has(f.index) || !fileOnBox(torrentId, f)), wanted, IDLE_STATE.test(state))
-    if (need > 0) assertSpace(need)
+    if (need > 0) { assertSpace(need); reserveSpace(need) }
     await qb.resume(rel.info_hash).catch(() => {})
   }
+  // A pack added stopped for an ahead-of-time fetch has every file switched on by the engine: all but the one episode (and its
+  // subtitles) are switched off before it starts, or the whole season would come.
+  if (rel.is_pack && opts.auto && !existed) await qb.filePrio(rel.info_hash, files.filter((f) => !wanted.has(f.index) && f.priority > 0).map((f) => f.index), 0)
   db.prepare('DELETE FROM pack_trimmed WHERE torrent_id = ? AND file_index = ?').run(torrentId, file.index) // played again on purpose: it is fetched again
   const toEnable = files.filter((f) => wanted.has(f.index) && f.priority === 0).map((f) => f.index)
   await qb.filePrio(rel.info_hash, toEnable, 1)
@@ -226,7 +271,7 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
   }
 
   const t = now()
-  if (opts.auto) { // started ahead of time: never bring back something this person finished or let go of
+  if (opts.auto) { // the same check as before the add, now that the file is known for certain
     const ex = db.prepare('SELECT watched_at, released_at FROM interests WHERE user_id=? AND torrent_id=? AND file_index=?').get(userId, torrentId, file.index) as any
     if (ex && (ex.watched_at || ex.released_at)) throw new Error('already finished')
   }
@@ -242,6 +287,17 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
 interface Layout { files: QbFile[]; offsets: Map<number, number>; pieceSize: number; savePath: string; at: number }
 const layouts = new Map<string, Layout>()
 const pieceCache = new Map<string, { at: number; states: number[] }>()
+/**
+ * Both caches hold a few seconds' worth; an entry nobody has asked about for a minute is dropped, and so is everything of a
+ * torrent that is removed. Kept for ever, a season pack's piece list (thousands of numbers) stayed for every torrent ever played.
+ */
+const STALE_MS = 60_000
+function dropStale(at = Date.now()) {
+  for (const [h, l] of layouts) if (at - l.at > STALE_MS) layouts.delete(h)
+  for (const [h, c] of pieceCache) if (at - c.at > STALE_MS) pieceCache.delete(h)
+}
+/** Forget what was read about this torrent's files and pieces (it has been removed or changed under them). */
+export function forgetPieces(hash: string) { layouts.delete(hash); pieceCache.delete(hash) }
 
 async function layoutFor(hash: string): Promise<Layout> {
   const l = layouts.get(hash)
@@ -252,6 +308,7 @@ async function layoutFor(hash: string): Promise<Layout> {
   for (const f of [...listed].sort((a, b) => a.index - b.index)) { offsets.set(f.index, off); off += f.size }
   const files = await wholeBesideTrimmed(hash, listed, offsets, props.piece_size, props.save_path)
   const nl = { files, offsets, pieceSize: props.piece_size, savePath: props.save_path, at: Date.now() }
+  dropStale()
   layouts.set(hash, nl)
   return nl
 }
@@ -296,6 +353,7 @@ async function pieces(hash: string): Promise<number[]> {
   const c = pieceCache.get(hash)
   if (c && Date.now() - c.at < 250) return c.states
   const states = await qb.pieceStates(hash)
+  if (pieceCache.size > 8) dropStale()
   pieceCache.set(hash, { at: Date.now(), states })
   return states
 }
@@ -307,6 +365,9 @@ async function waitForBytes(hash: string, fileIndex: number, start: number, end:
   const deadline = Date.now() + timeoutMs
   const from = Date.now()
   let logged = false // one line per stall, not one per poll: a long wait must not bury the log it is recorded in
+  // How long to wait before asking again. A piece that is nearly here is asked about at once; a long wait is asked about less
+  // often (up to once a second), rather than reading the whole piece list from the engine four times a second for minutes.
+  let pause = 200, lastMissing = -1
   for (;;) {
     if (signal.aborted) throw new Error('aborted')
     const l = await layoutFor(hash)
@@ -332,7 +393,9 @@ async function waitForBytes(hash: string, fileIndex: number, start: number, end:
       hitch('pieces', 'gave up waiting for data', { file: fileIndex, atBytes: start, waitedMs: Date.now() - from, pieces: `${missing} missing of ${last - first + 1}` })
       throw new StreamTimeout('Timed out waiting for data (no seeders?)')
     }
-    await sleep(200)
+    pause = missing < lastMissing ? 200 : Math.min(1000, Math.round(pause * 1.5)) // something arrived: look again soon
+    lastMissing = missing
+    await sleep(pause)
   }
 }
 

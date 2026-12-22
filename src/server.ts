@@ -48,7 +48,7 @@ import { autoFetch, autoNext, fetchNextNow, nextEpisodeNoRoom, NEXT_EPISODE_AT, 
 import { ensureNet, isBrowsableService, isHiddenService, netInfo, startNetworkCrawler } from './networks.ts'
 import { tasteOf, tasteSort } from './taste.ts'
 import { diag, diagAll, diagCounts, diagFiles, diagTail, errInfo, redact } from './diag.ts'
-import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMissingFiles, relocateDownloads, removeDownload, seedStatus, startSweeper, unsettled, whyKept } from './retention.ts'
+import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMissingFiles, relocateDownloads, removalBlocked, removeDownload, seedingDone, startSweeper, unsettled, whyKept } from './retention.ts'
 import { trimPlan, trimPack } from './packtrim.ts'
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
@@ -940,7 +940,7 @@ async function spaceAdvice(): Promise<SpaceItem[]> {
     const t = all.get(r.info_hash.toLowerCase())
     if (!t || unsettled(t) || ((t.amount_left ?? 0) > 0 && !trimmedPackWhole(r.torrent_id))) continue
     const k = whyKept(t, r.torrent_id)
-    if (t.downloaded > 0 && !k.seed.met) continue // the seeding goal holds here as everywhere
+    if (removalBlocked(t, r.torrent_id)) continue // the seeding goal holds here as everywhere (and "downloaded 0" is not "owes nothing")
     if (pendingViewers(r.torrent_id).length) continue // somebody is partway through it
     const tier = k.notWatched.length ? 'seeded' : 'watched'
     const key = `${r.series_id}:${tier}`
@@ -1585,7 +1585,8 @@ app.get('/api/admin/downloads', admin, async () => {
     // 6.25 GB episode selected reads as 6.25 GB, which is the disk and the wait the person actually has.
     const w = await wantedBytes(d.torrent_id).catch(() => null)
     return { ...d, progress: w ? w.progress : t.progress, size: w ? w.wanted : t.total_size, held: w ? w.held : t.size * t.progress, total: t.total_size, uploaded: t.uploaded, dlspeed: t.dlspeed, upspeed: t.upspeed, seeds: t.num_seeds, peers: t.num_leechs,
-      engineState: t.state, eta: t.eta ?? null, left: w ? w.left : t.amount_left,
+      // A pack with watched episodes taken out is whole (trimmedPackWhole), though the engine counts the edges they took as left.
+      engineState: t.state, eta: t.eta ?? null, left: trimmedPackWhole(d.torrent_id) ? 0 : w ? w.left : t.amount_left,
       ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id), ...(await packState(d, t)) }
   }
   // A season pack: which of its watched episodes can go now, which cannot and why, and which already went (packtrim.ts).
@@ -1722,8 +1723,8 @@ app.delete('/api/admin/downloads/:id', admin, async (req) => {
   })
   if (!t)
     throw Object.assign(new Error('Could not read the torrent from the engine, so the BTN seeding requirement cannot be confirmed; refusing to remove'), { statusCode: 409 })
-  if (t.downloaded > 0 && !seedStatus(t).met)
-    throw Object.assign(new Error('BTN seeding requirement (130 h or 1:1) not met yet; refusing to remove'), { statusCode: 409 })
+  const blocked = removalBlocked(t, id)
+  if (blocked) throw Object.assign(new Error(blocked), { statusCode: 409 })
   // Nor while somebody is still partway through it: that would take the file out from under them.
   const watching = pendingViewers(id)
   if (watching.length)
@@ -1740,7 +1741,7 @@ app.delete('/api/admin/downloads/:id', admin, async (req) => {
  * it reaches it, because that goal is never broken. The engine must be readable for every member before anything is
  * touched (fail closed), and the removal itself is removeDownload(), the same call the single delete makes.
  */
-async function groupDelete(seriesId: number, season: number | null, mode: 'all' | 'watched', why: string, userId?: number) {
+async function groupDelete(seriesId: number, season: number | null, mode: 'all' | 'watched', why: string, userId?: number, listed?: Map<string, any>) {
   if (!Number.isInteger(seriesId)) throw Object.assign(new Error('Which show? No show was given'), { statusCode: 400 })
   if (season !== null && !Number.isInteger(season)) throw Object.assign(new Error('Which season? That season is not a number'), { statusCode: 400 })
   const rows = db.prepare(`SELECT d.torrent_id, d.info_hash, r.series, r.series_id, r.season, r.episode, r.episode_end, r.label, r.is_pack
@@ -1748,10 +1749,13 @@ async function groupDelete(seriesId: number, season: number | null, mode: 'all' 
     WHERE d.state = 'active' AND r.series_id = ?${season == null ? '' : ' AND r.season = ?'}`).all(seriesId, ...(season == null ? [] : [season])) as any[]
   if (!rows.length) throw Object.assign(new Error('Flix is not holding anything for this show any more'), { statusCode: 404 })
   // Read every member from the engine first. Fail closed: a member Flix cannot see cannot be proved to have met the goal.
+  // The engine's list is read once for all of them (or handed in, for a pass over every show), not one round trip each;
+  // only a member missing from it is asked about on its own.
   const live: GroupRow[] = []
   const engineOf = new Map<number, any>()
+  const all = listed ?? await engineByHash()
   for (const r of rows) {
-    const t = await engine.info(r.info_hash).catch((e: any) => {
+    const t = all.get(String(r.info_hash).toLowerCase()) ?? await engine.info(r.info_hash).catch((e: any) => {
       console.warn(`[admin] could not read engine state for ${r.info_hash} (${e?.message ?? e}); refusing group removal`)
       return null
     })
@@ -1759,7 +1763,7 @@ async function groupDelete(seriesId: number, season: number | null, mode: 'all' 
     engineOf.set(r.torrent_id, t)
     const k = whyKept(t, r.torrent_id)
     live.push({ torrent_id: r.torrent_id, series_id: r.series_id, series: r.series, season: r.season, episode: r.episode, episode_end: r.episode_end, is_pack: r.is_pack,
-      label: r.label, state: 'active', left: t.amount_left, size: t.size, seedMet: t.downloaded > 0 ? k.seed.met : true, ratio: k.seed.ratio, seedHours: k.seed.hours,
+      label: r.label, state: 'active', left: trimmedPackWhole(r.torrent_id) ? 0 : t.amount_left, size: t.size, seedMet: seedingDone(t, r.torrent_id), ratio: k.seed.ratio, seedHours: k.seed.hours,
       notWatched: k.notWatched, watching: pendingViewers(r.torrent_id) })
   }
   const plan = groupDeletePlan(live, { seriesId, season }, mode)
@@ -1833,8 +1837,9 @@ app.post('/api/admin/downloads/remove-watched-seeded', admin, async () => {
   if (!ids.length) throw Object.assign(new Error('Flix is not holding anything any more'), { statusCode: 404 })
   let removed = 0, trimmed = 0, freed = 0
   const failed: string[] = []
+  const listed = await engineByHash() // one read of the engine for every show, not one request per torrent
   for (const seriesId of ids) {
-    const r = await groupDelete(seriesId, null, 'watched', 'removed by admin from the low-space strip').catch((e: any) => {
+    const r = await groupDelete(seriesId, null, 'watched', 'removed by admin from the low-space strip', undefined, listed).catch((e: any) => {
       const m = String(e?.message ?? e)
       // "Nothing was removed" for one show is normal: it just has nothing finished yet. Anything else is worth saying.
       if (!/^Nothing was removed/.test(m)) failed.push(m)

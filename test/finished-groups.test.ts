@@ -25,8 +25,8 @@ const fake = createServer((req, res) => {
   const u = new URL(req.url ?? '/', 'http://x')
   if (u.pathname === '/api/v2/auth/login') { res.writeHead(200, { 'set-cookie': 'SID=1' }); return res.end('Ok.') }
   if (u.pathname === '/api/v2/torrents/info') {
-    const hash = u.searchParams.get('hashes')
-    const list = hash ? (state[hash] ? [state[hash]] : []) : Object.values(state)
+    const hash = u.searchParams.get('hashes') // one hash, or several joined with | (as qBittorrent takes them)
+    const list = hash ? hash.split('|').filter((h) => state[h]).map((h) => state[h]) : Object.values(state)
     res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(list))
   }
   if (u.pathname === '/api/v2/torrents/delete') {
@@ -228,4 +228,33 @@ test('Delete show never breaks the seeding goal: what is still owed is marked to
   assert.deepEqual(deleted.slice(before), ['h503'], 'the unwatched one goes')
   assert.equal((db.prepare(`SELECT state, remove_when_seeded FROM downloads WHERE torrent_id = 502`).get() as any).remove_when_seeded, 1)
   assert.equal((db.prepare(`SELECT state FROM downloads WHERE torrent_id = 502`).get() as any).state, 'active')
+})
+
+test('a season pack with watched episodes trimmed out of it counts as finished, though the engine counts their edges as left (B37)', async () => {
+  const { markFileDone } = await import('../src/wanted.ts')
+  rel.run(601, 902, 'Trimmed Bay', null, 'Trimmed Bay - Season 1', 'Season 1', 1, null, null, 1, 'h601')
+  down.run(601, 'h601', now() - 86400)
+  for (const i of [0, 1, 2]) db.prepare('INSERT INTO pack_files (torrent_id, idx, path, size, season, episode, episode_end) VALUES (601,?,?,?,1,?,?)').run(i, `TB.S01E0${i + 1}.mkv`, GB, i + 1, i + 1)
+  db.prepare('INSERT INTO pack_trimmed (torrent_id, file_index, trimmed_at, bytes) VALUES (601, 0, 0, ?)').run(GB)
+  markFileDone(601, 1); markFileDone(601, 2)
+  engine('h601', { sizeGb: 3, hours: 200, ratio: 1.2, left: 0.004 * GB }) // the broken pieces at E01's edges
+  const body = (await get('/api/admin/downloads')).json() as any
+  assert.equal(body.downloads.find((x: any) => x.torrent_id === 601).left, 0)
+  const show = body.finished.find((s: any) => s.seriesId === 902)
+  assert.ok(show, 'listed among what has finished seeding')
+  assert.deepEqual(show.seasons[0].items.map((i: any) => i.torrentId), [601])
+})
+
+test('Remove refuses a torrent that reads "downloaded 0" but was on the box and has not met the seeding goal (B7)', async () => {
+  const { markFileDone } = await import('../src/wanted.ts')
+  rel.run(701, 903, 'Reset Engine', null, 'Reset Engine - S01E01', 'S01E01', 1, 1, 1, 0, 'h701')
+  down.run(701, 'h701', now() - 86400)
+  engine('h701', { sizeGb: 2, hours: 3, ratio: 0 })
+  state.h701.downloaded = 0 // re-added with its data already here: the engine counts nothing downloaded
+  markFileDone(701, 0)
+  const before = deleted.length
+  const r = await app.inject({ method: 'DELETE', url: '/api/admin/downloads/701', headers: { cookie } })
+  assert.equal(r.statusCode, 409, r.body)
+  assert.match(r.body, /seeding requirement/)
+  assert.equal(deleted.length, before)
 })
