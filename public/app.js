@@ -19,11 +19,21 @@ window.__flixBooted = true
  * refuses, and all the app sees is a failed request. A second look with redirect:'manual'
  * turns that refusal into something readable: an opaqueredirect.
  */
-async function wentThroughGate() {
-  try {
-    const r = await fetch('/api/me', { redirect: 'manual', cache: 'no-store' })
-    return r.type === 'opaqueredirect' || (r.redirected && !String(r.url).endsWith('/api/me'))
-  } catch { return false }
+// One look answers every failure for a few seconds: while the server is down every call fails, and each used to send a probe
+// of its own (a page's worth of failing calls was twice as many failing requests). A device that knows it is offline has
+// no gate to find, so it sends none.
+let gateLook = null
+function wentThroughGate() {
+  if (!navigator.onLine) return Promise.resolve(false)
+  if (gateLook && Date.now() - gateLook.at < 5000) return gateLook.p
+  const p = (async () => {
+    try {
+      const r = await fetch('/api/me', { redirect: 'manual', cache: 'no-store' })
+      return r.type === 'opaqueredirect' || (r.redirected && !String(r.url).endsWith('/api/me'))
+    } catch { return false }
+  })()
+  gateLook = { at: Date.now(), p }
+  return p
 }
 
 const gated = (msg) => Object.assign(new Error(msg), { gate: true })
@@ -41,10 +51,16 @@ let logPlayer = null // set by playView: { pid, state() } -- the open player's o
 const logSeen = new Map()
 function clog(kind, data = {}, ctx = {}) {
   try {
+    // A device that knows it is offline cannot reach the box, so the line would only be one more failing request.
+    if (!navigator.onLine) return
     const now = Date.now(), seen = logSeen.get(kind) ?? { n: 0, at: now }
-    if (now - seen.at > 60_000) { seen.n = 0; seen.at = now }
-    if (++seen.n > 30 && !/error|fail/.test(kind)) return // 30 a minute of one kind is the story; errors always go
+    // 30 a minute of one kind is the story, errors included: an error thrown from a timer used to send several lines a
+    // second for as long as the page stayed open. How many were held back goes with the first line of the next minute.
+    let dropped = 0
+    if (now - seen.at > 60_000) { dropped = Math.max(0, seen.n - 30); seen.n = 0; seen.at = now }
     logSeen.set(kind, seen)
+    if (++seen.n > 30) return
+    if (dropped) data = { ...data, dropped }
     let st = {}
     try { st = logPlayer?.state?.() ?? {} } catch { /* the player is half torn down */ }
     const body = { kind, sid: LOG_SID, pid: logPlayer?.pid ?? null, ...data, ctx: { route: location.hash.slice(0, 80), ...st, ...ctx } }
@@ -77,16 +93,26 @@ try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (logPl
  * than after it (`ahead`): asked for once, the answer is handed to whichever call asks for that path next.
  */
 const pageCache = new Map()
-const PAGE_CACHE_MAX = 40
+// Home, Leaving soon and the last ten or so shows: each is a whole answer kept as text, and a television has little memory to spare.
+const PAGE_CACHE_MAX = 12
 const cacheable = (p) => p === '/api/home' || p === '/api/leaving' || /^\/api\/series\/\d+$/.test(p)
 const cacheKey = (p) => (me?.id ?? '-') + ' ' + p
-/** Set while a page is being drawn from what it was last drawn from: its requests are answered from pageCache, or fail. */
+/** Set only while a page's builder runs up to its first wait (keptView): its requests are answered from pageCache, or fail.
+    Never held across a wait, or a request from anywhere else that happened to go out meanwhile was answered from the
+    cache too (or failed with "not kept"). */
 let fromCache = false
+/** Starts a page's builder with its requests answered from pageCache. An async builder runs synchronously up to its first
+    await, which is where it asks for its answers, so the flag is set for exactly that and no longer. */
+function keptView(build) {
+  fromCache = true
+  try { return build() } finally { fromCache = false }
+}
 /** The paths whose answers came back different from the ones kept for them. */
 const pageChanged = new Set()
 const ahead = new Map()
 const askAhead = (path) => { if (ahead.has(path)) return; const p = apiFetch(path); p.catch(() => {}); ahead.set(path, p) }
-async function api(path, body, method, timeoutMs) {
+/** `signal` lets a caller drop a request it no longer wants (a search overtaken by more typing). */
+async function api(path, body, method, timeoutMs, signal) {
   const get = !body && (!method || method === 'GET')
   if (get && fromCache && cacheable(path)) {
     const kept = pageCache.get(cacheKey(path))
@@ -94,21 +120,24 @@ async function api(path, body, method, timeoutMs) {
     return JSON.parse(kept)
   }
   let p
-  if (get && ahead.has(path)) { p = ahead.get(path); ahead.delete(path) } else p = apiFetch(path, body, method, timeoutMs)
+  if (get && ahead.has(path)) { p = ahead.get(path); ahead.delete(path) } else p = apiFetch(path, body, method, timeoutMs, signal)
   const data = await p
   if (get && cacheable(path)) keepPage(path, data)
   return data
 }
 /** Keep an answer as the one a page is next drawn from; true when it differs from the one kept before. */
 function keepPage(path, data) {
-  const k = cacheKey(path), text = JSON.stringify(data)
+  // The answer's own text when there is one (rawText): the same as stringifying it again, without doing it on every fetch.
+  const k = cacheKey(path), text = rawText.get(data) ?? JSON.stringify(data)
   if (pageCache.get(k) === text) return false
   pageChanged.add(path)
   pageCache.delete(k); pageCache.set(k, text)
   if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value)
   return true
 }
-async function apiFetch(path, body, method, timeoutMs) {
+/** The text each JSON answer arrived as, for keepPage to compare and keep. */
+const rawText = new WeakMap()
+async function apiFetch(path, body, method, timeoutMs, signal) {
   const apiT0 = Date.now()
   let res
   if (path === '/api/diag/client' && body && !body.sid) {
@@ -118,8 +147,10 @@ async function apiFetch(path, body, method, timeoutMs) {
   }
   try {
     res = await fetch(path, { method: method ?? (body ? 'POST' : 'GET'), headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store',
-      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined })
+      signal: timeoutMs && signal && AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : timeoutMs ? AbortSignal.timeout(timeoutMs) : signal })
   } catch (e) {
+    // Dropped by the caller: nothing went wrong, so nothing is logged or probed.
+    if (e.name === 'AbortError' || signal?.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true })
     if (path !== '/api/diag/client') clog('apierror', {}, { path: path.split('?')[0].slice(0, 120), ms: Date.now() - apiT0, network: e.name || 'error', online: navigator.onLine })
     if (e.name === 'TimeoutError') throw new Error('The Flix server took too long to answer.')
     if (await wentThroughGate()) throw gated(GATE_MSG)
@@ -135,7 +166,11 @@ async function apiFetch(path, body, method, timeoutMs) {
     // is kept, so a caller can tell "the server is slow" from "the server said no".
     throw Object.assign(new Error(`Flix answered ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`), { status: res.status, gateway: res.status >= 502 })
   }
-  const data = await res.json().catch(() => ({}))
+  const raw = await res.text().catch(() => '')
+  if (signal?.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true })
+  let data
+  try { data = JSON.parse(raw) } catch { data = {} }
+  if (data && typeof data === 'object') rawText.set(data, raw)
   const took = Date.now() - apiT0
   if (res.status >= 500) clog('apierror', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took, said: String(data.error ?? '').slice(0, 200) })
   else if (took > 5000 && !path.startsWith('/api/diag')) clog('slowapi', {}, { path: path.split('?')[0].slice(0, 120), status: res.status, ms: took })
@@ -173,6 +208,8 @@ function avMark(id, name) {
   return `<span class="avm" style="--a:${a};--b:${b}" aria-hidden="true"><span>${esc(ch)}</span></span>`
 }
 
+/** Counts the logo's copies, for their gradient ids (I.logo). */
+let logoN = 0
 const I = {
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"/></svg>',
@@ -190,8 +227,10 @@ const I = {
   saved: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="m9.2 12.2 2 2 3.8-4.2"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="8.5" y="8.5" width="7" height="7" rx="1.2"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>',
-  // The F's middle arm is a play button. Same artwork as /icon.svg.
-  logo: '<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232838" stop-opacity=".5"/><stop offset="1" stop-color="#06070b" stop-opacity=".66"/></linearGradient><radialGradient id="fxl-hl" cx=".2" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient><radialGradient id="fxl-gl" cx=".88" cy="1" r=".95"><stop offset="0" stop-color="#ff3d6e" stop-opacity=".4"/><stop offset=".65" stop-color="#ff3d6e" stop-opacity="0"/></radialGradient><linearGradient id="fxl-ed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#ff8a4c" stop-opacity=".5"/></linearGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-gl)"/><rect width="512" height="512" rx="118" fill="url(#fxl-hl)"/><rect x="2" y="2" width="508" height="508" rx="116" fill="none" stroke="url(#fxl-ed)" stroke-width="4"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>',
+  // The F's middle arm is a play button. Same artwork as /icon.svg. A fresh set of gradient ids for every copy: they all
+  // shared one set before, which the page resolves to its first copy (the header's), and while the header is hidden the
+  // browser does not paint that copy's gradients, so every other logo on screen lost its glass tile.
+  get logo() { const n = ++logoN; return `<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="fxl-${n}-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232838" stop-opacity=".5"/><stop offset="1" stop-color="#06070b" stop-opacity=".66"/></linearGradient><radialGradient id="fxl-${n}-hl" cx=".2" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient><radialGradient id="fxl-${n}-gl" cx=".88" cy="1" r=".95"><stop offset="0" stop-color="#ff3d6e" stop-opacity=".4"/><stop offset=".65" stop-color="#ff3d6e" stop-opacity="0"/></radialGradient><linearGradient id="fxl-${n}-ed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#ff8a4c" stop-opacity=".5"/></linearGradient></defs><rect width="512" height="512" rx="118" fill="url(#fxl-${n}-bg)"/><rect width="512" height="512" rx="118" fill="url(#fxl-${n}-gl)"/><rect width="512" height="512" rx="118" fill="url(#fxl-${n}-hl)"/><rect x="2" y="2" width="508" height="508" rx="116" fill="none" stroke="url(#fxl-${n}-ed)" stroke-width="4"/><g fill="#fff"><rect x="140" y="116" width="76" height="280" rx="38"/><rect x="140" y="116" width="232" height="76" rx="38"/><path transform="translate(242 287) scale(.906) translate(-242 -287)" d="M242 228c0-16 17-26 31-18l102 59c14 8 14 28 0 36l-102 59c-14 8-31-2-31-18z"/></g></svg>` },
 }
 
 /** On a television a poster tile is asked for at 342px (src/art.ts getPosterThumb): a hundred full-size posters were
@@ -305,15 +344,21 @@ function renderTop() {
   // page, so the field keeps focus and the caret, and a slow answer never overwrites a newer one.
   // Asking BTN is slow and spends its API budget, so that waits until typing pauses rather than going out for every letter,
   // and an answer that would draw the same tiles again is left alone, so the grid does not flash while it settles.
-  let liveT = 0, fullT = 0, liveN = 0
+  // BTN is asked only from the third letter (two letters match half the catalogue and cost a search each), and a request
+  // overtaken by more typing is dropped rather than left to finish (liveStop).
+  let liveT = 0, fullT = 0, liveN = 0, liveStop = null
   const show = (view, v) => {
     if (!/^#?\/?(\?|$)/.test(location.hash)) return
     history.replaceState(null, '', v ? '#/?q=' + encodeURIComponent(v) : '#/')
     if (v && $('#app [data-live]')?.dataset.live === view.key) return
+    // The page drawn before this one is put away first, as route() does: Home's billboard trailer and slideshow otherwise
+    // lived on behind a detached billboard, one more with every letter typed and cleared.
+    cleanup?.(); cleanup = null
     view(); centerFills()
   }
   q.oninput = () => {
     clearTimeout(liveT); clearTimeout(fullT)
+    liveStop?.abort(); const stop = (liveStop = new AbortController()).signal
     const v = q.value.trim(), mine = ++liveN
     // Typing on any other page (a show, Settings) goes straight to the results, the way it does from Home: before this the
     // field took the letters and nothing happened until Enter. It is a page of its own, so Back returns to where it started,
@@ -321,11 +366,11 @@ function renderTop() {
     if (v && !/^#?\/?(\?|$)/.test(location.hash)) { keepSearch = true; go('#/?q=' + encodeURIComponent(v)); return }
     liveT = setTimeout(async () => {
       if (!v) { const r = await homeView('').catch(() => null); if (r && mine === liveN) { show(r, v); window.scrollTo({ top: 0, behavior: 'instant' }) } return }
-      const quick = await homeView(v, true).catch(() => null)
+      const quick = await homeView(v, true, stop).catch(() => null)
       if (quick && mine === liveN) show(quick, v)
     }, 120)
-    if (v.length >= 2) fullT = setTimeout(async () => {
-      const full = await homeView(v).catch(() => null)
+    if (v.length >= 3) fullT = setTimeout(async () => {
+      const full = await homeView(v, false, stop).catch(() => null)
       if (full && mine === liveN) show(full, v)
     }, 650)
   }
@@ -520,7 +565,7 @@ function downloadSheet({ seriesId, name, season }) {
   return new Promise((done) => {
     const m = document.createElement('div'); m.className = 'pin-modal'
     m.innerHTML = `<div class="pin-box dl-sheet" role="dialog" aria-modal="true" aria-labelledby="dst">
-      <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it ready, so episodes start instantly.</span></div></div>
+      <div class="dl-head"><span class="dl-poster"><img src="/api/art/${seriesId}/poster?w=342" alt="" onerror="this.remove()"></span><div class="dl-ht"><b id="dst">Download ${esc(name)}</b><span>Flix gets it ready, so episodes start instantly.</span></div></div>
       <div class="dl-opts" id="dopts" role="group" aria-label="What to download"><div class="dl-load">Checking what is available…</div></div>
       <div class="dl-warn" id="dwarn" role="status" hidden></div>
       <div class="row-form"><button type="button" class="btn" id="pc">Cancel</button><button type="button" class="btn primary" id="pok" disabled>Download</button></div></div>`
@@ -672,7 +717,7 @@ function spaceModal({ need = 0, auto = false, interrupt = false } = {}) {
       const list = $('#spl', m)
       if (!r.shows.length) { list.innerHTML = `<div class="sp-none">Nothing can safely go yet: everything here is still seeding, or someone is partway through it.</div>`; ((fits && $('#pok', m)) || $('#pc', m)).focus({ preventScroll: true }); return }
       list.innerHTML = `<div class="sp-h">${fits ? 'Room enough now. More you could clear' : 'Top picks to remove'}</div>` + r.shows.map((x, i) => `<div class="sp-item" data-i="${i}">
-          <span class="sp-pic"><img src="/api/art/${x.seriesId}/poster" alt="" onerror="this.remove()"></span>
+          <span class="sp-pic"><img src="/api/art/${x.seriesId}/poster?w=342" alt="" onerror="this.remove()"></span>
           <span class="sp-t"><b>${esc(x.name)}</b><small>${x.tier === 'watched' ? 'Everyone has watched it' : `Done seeding · Flix can fetch it again${x.waiting.length ? ` · not watched yet by ${esc(x.waiting.join(', '))}` : ''}`}</small><small class="sp-sz">${size(x.bytes)} · ${eps(x.episodes)}</small></span>
           ${r.canFree ? `<button type="button" class="btn sm" data-rm="${i}">Remove</button>` : ''}</div>`).join('')
         + (r.canFree ? '' : '<div class="sp-none">Ask a grown-up to remove one of these.</div>')
@@ -782,11 +827,17 @@ function rowShell(inner, cls = '', attrs = '') {
 const rowOf = (items, html) => rowShell(items.map(html).join(''))
 
 /* ---------- the Queue: what to resume, what is downloaded, and what to watch next ---------- */
+/** A Keep watching card's banner: the 640px copy the server keeps (BANNER_WIDTHS in art.ts) wherever that is sharp enough
+    for a card 246-450px wide, the 1280px original only on a dense screen; the television always takes the 640px one. */
+const wideSrc = (id) => {
+  const b = `/api/art/${id}/banner`
+  return isTv ? `src="${b}?w=640"` : `src="${b}?w=640" srcset="${b}?w=640 640w, ${b} 1280w" sizes="(max-width: 640px) 246px, 450px"`
+}
 /** The show to resume, wide: its banner (its poster when it has none), a play button, and how much is left. */
 const wideTile = (c, i) => {
   const left = c.next ? 'Up next' : `${Math.max(1, Math.ceil(((c.duration || 0) - (c.position || 0)) / 60))} min left`
   return `<button class="tile wide rise" style="--i:${Math.min(i, 12)}" data-s="${c.seriesId}" data-season="${c.season ?? ''}" data-label="${esc(c.label)}">
-  <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" decoding="async" src="/api/art/${c.seriesId}/banner${isTv ? '?w=640' : ''}" alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.src='${esc(c.poster)}'}">
+  <div class="poster ph" style="--h:${hue(c.series)}"><span class="ph-t">${esc(c.series)}</span><img class="fade" loading="lazy" decoding="async" ${wideSrc(c.seriesId)} alt="" onload="this.classList.add('in')" onerror="if(this.dataset.f){this.remove()}else{this.dataset.f=1;this.removeAttribute('srcset');this.src='${esc(c.poster)}'}">
     <span class="wide-pill">${left}</span><span class="wide-play">${I.play}</span>${c.next ? '' : `<div class="prog"><b style="width:${pct(c.position, c.duration)}%"></b></div>`}</div>
   <div class="tt">${esc(c.series)}</div><div class="ts">${esc(epName(c.label))}</div></button>`
 }
@@ -899,9 +950,9 @@ function wireLeavingPrompt() {
   lp.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close() } })
 }
 
-async function homeView(q, local = false) {
+async function homeView(q, local = false, signal) {
   const [list, home, leaving] = await Promise.all([
-    q ? api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : '')) : { series: [] },
+    q ? api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : ''), null, 'GET', 0, signal) : { series: [] },
     // `q` is null on the home page and '' when a search is cleared: both draw the home rows, so only a real search skips them.
     q ? { hero: null, sections: [] } : api('/api/home'),
     q ? { items: [] } : api('/api/leaving').catch(() => ({ items: [] })),
@@ -963,9 +1014,7 @@ async function homeView(q, local = false) {
     app.innerHTML = html
     wireRows(app)
     const drows = $('#discrows')
-    if (drows) fetch('/api/discover?rows=1').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
-      if (!drows.isConnected) return
-      if (!d) { drows.innerHTML = '<div class="empty">Could not read the library just now.</div>'; return }
+    const fillDisc = (d) => {
       // What the Queue already holds is not offered again here, as before; a row left with too little to scroll is dropped.
       const rows = (d.rows ?? []).map((r) => ({ ...r, series: r.series.filter((x) => !inQueue.has(x.id)) })).filter((r) => r.series.length >= 3)
       const disc = $('#disc')
@@ -979,7 +1028,27 @@ async function homeView(q, local = false) {
           rowShell(r.series.map(tile).join('') + (more && isTv ? `<a class="see-all" href="${href}" aria-label="${label}"><b>See all</b><span>${r.total} ${esc(r.genre)} shows</span>${I.next}</a>` : ''))
       }).join('')
       wireRows(drows)
-    })
+    }
+    // Drawn with the page from the last answer when there is one (discKept), so Home is its full height from the start: Back
+    // to a show in Discover lands where it left, with the highlight on it, and a quiet redraw no longer collapses the band to
+    // its placeholder and grows it again. The library is asked again only once that answer is a minute old.
+    if (drows) {
+      const who = me?.id ?? null, kept = discKept?.who === who ? discKept : null
+      if (kept) fillDisc(kept.d)
+      if (!kept || Date.now() - kept.at > DISC_FRESH_MS) fetch('/api/discover?rows=1').then((r) => (r.ok ? r.text() : null)).catch(() => null).then((text) => {
+        let d = null
+        try { d = text == null ? null : JSON.parse(text) } catch { /* not an answer */ }
+        if (!d) { if (!kept && drows.isConnected) drows.innerHTML = '<div class="empty">Could not read the library just now.</div>'; return }
+        if (kept && text === kept.text) { kept.at = Date.now(); return } // nothing new: what is on screen stays as it is
+        discKept = { who, at: Date.now(), d, text }
+        if (!drows.isConnected) return
+        // Redrawn under the highlight: the same row and place in it, as a quiet redraw does.
+        const st = drows.contains(document.activeElement) ? captureView() : null
+        fillDisc(d)
+        if (st) restoreView(st)
+        else payRestore() // a Back that arrived before the rows did lands now
+      })
+    }
     wireLeavingPrompt()
     const tb = $('#tobrowse'); if (tb) tb.onclick = () => { try { sessionStorage.setItem('flix.toDisc', '1') } catch { /* ignore */ } }
     let toDisc = false; try { toDisc = sessionStorage.getItem('flix.toDisc') === '1'; sessionStorage.removeItem('flix.toDisc') } catch { /* ignore */ }
@@ -999,8 +1068,10 @@ async function homeView(q, local = false) {
       if (stopTrailer) { const prev = cleanup; cleanup = () => { prev?.(); stopTrailer() } }
     }
     // The billboard's details and its episode come from the show itself, after the page has drawn: the row data has no
-    // summary, and Play should start the same episode the show page's Resume would.
-    if (hs) api('/api/series/' + hs.id).then(({ series: sd, episodes, current: told }) => {
+    // summary, and Play should start the same episode the show page's Resume would. Asked once per visit to Home: the draw
+    // from the page's last visit and the quiet redraw after it (and every letter of a cleared search) share the answer, and
+    // the last one fills the billboard at once while the fresh one is on its way.
+    const fillHero = ({ series: sd, episodes, current: told }) => {
       const current = freshCurrent(hs.id, told)
       if (!$('#hwatch')) return
       const bits = [sd.rating && sd.rating !== 'Unrated' ? `<span class="chip">${esc(sd.rating)}</span>` : '', sd.score ? `<span class="star">★ ${esc(sd.score.toFixed(1))}</span>` : '', sd.year ? `<span>${sd.year}</span>` : '', sd.genres?.length ? `<span>${esc(sd.genres.slice(0, 3).join(' · '))}</span>` : '']
@@ -1008,9 +1079,24 @@ async function homeView(q, local = false) {
       $('#hov').textContent = sd.overview || ''; $('#hov').classList.remove('wait')
       const { resume, hero: ep } = nextEpisode(episodes, current)
       if (ep) { const w = $('#hwatch'); w.href = playHref(hs.id, ep); $('span', w).textContent = `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` }
-    }).catch(() => { $('#hov')?.classList.remove('wait') })
+    }
+    if (hs) {
+      const who = me?.id ?? null, kept = heroKept?.who === who && heroKept.id === hs.id ? heroKept : null
+      let last = kept?.d
+      if (!last) try { last = JSON.parse(pageCache.get(cacheKey('/api/series/' + hs.id)) ?? 'null') } catch { /* none kept */ }
+      if (last) fillHero(last)
+      if (!kept || kept.nav !== navToken) {
+        const mine = (heroKept = { who, id: hs.id, nav: navToken, d: last })
+        api('/api/series/' + hs.id).then((d) => { mine.d = d; if (heroKept === mine) fillHero(d) }).catch(() => { $('#hov')?.classList.remove('wait') })
+      }
+    }
   }, { key })
 }
+/** The last Discover answer, as its text and as read, for the profile that asked (see homeView). */
+let discKept = null
+const DISC_FRESH_MS = 60_000
+/** The billboard show's own answer, and the visit to Home (navToken) it was asked for in. */
+let heroKept = null
 
 /* ---------- telling YouTube who is asking ----------
    Since 2025 YouTube refuses an embedded player that cannot say which site it is on: no Referer, and the player shows
@@ -1194,11 +1280,14 @@ function heroTrailer(hero, seriesId) {
   const say = (code) => { if (said) return; said = true; trailerDiag('billboard', cur, code, pstate()) }
   const fade = (on) => { box?.classList.toggle('on', on); hero.classList.toggle('tr-on', !!(on && box)) }
   async function start() {
+    // A billboard that is no longer on the page (a redraw that did not put this one away) stops here, for good.
+    if (!dead && !hero.isConnected) return stop()
     if (dead || document.hidden) return
     let ids
     try { ids = (await api(`/api/trailer/${seriesId}`)).ids } catch { return }
     if (dead || !ids?.length) return
     if (!isTv) try { await ytApi() } catch { return }
+    if (!dead && !hero.isConnected) return stop()
     if (dead || player || (isTv && aside)) return
     box = document.createElement('div'); box.className = 'hero-tr'; box.setAttribute('aria-hidden', 'true')
     box.innerHTML = '<div id="htp"></div>'
@@ -1219,11 +1308,11 @@ function heroTrailer(hero, seriesId) {
       if (!box?.isConnected) return
       const ph = document.createElement('div'); ph.id = 'htp'; box.prepend(ph)
       // In the TV app the show's next trailer is tried as Flix's own copy first; with none left, YouTube's player, from the first.
-      if (tvApp() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events); return }
+      if (tvApp() && ++n < ids.length) { cur = ids[n]; player = videoTrailer(ph, `/api/trailer/${seriesId}/video?v=${encodeURIComponent(cur)}`, events); armWatch(DIRECT_WAIT_MS); return }
       if (tvApp()) { n = 0; cur = ids[0] }
       viaDirect = false
       try { await ytApi() } catch { return gone() }
-      if (!dead && box?.isConnected) youTube()
+      if (!dead && box?.isConnected) { youTube(); armWatch(15000) }
     }
     const youTube = () => { player = new YT.Player('htp', { videoId: cur, host: 'https://www.youtube-nocookie.com',
       playerVars: { ...ytIdentity(), autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0 },
@@ -1253,12 +1342,17 @@ function heroTrailer(hero, seriesId) {
     }, { threshold: [0, 0.35, 0.6] })
     io.observe(hero)
     document.addEventListener('visibilitychange', onVis)
-    // A player that has shown no picture is not going to: put it away rather than leave an invisible one running under the billboard.
-    watch = setTimeout(() => { if (!shown) { say(null); gone() } }, 15000)
+    // A player that has shown no picture is not going to: put it away rather than leave an invisible one running under the
+    // billboard. The box's own copy gets as long as a row trailer's does (DIRECT_WAIT_MS): the first time a trailer is asked
+    // for, the box has to find (sometimes download) it, which took longer than the 15 s this was, so the billboard gave up
+    // on every trailer the box had not fetched before.
+    armWatch(viaDirect ? DIRECT_WAIT_MS : 15000)
   }
+  const armWatch = (ms) => { clearTimeout(watch); watch = setTimeout(() => { if (!shown) { say(null); gone() } }, ms) }
   const onVis = () => { if (document.hidden) { sound?.cancel(); try { player?.mute?.(); player?.pauseVideo?.() } catch { /* not ready */ } } else follow() }
   function gone() { sound?.cancel(); sound = null; settling?.(); settling = null; clearTimeout(watch); watch = null; hero.classList.remove('tr-on'); if (shown) { shown = false; trailerStopped() } try { player?.destroy?.() } catch { /* already gone */ } player = null; box?.remove(); box = null }
-  return () => { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); document.removeEventListener(PREVIEW_EVENT, onPreview); gone() }
+  function stop() { dead = true; clearTimeout(timer); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); document.removeEventListener(PREVIEW_EVENT, onPreview); gone() }
+  return stop
 }
 
 
@@ -2192,7 +2286,7 @@ function artSlideshow(items, opts = {}) {
     // A picture with no writing on it: the show's name is set at the bottom left in its own lettering (the logo), and a
     // backdrop with the title printed across it said it twice, in two places.
     const wide = `/api/art/${s.id}/${wideKind}`
-    $('.arts-bg', el).style.backgroundImage = `url("/api/art/${s.id}/poster")`
+    $('.arts-bg', el).style.backgroundImage = `url("/api/art/${s.id}/poster?w=342")` // blurred to nothing: the small copy does
     const info = $('.arts-info', el), logo = $('.arts-logo', el)
     $('.arts-t', el).textContent = s.name || ''
     $('.arts-tags', el).innerHTML = (s.tags || []).slice(0, 3).map((w) => `<span>${esc(w)}</span>`).join('<i aria-hidden="true"></i>')
@@ -2545,8 +2639,7 @@ async function seriesView(id) {
       if (!keepPage('/api/series/' + id, d)) return
       try { const { filling: _, ...w } = JSON.parse(was ?? 'null') ?? {}; if (JSON.stringify(w) === JSON.stringify(d)) return } catch { /* draw it */ } // the lookups found nothing new
       let render
-      fromCache = true
-      try { render = await seriesView(id) } catch { return } finally { fromCache = false }
+      try { render = await keptView(() => seriesView(id)) } catch { return }
       if (alive && token === navToken && location.hash === here) quietRedraw(render)
     }
     if (filling && !kept) fillIn()
@@ -2776,22 +2869,44 @@ function searchTvView() {
         </div>
       </aside>
       <section class="tvs-main" data-navzone="res"><h2 class="sec" id="tvsh"></h2><div class="grid tvs-grid" id="tvsg"></div></section></div>`
-    let v = saved, n = 0, t1 = 0, t2 = 0
+    let v = saved, n = 0, t1 = 0, t2 = 0, stopper = null
     const txt = $('#tvst'), ph = $('#tvsph'), head = $('#tvsh'), grid = $('#tvsg')
     const paint = (list = [], q) => {
       head.textContent = q ? (list.length ? `${list.length} show${list.length === 1 ? '' : 's'} for “${q}”` : `No shows match “${q}”`) : 'Recently added'
+      // The same shows again (BTN's answer adding nothing to what Flix already knew): the grid stays as it is, under the remote.
+      const ids = list.map((s) => s.id).join(',')
+      if (grid.dataset.ids === ids) return
+      // Otherwise the tile that had the highlight keeps it when it is still there, else the one in its place, so a viewer who
+      // had moved into the results is not dropped back to the page when BTN's answer arrives.
+      const had = grid.contains(document.activeElement) ? document.activeElement.closest('.tile') : null
+      const at = had ? [...grid.querySelectorAll('.tile')].indexOf(had) : -1, href = had?.getAttribute('href')
+      grid.dataset.ids = ids
       grid.innerHTML = list.map((s, i) => tile(s, i)).join('')
+      if (had) {
+        const tiles = [...grid.querySelectorAll('.tile')]
+        const to = tiles.find((t) => t.getAttribute('href') === href) ?? tiles[Math.min(at, tiles.length - 1)]
+        ;(to ?? $('.key[data-k="a"]'))?.focus({ preventScroll: true })
+      }
     }
     const run = () => {
       clearTimeout(t1); clearTimeout(t2)
+      // A request overtaken by another letter is dropped, not left to finish (and spend BTN's budget) for nothing.
+      stopper?.abort(); const stop = (stopper = new AbortController()).signal
       const q = v.trim(), mine = ++n
       try { sessionStorage.setItem('flix.tvq', v) } catch { /* no storage */ }
       txt.textContent = v; ph.hidden = !!v
-      // Nothing typed yet: the newest shows, so the right of the screen is never empty.
-      if (!q) { t1 = setTimeout(async () => { const r = await api('/api/series?local=1').catch(() => null); if (r && mine === n) paint(r.series.slice(0, 24), '') }, 60); return }
-      // What Flix already knows lands almost at once; BTN's wider answer follows once the typing pauses.
-      t1 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1').catch(() => null); if (r && mine === n) paint(r.series, q) }, 150)
-      if (q.length >= 2) t2 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q)).catch(() => null); if (r && mine === n) paint(r.series, q) }, 750)
+      // Nothing typed yet: the newest shows, so the right of the screen is never empty. Kept for a few minutes (tvRecent), so
+      // opening this screen again or clearing the field does not ask the server for the same list each time.
+      if (!q) {
+        if (tvRecent && Date.now() - tvRecent.at < TV_RECENT_MS && tvRecent.who === me?.id) { paint(tvRecent.list, ''); return }
+        t1 = setTimeout(async () => { const r = await api('/api/series?local=1', null, 'GET', 0, stop).catch(() => null); if (!r) return; tvRecent = { who: me?.id, at: Date.now(), list: r.series.slice(0, 24) }; if (mine === n) paint(tvRecent.list, '') }, 60)
+        return
+      }
+      // What Flix already knows lands almost at once; BTN's wider answer follows once the typing pauses. On a remote every
+      // letter is a few presses apart, so that pause is a long one, and BTN is asked only from the third letter: before
+      // this nearly every prefix was a BTN search of its own.
+      t1 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1', null, 'GET', 0, stop).catch(() => null); if (r && mine === n) paint(r.series, q) }, 150)
+      if (q.length >= 3) t2 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q), null, 'GET', 0, stop).catch(() => null); if (r && mine === n) paint(r.series, q) }, TV_BTN_PAUSE_MS)
     }
     const set = (x) => { v = x.slice(0, 40); run() }
     app.querySelectorAll('.key').forEach((b) => b.onclick = () => {
@@ -2809,11 +2924,16 @@ function searchTvView() {
     }
     addEventListener('keydown', onKey)
     const prev = cleanup
-    cleanup = () => { prev?.(); removeEventListener('keydown', onKey); clearTimeout(t1); clearTimeout(t2) }
+    cleanup = () => { prev?.(); removeEventListener('keydown', onKey); clearTimeout(t1); clearTimeout(t2); stopper?.abort() }
     run()
     $('.key[data-k="a"]')?.focus({ preventScroll: true }) // a remote starts on the keys
   }
 }
+/** The TV search screen's "Recently added", and how long it is shown again without asking. */
+let tvRecent = null
+const TV_RECENT_MS = 5 * 60_000
+/** How long the TV search waits after the last letter before asking BTN (letters on a remote are seconds apart). */
+const TV_BTN_PAUSE_MS = 1800
 
 async function settingsView(section = 'torrents') {
   const [downloads, health, reports, family, conns] = await Promise.all([
@@ -3918,6 +4038,9 @@ function syncDownloads() {
 }
 addEventListener('online', () => syncDownloads().catch(() => {}))
 
+/** The last route ended without reaching the server, and how many tries in a row have (reset once it answers, see route). */
+let wasOffline = false, offlineTries = 0
+const OFFLINE_WAITS = [5, 10, 20, 30]
 /** Shown when Flix can't be reached, instead of a blank page. Retries by itself. */
 function offlineView(why, isGate) {
   const admin = `https://${location.hostname}/`
@@ -3940,7 +4063,8 @@ function offlineView(why, isGate) {
   }
   $('#rt').onclick = () => route()
   // Counts down to the next try instead of saying "retrying" for ever, so it is plain that something is still happening.
-  let left = isGate ? 15 : 5
+  // Further apart the longer the server stays away (5, 10, 20, then every 30 s): each try is a round of failing requests.
+  let left = isGate ? 15 : OFFLINE_WAITS[Math.min(offlineTries++, OFFLINE_WAITS.length - 1)]
   clearTimeout(retryT)
   const tick = () => {
     const el = $('#ocd'); if (el) el.textContent = left > 0 ? `Trying again in ${left}s` : 'Trying now…'
@@ -3973,15 +4097,23 @@ function hbHasRemovable(d) {
 }
 
 let hbTimer = 0, hbRun = 0
+/** The last health report and when it came: coming back to Home within the minute draws the strip from it. */
+let hbLast = null
+const hbHome = () => location.hash === '#/' || location.hash === '' || location.hash === '#'
+/** Off Home: no strip, and no checks (each is two qBittorrent calls and a disk check on the box) until Home is back. */
+function hbStop() { clearTimeout(hbTimer); hbRun++; healthBanner.stale = false; document.getElementById('hb')?.remove() }
 /** Draws (or clears) the strip from a fresh health report. A strip that has not changed is left alone, so the minute-by-minute
     refresh never flickers; one that has is replaced. `after` re-checks once after that many ms (a removal frees space a little
-    after it is asked for, while the download engine deletes the files). */
-async function healthBanner(after) {
+    after it is asked for, while the download engine deletes the files). `reuse` takes a report under a minute old instead of
+    asking again (a page change back to Home). */
+async function healthBanner(after, reuse) {
   clearTimeout(hbTimer)
   const run = ++hbRun
-  // Keep the numbers current while the strip is up (not during an episode: leaving it runs this again): it used to show the free space from whenever the page was opened.
-  hbTimer = setTimeout(() => { if ($('.player')) return; if (document.visibilityState === 'visible') healthBanner().catch(() => {}); else healthBanner.stale = true }, after ?? 60_000)
-  const h = await api('/api/admin/health').catch(() => null)
+  // Keep the numbers current while the strip is up (not during an episode, nor off Home: coming back runs this again): it
+  // used to show the free space from whenever the page was opened.
+  hbTimer = setTimeout(() => { if ($('.player') || !hbHome()) return; if (document.visibilityState === 'visible') healthBanner().catch(() => {}); else healthBanner.stale = true }, after ?? 60_000)
+  const h = reuse && hbLast && Date.now() - hbLast.at < 60_000 ? hbLast.h : await api('/api/admin/health').catch(() => null)
+  if (h && h !== hbLast?.h) hbLast = { h, at: Date.now() }
   // banner === false: Settings-only issues (reported problems) never get a strip over the page.
   const issues = (h?.issues ?? []).filter((i) => i.level !== 'info' && i.banner !== false).map((i) => ({ ...i }))
   const low = issues.find((i) => i.title === HB_LOW)
@@ -4004,8 +4136,7 @@ async function healthBanner(after) {
   if (!h && old) return // could not ask: keep what is up rather than blanking it
   const bad = issues.filter((i) => !seen.has(hbKey(i)))
   // Home only, and only at the very top of it: the strip scrolls away with the page instead of following it down.
-  const onHome = location.hash === '#/' || location.hash === '' || location.hash === '#'
-  if (!bad.length || $('.player') || !onHome) { old?.remove(); return }
+  if (!bad.length || $('.player') || !hbHome()) { old?.remove(); return }
   const first = bad[0]
   const more = bad.length > 1 ? ` <span class="hbmore" title="${esc(bad.slice(1).map((i) => i.title).join('\n'))}">(+${bad.length - 1} more: ${esc(bad.slice(1).map((i) => i.title).join(', '))})</span>` : ''
   const text = `<b>${esc(first.title)}</b> <span class="hbd">${esc(first.detail)}</span>${more}`
@@ -4043,7 +4174,7 @@ async function healthBanner(after) {
   if (old) old.replaceWith(el); else app.prepend(el)
 }
 // Back on a tab that sat hidden past a refresh: check now rather than show what it said then.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && healthBanner.stale) { healthBanner.stale = false; healthBanner().catch(() => {}) } })
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && healthBanner.stale) { healthBanner.stale = false; if (hbHome()) healthBanner().catch(() => {}) } })
 
 /* ---------- TVs and keyboards: arrow keys move between things, Back goes back ---------- */
 // A text field is a stop like any other: without it here a remote can never reach the search bar, which is what made
@@ -4433,13 +4564,25 @@ function restoreView(v) {
     const pill = app.querySelector(`.pills[role="tablist"] .pill[data-k=${JSON.stringify(String(v.season))}]`)
     if (pill && pill.getAttribute('aria-selected') !== 'true') pill.click() // draws that season's episodes, synchronously
   }
+  restoreOwed = null
   window.scrollTo({ top: v.y, behavior: 'instant' })
   let el = null
   try { el = v.at?.sel ? app.querySelector(v.at.sel) : v.at ? app.querySelectorAll('.rowwrap')[v.at.row]?.querySelectorAll('.row-scroll > *')[v.at.idx] : null } catch { /* a selector that no longer parses */ }
   if (el && !el.matches(FOCUSABLE)) el = [...el.querySelectorAll(FOCUSABLE)][Math.max(0, v.at?.sub ?? 0)] ?? el.querySelector(FOCUSABLE) // a card: the stop inside it
-  if (!el) return
+  // Part of the page is not there yet (Home's Discover rows on a first visit): the scroll stopped short, or the place that had
+  // the highlight is missing. Owed until it arrives (payRestore), unless the person has moved on by then.
+  if (!el) { if (v.at || Math.abs(scrollY - v.y) > 2) restoreOwed = { hash: location.hash, v, y: scrollY, el: document.activeElement }; return }
   el.focus({ preventScroll: true })
   el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }) // the rail it sits in is brought round to it
+}
+/** A restoreView that could not land yet, and what the screen was when it stopped (see restoreView). */
+let restoreOwed = null
+/** Late content has arrived: finish a restore that was owed, if nothing has been scrolled or highlighted since. */
+function payRestore() {
+  const o = restoreOwed
+  restoreOwed = null
+  if (!o || o.hash !== location.hash || Math.abs(scrollY - o.y) > 2 || document.activeElement !== o.el) return
+  restoreView(o.v)
 }
 let staleShell = false
 /** What a page asks the server for, so the asking can start with the sign-in check. A show straight from the player waits
@@ -4455,8 +4598,7 @@ async function drawKept(parts, query, token, arrived) {
   if (!pagePaths(parts, query).length) return false
   if (profiles().length > 1 && !picked()) return false
   let render
-  fromCache = true
-  try { render = await (parts[0] === 'series' ? seriesView(parts[1]) : homeView(null)) } catch { return false } finally { fromCache = false }
+  try { render = await keptView(() => (parts[0] === 'series' ? seriesView(parts[1]) : homeView(null))) } catch { return false }
   if (token !== navToken) return false
   await swap(render)
   if (arrived && viewState.has(location.hash)) restoreView(viewState.get(location.hash))
@@ -4490,6 +4632,7 @@ async function route() {
   if (shell && (location.hash === '#/' || location.hash === '') && !hst?.guard) armRoot()
   cleanup?.(); cleanup = null
   clearTimeout(retryT)
+  restoreOwed = null
   const fromHash = lastHash
   cameFrom = fromHash
   lastHash = location.hash
@@ -4499,10 +4642,12 @@ async function route() {
   {
     const [p, q] = location.hash.slice(1).split('?')
     const ps = p.split('/').filter(Boolean)
-    if (me) pagePaths(ps, q).forEach(askAhead)
+    // Not while the server is known to be unreachable (wasOffline): each retry asked ahead for the page's answers too, and
+    // drew Home from its last visit only to put "Can't reach Flix" back over it once the sign-in check failed.
+    if (me && !wasOffline) pagePaths(ps, q).forEach(askAhead)
   }
   let instant = false
-  if (me && !staleShell) { const [p, q] = location.hash.slice(1).split('?'); instant = await drawKept(p.split('/').filter(Boolean), q, token, arrived) }
+  if (me && !staleShell && !wasOffline) { const [p, q] = location.hash.slice(1).split('?'); instant = await drawKept(p.split('/').filter(Boolean), q, token, arrived) }
   if (token !== navToken) return
   let st
   try { st = await api('/api/me', null, 'GET', 15000) } catch (e) {
@@ -4512,12 +4657,15 @@ async function route() {
       const [p0, p1] = location.hash.slice(1).split('?')[0].split('/').filter(Boolean)
       const render = p0 === 'offplay' && p1 ? await offlinePlayView(p1) : await downloadsView(true)
       if (token !== navToken) return
+      wasOffline = true
       clearTimeout(retryT); retryT = setTimeout(() => { if (!$('video')) route() }, 15000)
       return swap(render)
     }
+    wasOffline = true
     offlineView(e.message, !!e.gate)
     return
   }
+  wasOffline = false; offlineTries = 0
   me = st.user
   myState = st
   applyCueSize()
@@ -4562,7 +4710,9 @@ async function route() {
     }
     const took = Date.now() - routeT0
     if (took > 1500 && !instant && parts[0] !== 'play') clog('slowpage', {}, { page: parts[0] ?? 'home', ms: took })
-    if (me.is_admin && parts[0] !== 'play') healthBanner()
+    // The strip is only ever shown at the top of Home, so it is only checked there (see healthBanner).
+    if (me.is_admin && !parts.length && !query) healthBanner(undefined, true)
+    else hbStop()
   } catch (e) {
     clearTimeout(slow)
     // A page already drawn from its last visit stays up when the fresh answers fail to come (a show that has gone excepted).
