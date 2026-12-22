@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
 import Fastify from 'fastify'
-import { packed, pickEncoding, serveShellCompressed, shellFiles } from '../src/shellzip.ts'
+import { packed, pickEncoding, serveShellCompressed, shellFiles, stripCssComments } from '../src/shellzip.ts'
 
 test('the encoding answered is br, else gzip, else none; q=0 rules one out', () => {
   assert.equal(pickEncoding('gzip, deflate, br'), 'br')
@@ -16,18 +16,38 @@ test('the encoding answered is br, else gzip, else none; q=0 rules one out', () 
   assert.equal(pickEncoding('*'), 'gzip')
 })
 
-test('a compressed copy is made again when the file on disk changes, never served stale', () => {
+test('a compressed copy is made again when the file on disk changes, never served stale', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'flix-zip-'))
   const f = join(dir, 'a.js')
   writeFileSync(f, 'console.log(1)\n'.repeat(200))
-  const one = packed(f)!
+  const one = (await packed(f))!
   assert.equal(zlib.brotliDecompressSync(one.br).toString(), readFileSync(f, 'utf8'))
-  assert.equal(packed(f), one, 'unchanged file: the same copy')
+  assert.equal(await packed(f), one, 'unchanged file: the same copy')
+  const [x, y] = await Promise.all([packed(f), packed(f)])
+  assert.equal(x, y, 'two asking at once share one copy')
   writeFileSync(f, 'console.log(2)\n'.repeat(300))
   utimesSync(f, new Date(), new Date(Date.now() + 5000))
-  const two = packed(f)!
+  const two = (await packed(f))!
   assert.notEqual(two.tag, one.tag)
   assert.equal(zlib.gunzipSync(two.gz).toString(), readFileSync(f, 'utf8'))
+})
+
+test('the stylesheet loses its comments, but never one inside a string or url(), nor one that keeps two tokens apart', () => {
+  const css = '/* header */\n.a { color: red; } /* why */\n.b { content: "/* not a comment */"; background: url(/x/*.png); }\n.c{margin:1px/**/solid}\n'
+  assert.equal(stripCssComments(css), '\n.a { color: red; } \n.b { content: "/* not a comment */"; background: url(/x/*.png); }\n.c{margin:1px/**/solid}\n')
+  assert.equal(stripCssComments("a { content: 'it\\'s /* x */' }"), "a { content: 'it\\'s /* x */' }", 'an escaped quote does not end the string')
+  assert.equal(stripCssComments('a {}\n/* one\n   two */\nb {}\n'), 'a {}\nb {}\n', 'a comment on lines of its own leaves no gap')
+})
+
+test('the stylesheet served compressed is the file without comments, and every rule is still there', async () => {
+  const root = new URL('..', import.meta.url).pathname
+  const raw = readFileSync(join(root, 'public/style.css'), 'utf8')
+  const p = (await packed(join(root, 'public/style.css')))!
+  const sent = zlib.gunzipSync(p.gz).toString()
+  assert.ok(sent.length < raw.length * 0.85, `comments taken out (${raw.length} -> ${sent.length})`)
+  assert.ok(!/\/\*[\s\S]*?\*\//.test(sent.replace(/"[^"\n]*"|'[^'\n]*'|url\([^)]*\)/g, '').replace(/\S\/\*[\s\S]*?\*\/\S/g, '')), 'no comment left but ones that keep tokens apart')
+  const braces = (t: string) => (t.replace(/\/\*[\s\S]*?\*\//g, '').match(/[{}]/g) ?? []).length
+  assert.equal(braces(sent), braces(raw), 'the same rules')
 })
 
 test('the shell goes out compressed with an ETag that revalidates, and only the shell', async () => {

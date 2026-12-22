@@ -1,6 +1,6 @@
 import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
-import { serveShellCompressed, shellFiles } from './shellzip.ts'
+import { serveShellCompressed, shellFiles, SHELL_URLS } from './shellzip.ts'
 import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,8 +8,8 @@ import { cpus, freemem, loadavg, totalmem, uptime } from 'node:os'
 import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
-import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, setPrefs, isChild, hasPassword } from './auth.ts'
-import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
+import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, checkOwnPassword, writeOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, setPrefs, isChild, hasPassword, checkName, checkAvatar, checkPrefs } from './auth.ts'
+import { RATINGS, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
 import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
@@ -60,7 +60,12 @@ import { factsFor } from './facts.ts'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** This build's version, from package.json, so every log line from a run can be tied to the code that wrote it. */
 const APP_VERSION = (() => { try { return String(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version) } catch { return 'unknown' } })()
-export const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } })
+/**
+ * A request as Fastify's own log writes it: the same fields as its default, with the address passed through redact(). The
+ * default wrote every address whole, so the internal ffmpeg key (?k=) and a TV's signed token ended up in the Umbrel app log.
+ */
+export const logReq = (req: any) => ({ method: req.method, url: redact(req.url), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort })
+export const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info', serializers: { req: logReq } } })
 
 app.setErrorHandler((err: any, req: any, reply) => {
   const status = err instanceof RateLimitError ? 429 : err instanceof IpNotAuthorizedError ? 403 : err.statusCode ?? 500
@@ -157,7 +162,7 @@ if (config.publicUrl) {
 }
 
 // The app's own files go out brotli/gzip-compressed when the device takes it (see shellzip.ts); anything else, as before.
-serveShellCompressed(app, shellFiles(root))
+serveShellCompressed(app, shellFiles(root), SHELL_URLS)
 await app.register(fastifyStatic, { root: join(root, 'public') })
 await app.register(fastifyStatic, { root: join(root, 'node_modules/hls.js/dist'), prefix: '/vendor/', decorateReply: false })
 
@@ -173,10 +178,17 @@ app.get('/api/me', async (req) => {
 /** A person changing their own account: the name shown, their picture, their password. */
 app.patch('/api/me', { preHandler: requireUser }, async (req, reply) => {
   const me = req.user!
-  const b = req.body as any
+  const b = (req.body ?? {}) as any
   let out = me
-  if (b.newPassword !== undefined) setOwnPassword(me.id, String(b.currentPassword ?? ''), String(b.newPassword))
-  if (b.prefs !== undefined) out = setPrefs(me.id, b.prefs && typeof b.prefs === 'object' ? b.prefs : {})
+  // Every field is checked before anything is written. A new password signs every session out, so changing it together with a
+  // name that was then refused used to leave this browser signed out with nothing changed but the password.
+  const prefs = b.prefs && typeof b.prefs === 'object' ? b.prefs : {}
+  if (b.newPassword !== undefined) await checkOwnPassword(me.id, String(b.currentPassword ?? ''), String(b.newPassword))
+  if (b.prefs !== undefined) checkPrefs(prefs)
+  if (b.avatar !== undefined) checkAvatar(b.avatar === null || b.avatar === '' ? null : String(b.avatar))
+  if (b.name !== undefined) checkName(me.id, String(b.name))
+  if (b.newPassword !== undefined) writeOwnPassword(me.id, String(b.newPassword))
+  if (b.prefs !== undefined) out = setPrefs(me.id, prefs)
   if (b.avatar !== undefined) out = setAvatar(me.id, b.avatar === null || b.avatar === '' ? null : String(b.avatar))
   if (b.name !== undefined) out = renameUser(me.id, String(b.name))
   // A new password signs every device out, this one included -- so give this browser a fresh session and keep them here.
@@ -185,11 +197,17 @@ app.patch('/api/me', { preHandler: requireUser }, async (req, reply) => {
 })
 
 app.post('/api/login', async (req, reply) => {
-  const { name, password } = (req.body ?? {}) as any
-  const token = login(String(name ?? ''), String(password ?? ''))
-  if (!token) return reply.code(401).send({ error: 'Wrong username or password' })
-  setSessionCookie(reply, token)
-  return { user: userFor({ headers: { cookie: `flix_session=${token}` } } as any) }
+  const { name, password, pin } = (req.body ?? {}) as any
+  // The socket's address, not a forwarded one (see fromLoopback): behind Umbrel's proxy every attempt shares that address,
+  // which is why the per-address limit is the looser one and the per-name limit does most of the work.
+  const r = await login(String(name ?? ''), String(password || pin || ''), String(req.socket.remoteAddress ?? ''))
+  if ('refused' in r) {
+    if (r.refused === 'locked') return reply.code(429).send({ error: 'Too many wrong tries. Wait a few minutes.' })
+    if (r.refused === 'pin') return reply.code(401).send({ error: 'This profile has a PIN. Type it in the password box.', pin: true })
+    return reply.code(401).send({ error: 'Wrong username or password' })
+  }
+  setSessionCookie(reply, r.token)
+  return { user: userFor({ headers: { cookie: `flix_session=${r.token}` } } as any) }
 })
 /** A second session for this person, kept by the browser so "Who's watching?" can switch back to them without a password. */
 app.post('/api/device-token', { preHandler: requireUser }, async (req) => ({ token: newSession(req.user!.id) }))
@@ -198,7 +216,7 @@ app.post('/api/switch', async (req, reply) => {
   const uid = sessionUser(token)
   if (!uid) return reply.code(401).send({ error: 'That profile needs to sign in again' })
   if (userFor(req)?.id !== uid) { // moving between profiles; a PIN guards the one being opened
-    const ok = pinOk(uid, (req.body as any)?.pin)
+    const ok = await pinOk(uid, (req.body as any)?.pin)
     if (ok === 'locked') return reply.code(429).send({ error: 'Too many wrong tries. Wait a few minutes.', pin: true })
     if (!ok) return reply.code(403).send({ error: (req.body as any)?.pin ? 'Wrong PIN' : 'PIN needed', pin: true })
   }
@@ -219,9 +237,7 @@ app.post('/api/signup', async (req, reply) => {
   if (userCount() > 0) return reply.code(403).send({ error: 'Accounts are created by the admin. Ask them to add you.' })
   const b = (req.body ?? {}) as any
   const name = String(b.name ?? ''), password = String(b.password ?? '')
-  createUser(name, password, true)
-  const token = login(name, password)!
-  setSessionCookie(reply, token)
+  setSessionCookie(reply, newSession(createUser(name, password, true).id))
   return { ok: true }
 })
 
@@ -309,12 +325,15 @@ function searchIds(q: string) {
 
 app.get('/api/series', auth, async (req) => {
   const { q, local } = req.query as { q?: string; local?: string }
-  const f = ratingClause(req.user)
+  // From the cached, rating-filtered home rows (homeRows), like Discover: the grouped SQL this used to run read every release
+  // row of every match on each keystroke, and with nothing typed (the TV's search screen opening) the whole table.
   const query = () => {
     const ids = q ? searchIds(q) : null
     if (ids && !ids.length) return []
-    return db.prepare(`SELECT ${seriesCols}, MAX(COALESCE(m.m_rating, 'Unrated')) AS rating, MAX(m.m_score) AS score FROM releases ${META_JOIN}releases.series_id
-      WHERE ${f.sql}${ids ? ` AND series_id IN (${ids.map(() => '?').join(',')})` : ''} GROUP BY series_id ORDER BY latest DESC LIMIT 400`).all(...f.params, ...(ids ?? [])) as any[]
+    const rows = homeRows(req.user)
+    if (!ids) return rows
+    const want = new Set(ids)
+    return rows.filter((r) => want.has(r.id))
   }
   // `local` answers from what Flix already knows, instantly; the page follows up without it to bring in BTN's results.
   // A term searched on BTN in the last few minutes is not asked again.
@@ -331,7 +350,7 @@ app.get('/api/series', auth, async (req) => {
   // Search is a browse surface like Discover: a show on Netflix, Disney+ or Prime Video does not come back here (see
   // isBrowsableService). It opens and plays if it is already in My List or being watched, which is the person's own doing.
   const net = netInfo()
-  const rows = query().filter(isListed).filter((r) => isBrowsableService(net.get(r.id)?.streamer))
+  const rows = query().filter((r) => isListed(r) && isBrowsableService(net.get(r.id)?.streamer))
     .map((r, i) => [r, q ? searchScore(r.name ?? '', q) ?? 99 : 0, i] as const).sort((x, y) => x[1] - y[1] || x[2] - y[2]).map(([r]) => r).slice(0, 100)
   rows.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id))
   return { series: rows }
@@ -868,6 +887,17 @@ async function headOfNext(userId: number, seriesId: number, season: number | nul
   await prebuildHead(next.torrentId, f)
 }
 
+/**
+ * The file the player names, only when its torrent is one of this show's: the show is what was rating-checked, and a torrent
+ * id from another show (one this person may not see, say) would switch on that pack's next file and skip the real next episode.
+ */
+function showFileRef(body: unknown, seriesId: number) {
+  const ref = fileRef(body)
+  if (ref.torrentId <= 0) return ref
+  const r = db.prepare('SELECT series_id FROM releases WHERE torrent_id = ?').get(ref.torrentId) as { series_id: number | null } | undefined
+  return r?.series_id === seriesId ? ref : { torrentId: -1, fileIndex: -1 }
+}
+
 /** Partway through an episode: line up the next one (see autodl.ts for the limits). Quiet by design: it never fails the player. */
 app.post('/api/prefetch', auth, async (req) => {
   const { seriesId, season, label } = req.body as any
@@ -876,7 +906,7 @@ app.post('/api/prefetch', auth, async (req) => {
   void autoNext(uid, Number(seriesId), season ?? null, String(label ?? '')).then(() => headOfNext(uid, Number(seriesId), season ?? null, String(label ?? ''))).catch(() => {})
   // No room for it: said back, so the player can stop and ask ("Sorry for the interruption") rather than leave the next
   // episode quietly not coming. The file after this one in a pack, else the next single episode.
-  const { torrentId, fileIndex } = fileRef(req.body)
+  const { torrentId, fileIndex } = showFileRef(req.body, Number(seriesId))
   const noRoom = (torrentId > 0 ? await nextFileNoRoom(torrentId, fileIndex).catch(() => null) : null)
     ?? nextEpisodeNoRoom(uid, Number(seriesId), season ?? null, String(label ?? ''))
   return { ok: true, ...(noRoom ? { noRoom } : {}) }
@@ -885,7 +915,7 @@ app.post('/api/prefetch', auth, async (req) => {
 app.post('/api/space/next', auth, async (req) => {
   const { seriesId, season, label } = req.body as any
   if (!canViewSeries(req.user, Number(seriesId))) throw notFound()
-  const { torrentId, fileIndex } = fileRef(req.body)
+  const { torrentId, fileIndex } = showFileRef(req.body, Number(seriesId))
   const ok = (torrentId > 0 && await forceNextFile(torrentId, fileIndex)) || await fetchNextNow(req.user!.id, Number(seriesId), season ?? null, String(label ?? ''))
   return { ok }
 })
@@ -955,13 +985,16 @@ const mayFree = (u: any) => !!u?.is_admin || (Array.isArray(u?.allowed) ? u.allo
 
 app.get('/api/space/advice', auth, async (req) => {
   const need = Math.max(0, Number((req.query as any).need) || 0)
-  const list = await spaceAdvice()
-  return { space: spaceNow(), need, canFree: mayFree(req.user), shows: list.slice(0, 6).map(({ ids, ...x }) => x) }
+  // Only shows this person may see (a child was shown the titles of shows its rating keeps from it), and who is still to
+  // watch them only for someone who could act on it: everyone else is told to ask a grown-up, and needs no names for that.
+  const canFree = mayFree(req.user)
+  const list = (await spaceAdvice()).filter((x) => canViewSeries(req.user, x.seriesId))
+  return { space: spaceNow(), need, canFree, shows: list.slice(0, 6).map(({ ids, waiting, ...x }) => ({ ...x, waiting: canFree ? waiting : [] })) }
 })
 app.post('/api/space/free', auth, async (req) => {
   if (!mayFree(req.user)) throw Object.assign(new Error('Ask a grown-up to free up some space.'), { statusCode: 403 })
   const { seriesId, tier } = (req.body ?? {}) as { seriesId?: number; tier?: string }
-  const it = (await spaceAdvice()).find((x) => x.seriesId === Number(seriesId) && x.tier === tier)
+  const it = (await spaceAdvice()).find((x) => x.seriesId === Number(seriesId) && x.tier === tier && canViewSeries(req.user, x.seriesId))
   if (!it) throw Object.assign(new Error('That can’t be removed right now.'), { statusCode: 409 })
   let removed = 0, freed = 0
   for (const { id, hash } of it.ids) {

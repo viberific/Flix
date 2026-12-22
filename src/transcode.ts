@@ -178,7 +178,7 @@ async function readProbe(torrentId: number, fileIndex: number, opts: ProbeOption
   const input = probeSource(torrentId, fileIndex, opts)
   const ask = (ms: number) => execFileP('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-show_chapters', input], { timeout: ms, maxBuffer: 8 << 20 })
   const failed = (e: any, ms: number) => {
-    const err: any = new Error(`ffprobe failed (code=${e.code} signal=${e.signal} killed=${e.killed} budgetMs=${ms}): ${String(e.stderr || e.message).replace(config.internalKey, '***').trim().slice(0, 500)}`)
+    const err: any = new Error(`ffprobe failed (code=${e.code} signal=${e.signal} killed=${e.killed} budgetMs=${ms}): ${redact(String(e.stderr || e.message)).trim().slice(0, 500)}`)
     // A file still arriving that cannot be read yet is a wait, not a fault. The read through /raw ends early when a piece it
     // needs has not come in time (an MKV's index sits at its far end, and ffprobe seeks there), and ffprobe calls that "End
     // of file". The play showed "Flix couldn't open this episode" over a bar that was still moving. Said as a 503 with
@@ -286,8 +286,17 @@ const spawnRaw = (args: string[], low?: boolean) => (low && NICE
 const spawnFf = (args: string[], low?: boolean) => {
   const proc = spawnRaw(args, low)
   const started = Date.now()
-  let tail = ''
-  proc.stderr?.on('data', (d: Buffer) => { process.stderr.write(d); tail = (tail + String(d)).slice(-1500) })
+  let tail = '', part = ''
+  // Passed on a line at a time, redacted: ffmpeg names its input, and the input is the /raw address with the internal key in
+  // it. Whole lines (ffmpeg ends its progress lines with \r), so the key is never split across two writes and missed.
+  const pass = (text: string) => { if (text) process.stderr.write(redact(text)) }
+  proc.stderr?.on('data', (d: Buffer) => {
+    const s = part + String(d), cut = Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r')) + 1
+    pass(s.slice(0, cut)); part = s.slice(cut)
+    if (part.length > 4096) { pass(part); part = '' }
+    tail = (tail + String(d)).slice(-1500)
+  })
+  proc.stderr?.on('end', () => { pass(part); part = '' })
   proc.on('error', (e) => diag('ffmpeg', 'ffmpeg could not start', { ...errInfo(e), low: !!low }, 'error'))
   proc.on('exit', (code, signal) => {
     if (signal || code === 0 || code === null) return
@@ -838,7 +847,7 @@ export function keyframes(torrentId: number, fileIndex: number, source?: string,
         writeFileSync(file, JSON.stringify(k))
         return k
       })
-      .catch((e) => { hitch('hls', 'could not read the keyframes', { torrentId, fileIndex, why: String(e.message).replace(config.internalKey, '***').slice(0, 200) }); return null })
+      .catch((e) => { hitch('hls', 'could not read the keyframes', { torrentId, fileIndex, why: redact(String(e.message)).slice(0, 200) }); return null })
       .finally(() => kfBusy.delete(key))
     kfBusy.set(key, p)
   }
@@ -1296,7 +1305,7 @@ export async function subtitleVtt(torrentId: number, fileIndex: number, n: numbe
         }
         return vtt
       })
-      .catch((e) => { console.warn(`[subs] ${key}: ${String(e.stderr || e.message).replace(config.internalKey, '***').slice(0, 200)}`); return VTT_HEAD })
+      .catch((e) => { console.warn(`[subs] ${key}: ${redact(String(e.stderr || e.message)).slice(0, 200)}`); return VTT_HEAD })
       .finally(() => vttBusy.delete(key))
     vttBusy.set(key, p)
   }
