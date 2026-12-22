@@ -1,6 +1,7 @@
 // The Single Ladies S01E01 stall (19:12, 2026-10-25). Two defects, both here as regressions:
 //
-// A. The copy plan's playlist and the media it points at disagreed. The plan is cut on the film's own keyframes (b[],
+// A. The copy plan's playlist and the media it points at disagreed (each run now lands on its first piece's own
+//    keyframe and is cut from there, see copySeekAt; the history below is why). The plan is cut on the film's own keyframes (b[],
 //    every 4.004 s of a 2 h 6 GB WEB-DL) and each piece is cut for exactly its declared length -- but ffmpeg's input seek
 //    lands on the keyframe at or BEFORE the time asked, so a piece's picture begins up to one keyframe interval early and
 //    therefore ENDS one interval short of where the playlist says it ends. Seeking to 1152.3 s asked for a place in the last
@@ -15,7 +16,7 @@
 // Everything here is pure: no ffmpeg, no network, so it runs everywhere the unit tests do.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SEG, copyBounds, copyPieceLen, copyPlanFor } from '../src/transcode.ts'
+import { SEG, COPY_TAIL, copyBounds, copyCutTimes, copyPlanFor, copySeekAt } from '../src/transcode.ts'
 import { holdsDataAt, isPlaying } from '../public/playclock.js'
 
 // The real numbers, from the box: keyframes every 2.002 s, and b[287] / b[288] as the live job used them.
@@ -30,25 +31,49 @@ const plan = () => {
   return copyBounds(b, FILM, SEG)!
 }
 
-test('a copied piece covers its own declared span, so a seek into its last second finds picture', () => {
-  const b = plan()
-  const n = 287
-  assert.equal(b[n], B287)
-  assert.equal(b[n + 1], B288)
+/**
+ * Where ffmpeg's input seek lands for a copied picture: on the last keyframe at or before the time asked, after ffmpeg
+ * itself has taken 3/23 s off that time for a format that cannot seek to a presentation time when the picture has B-frames
+ * (an MKV of a normal WEB-DL). An MP4 seeks to the time as asked. Reproduced with ffmpeg 6.1 (B44).
+ */
+const land = (kf: number[], ask: number, bFrames: boolean) => { const t = ask - (bFrames ? 3 / 23 : 0); return [...kf].reverse().find((k) => k <= t + 1e-9) ?? kf[0] }
+/** Where the segment muxer cuts a run: at the first keyframe at or past each cut time, counted from the first packet. */
+const cutsOf = (kf: number[], first: number, times: number[]) => times.map((c) => kf.find((k) => k - first >= c - 0.05 - 1e-9)!)
 
-  // What the piece really holds: the seek always starts one keyframe interval early (that is the demuxer, whatever is
-  // asked for), and then runs for whatever length the cut asked ffmpeg for.
-  const covered = (from: number, to: number, cutGap: number) => b[from] - GAP + copyPieceLen(b, from, to, cutGap)
+for (const [what, bFrames] of [['an MKV with B-frames', true], ['an MP4', false]] as const) {
+  test(`a copied run lands on its first piece and cuts each later piece where the playlist says it starts: ${what}`, () => {
+    const b = plan()
+    const k: number[] = []
+    for (let t = 0; t + GAP < FILM; t += 2.002) k.push(Number(t.toFixed(3)))
+    assert.equal(b[287], B287)
+    assert.equal(b[288], B288)
+    for (const from of [0, 287, 1000]) {
+      const last = from + 6
+      const first = land(k, copySeekAt(k, b[from]), bFrames)
+      assert.ok(Math.abs(first - b[from]) < 1e-6, `the run from piece ${from} begins at ${first}, the playlist says ${b[from]}`)
+      const cuts = cutsOf(k, first, copyCutTimes(b, from, last))
+      cuts.forEach((c, i) => assert.ok(Math.abs(c - b[from + 1 + i]) < 1e-6, `piece ${from + 1 + i} begins at ${c}, the playlist says ${b[from + 1 + i]}`))
+      // The run's last piece runs on past its declared end, so the seek into 1152.3 s that stalled for ever finds picture.
+      assert.ok(b[last] + COPY_TAIL > b[last])
+    }
+  })
+}
 
-  // Before the fix the run was cut for the declared length alone, and the piece stopped 2 s short of 1153.152 -- which is
-  // the hole 1152.3 fell into.
-  assert.ok(covered(n, n + 1, 0) < B288, 'without the overlap the piece must fall short, or this test proves nothing')
-  assert.ok(covered(n, n + 1, 0) < 1152.3, 'the failing case: the media ends before the seek target')
-  assert.ok(covered(n, n + 1, GAP) >= B288, 'with one keyframe interval the piece reaches its declared end')
-  assert.ok(covered(n, n + 1, GAP) > 1152.3)
-
-  // And the same holds for every piece in the plan, not just the one that was reported.
-  for (let i = 0; i < b.length - 1; i++) assert.ok(covered(i, i + 1, GAP) >= b[i + 1] - 0.001, `piece ${i} does not reach its end`)
+test('scene-cut keyframes between the pieces\' own keyframes do not move a cut, and never pull the seek past the keyframe', () => {
+  // Every 2 s, plus a scene cut 0.2 s after a piece's keyframe and others in between: the old overlap was the file's
+  // SMALLEST gap, and here it would have been 0.2 s.
+  const k = [0, 2, 4, 4.2, 6, 7.1, 8, 10, 12, 12.3, 14, 16, 18, 20]
+  const b = copyBounds(k, 21, SEG)!
+  for (const bFrames of [true, false]) {
+    for (let from = 0; from < b.length - 2; from++) {
+      const first = land(k, copySeekAt(k, b[from]), bFrames)
+      // Two keyframes 0.2 s apart cannot both be told apart from a B-frame MKV's 0.13 s step back: the seek stays before the next one.
+      assert.ok(copySeekAt(k, b[from]) < (k.find((t) => t > b[from]) ?? Infinity), 'the ask never reaches the next keyframe')
+      if (Math.abs(first - b[from]) > 1e-6) continue
+      const cuts = cutsOf(k, first, copyCutTimes(b, from, b.length - 1))
+      cuts.forEach((c, i) => assert.ok(Math.abs(c - b[from + 1 + i]) < 1e-6, `piece ${from + 1 + i} begins at ${c}, not ${b[from + 1 + i]}`))
+    }
+  }
 })
 
 test('a probe that ran out of time cannot become a seek target', () => {
