@@ -24,11 +24,20 @@ export function plainWiki(t: string): string {
 /** Every {{Episode list ...}} block in the text, as its named parameters, with the season heading it sits under. */
 export function episodesFromWikitext(text: string): WikiEpisode[] {
   const out: WikiEpisode[] = []
-  let season = 1
-  const re = /^={2,5}\s*(?:Season|Series)\s+(\d+)[^=]*=+\s*$|\{\{\s*Episode list\b/gim
+  // Season 1 until a heading names one. Once one has, a heading at the same level or above that names no season
+  // ("Specials", "Webisodes", "Home media") ends it: the specials under it were being counted as the season before's.
+  let season: number | null = 1
+  let seasonLevel = 0
+  const re = /^(={2,5})\s*([^=\n]*?)\s*\1\s*$|\{\{\s*Episode list\b/gim
   let m: RegExpExecArray | null
   while ((m = re.exec(text))) {
-    if (m[1]) { season = Number(m[1]); continue }
+    if (m[1]) {
+      const level = m[1].length
+      const n = /^(?:Season|Series)\s+(\d+)/i.exec(m[2])
+      if (n) { season = Number(n[1]); seasonLevel = level }
+      else if (seasonLevel && level <= seasonLevel) season = null
+      continue
+    }
     // Read the block to its closing braces, counting nested templates and links so a pipe inside [[a|b]] is not a separator.
     let i = m.index + 2, depth = 1, start = i
     const params: string[] = []
@@ -46,7 +55,7 @@ export function episodesFromWikitext(text: string): WikiEpisode[] {
     const get = (k: RegExp) => { for (const p of params) { const eq = p.indexOf('='); if (eq > 0 && k.test(p.slice(0, eq).trim())) return p.slice(eq + 1) } return null }
     const num = get(/^EpisodeNumber2$/i) ?? get(/^EpisodeNumber$/i)
     const ep = Number(plainWiki(num ?? '').match(/\d+/)?.[0])
-    if (!ep) continue
+    if (!ep || season === null) continue
     const title = plainWiki(get(/^Title$/i) ?? '').replace(/^"|"$/g, '').replace(/^["“”]|["“”]$/g, '').trim()
     const sum = plainWiki(get(/^ShortSummary$/i) ?? get(/^Summary$/i) ?? '')
     out.push({ season, episode: ep, name: title || null, overview: sum.length >= 40 ? sum : null })
@@ -67,8 +76,9 @@ export async function wikiEpisodes(showName: string): Promise<WikiEpisode[]> {
   if (!base) return []
   const q = encodeURIComponent(`List of ${showName} episodes`)
   const hits: { title: string }[] = (await getJson(`${base}/w/api.php?action=query&list=search&srsearch=${q}&srlimit=5&format=json&formatversion=2`))?.query?.search ?? []
-  const want = norm(showName)
-  const page = hits.find((h) => /^list of /i.test(h.title) && /episodes/i.test(h.title) && norm(h.title).includes(want))
+  // Exactly "List of <show> episodes" (a disambiguation in brackets aside): "Lost" took "List of Lost Girl episodes".
+  const want = norm(`List of ${showName} episodes`)
+  const page = hits.find((h) => norm(h.title) === want)
   if (!page) return []
   const rev = (await getJson(`${base}/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&redirects=1&titles=${encodeURIComponent(page.title)}&format=json&formatversion=2`))?.query?.pages?.[0]
   const text: string = rev?.revisions?.[0]?.slots?.main?.content ?? ''
