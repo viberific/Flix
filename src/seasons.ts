@@ -113,19 +113,35 @@ const changedAt = new Map<number, number>()
  */
 export const catalogChanged = (seriesIds?: Iterable<number | null | undefined>) => {
   version++
-  if (!seriesIds) { fullAt = version; return }
-  for (const id of seriesIds) if (id != null) changedAt.set(id, version)
+  if (!seriesIds) { fullAt = version; changedAt.clear(); return }
+  for (const id of seriesIds) if (id != null) { changedAt.delete(id); changedAt.set(id, version) } // kept oldest first
+  fullAt = Math.max(fullAt, trimChanges(changedAt))
 }
 /** Past this many shows, a whole rescan is about as quick as redoing them one at a time. */
 const PATCH_MAX = 200
+/** How many change records are kept. A cache older than the oldest dropped one starts again in full, as it would have. */
+const KEEP_CHANGES = 20_000
+/**
+ * Drop the oldest change records past KEEP_CHANGES, and answer the version of the newest one dropped (0 for none). Every
+ * show the crawler ever named stayed in the map for good, and each lookup walked all of them.
+ */
+function trimChanges(m: Map<number, number>): number {
+  let dropped = 0
+  for (const [id, at] of m) {
+    if (m.size <= KEEP_CHANGES) break
+    m.delete(id); dropped = at
+  }
+  return dropped
+}
 /**
  * The shows that changed after version `v`, for a cache to redo just those; null when it has to start again in full
- * (a change that named no shows came after `v`, or too many shows changed to be worth patching).
+ * (a change that named no shows came after `v`, or more than `max` shows changed: by default, too many to be worth
+ * patching one at a time).
  */
-export function changedSince(v: number): Set<number> | null {
+export function changedSince(v: number, max = PATCH_MAX): Set<number> | null {
   if (fullAt > v) return null
   const out = new Set<number>()
-  for (const [id, at] of changedAt) if (at > v && out.add(id).size > PATCH_MAX) return null
+  for (const [id, at] of changedAt) if (at > v && out.add(id).size > max) return null
   return out
 }
 export const catalogVersion = () => version
@@ -138,8 +154,9 @@ const relChangedAt = new Map<number, number>()
  *  the lists built from these rows redo only those shows (see releasesChangedSince). */
 export const releasesChanged = (seriesIds?: Iterable<number | null | undefined>) => {
   relVersion++
-  if (!seriesIds) { relFullAt = relVersion; return }
-  for (const id of seriesIds) if (id != null) relChangedAt.set(id, relVersion)
+  if (!seriesIds) { relFullAt = relVersion; relChangedAt.clear(); return }
+  for (const id of seriesIds) if (id != null) { relChangedAt.delete(id); relChangedAt.set(id, relVersion) }
+  relFullAt = Math.max(relFullAt, trimChanges(relChangedAt))
 }
 /** changedSince(), for the release rows: the shows written after `v`, or null to start again in full. */
 export function releasesChangedSince(v: number): Set<number> | null {
@@ -204,13 +221,13 @@ function netFacts(ids: number[] | null = null): Map<number, { lang: string | nul
  */
 export function listable(): Map<number, Map<number, SeasonSource>> {
   if (cache?.v === version) return cache.map
-  const only = cache ? changedSince(cache.v) : null
-  // Too many shows changed to redo one at a time (a crawl tick touches hundreds, so changedSince gives up past PATCH_MAX):
-  // patch the show-level answers kept beside the full one instead of scanning every release again. The full scan is
-  // 4.5 s on the box, and the home screen needs this answer on every draw, so it must not be paid for a busy catalog.
-  const ids = only ? [...only] : null
-  const patched = only && cache ? patchListable(cache.map, ids!) : null
+  // However many shows changed: patchListable decides for itself when a patch would cost as much as the scan. With
+  // changedSince's own cap of 200 the patch never ran past it, and a few idle hours of crawling sent Home back to the full
+  // scan -- 4.5 s on the box, for an answer the home screen needs on every draw.
+  const only = cache ? changedSince(cache.v, Infinity) : null
+  const patched = only && cache ? patchListable(cache.map, [...only]) : null
   if (patched) { cache = { v: version, map: patched }; return patched }
+  // The full scan.
   const by = new Map<number, SeasonRow[]>()
   // The same rule as isAlive() in pick.ts: a release BTN no longer serves (dead_at) is not alive however many seeders its
   // stale listing still shows, or a dead pack would keep a season on it and lock every episode that whole singles could play.
@@ -218,20 +235,17 @@ export function listable(): Map<number, Map<number, SeasonSource>> {
         codec, resolution,
         ((dead_at IS NULL AND COALESCE(seeders, 0) > 0) OR EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active')) AS alive,
         EXISTS(SELECT 1 FROM downloads d WHERE d.torrent_id = releases.torrent_id AND d.state = 'active') AS held FROM releases
-      WHERE series_id IN (SELECT series_id FROM series_sync)${ids ? ` AND series_id IN (${ids.map(() => '?').join(',')})` : ''}`).all(...(ids ?? [])) as any[]) {
+      WHERE series_id IN (SELECT series_id FROM series_sync)`).all() as any[]) {
     const l = by.get(r.series_id) ?? by.set(r.series_id, []).get(r.series_id)!
     l.push(seasonRow(r))
   }
-  const facts = netFacts(ids)
+  const facts = netFacts()
   let genres: Map<number, string[]> | null = null // read only if a non-English show turns up
-  // Only some shows changed: start from the last answer, drop those shows from it and work them out again. A new Map, not
-  // the old one changed in place, so whoever still holds the last answer keeps a consistent one.
-  const map = only ? new Map(cache!.map) : new Map<number, Map<number, SeasonSource>>()
-  for (const id of only ?? []) map.delete(id)
+  const map = new Map<number, Map<number, SeasonSource>>()
   for (const [id, rows] of by) {
     const f = facts.get(id)
     if (!f) continue
-    if (!isEnglish(f.lang) && !isAnime((genres ??= genresBySeries(ids)).get(id) ?? [], f.lang)) continue
+    if (!isEnglish(f.lang) && !isAnime((genres ??= genresBySeries()).get(id) ?? [], f.lang)) continue
     const s = visibleSeasons(rows, f.counts)
     if (s.has(1)) map.set(id, s)
   }
@@ -247,7 +261,9 @@ export function listable(): Map<number, Map<number, SeasonSource>> {
  */
 function patchListable(last: Map<number, Map<number, SeasonSource>>, ids: number[]): Map<number, Map<number, SeasonSource>> | null {
   const list = [...new Set(ids)]
-  if (list.length > Math.max(PATCH_MAX, last.size / 2)) return null
+  // Its cost follows the shows named, the scan's every show read: past half of them the scan is as quick.
+  const shows = (db.prepare('SELECT COUNT(*) AS n FROM series_sync').get() as { n: number }).n
+  if (list.length > Math.max(PATCH_MAX, shows / 2)) return null
   const marks = list.map(() => '?').join(',')
   const by = new Map<number, SeasonRow[]>()
   for (const r of db.prepare(`SELECT series_id, season, episode, episode_end, is_pack,
