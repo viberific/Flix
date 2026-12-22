@@ -21,7 +21,7 @@ function seed(seriesId: number, w: number, h: number) {
   const hash = createHash('sha256').update(url).digest('hex').slice(0, 32)
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc=size=${w}x${h}`, '-frames:v', '1', '-y', join(process.env.DATA_DIR!, 'art', `${hash}.jpg`)])
   db.prepare(`INSERT INTO releases (torrent_id, series_id, series, series_poster, group_name, info_hash, fetched_at) VALUES (?, ?, 'Show', ?, 'g', 'h', ?)`).run(seriesId, seriesId, url, now())
-  db.prepare('INSERT INTO art_cache VALUES (?,?,?)').run(hash, 'image/jpeg', now())
+  db.prepare('INSERT INTO art_cache (url_hash, content_type, fetched_at) VALUES (?,?,?)').run(hash, 'image/jpeg', now())
 }
 const width = (path: string) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width', '-of', 'csv=p=0', path]).toString().trim())
 
