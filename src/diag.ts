@@ -13,7 +13,7 @@
  * Nothing here may ever take playback down: every write is best-effort and a failure turns the file off
  * rather than throwing.
  */
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
+import { appendFile, appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { config } from './config.ts'
 
@@ -77,6 +77,56 @@ function rotate(): void {
   size = 0
 }
 
+/**
+ * Lines waiting for the file. diag() is called on the hottest paths (every stream opened and closed, every piece waited for),
+ * and an appendFileSync there blocked the event loop on a disk write each time; now lines are gathered and written together a
+ * few hundred milliseconds later, off the event loop. An error is written at once, and so is whatever is waiting when the
+ * process exits, so the line that explains a crash is never left in memory.
+ */
+const FLUSH_MS = 300
+let pending: string[] = []
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+let writing = false
+
+/** Take what is waiting, rotating first if it would take the file past FILE_MAX. Null when there is nothing to write. */
+function takePending(): string | null {
+  if (!pending.length || !file) { pending = []; return null }
+  const text = pending.join('')
+  pending = []
+  if (size + text.length > FILE_MAX) rotate()
+  size += text.length
+  return text
+}
+function broken(): void {
+  fileBroken = true
+  file = null
+  pending = []
+}
+function flushLater(): void {
+  if (flushTimer || writing) return
+  flushTimer = setTimeout(flushNow, FLUSH_MS)
+  flushTimer.unref?.()
+}
+function flushNow(): void {
+  flushTimer = null
+  const text = takePending()
+  if (text === null || !file) return
+  writing = true
+  appendFile(file, text, (err) => {
+    writing = false
+    if (err) return broken()
+    if (pending.length) flushLater()
+  })
+}
+/** Write whatever is waiting now, on this thread: for an error, for the exit, and before the files are read back. */
+export function diagFlushSync(): void {
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
+  const text = takePending()
+  if (text === null || !file) return
+  try { appendFileSync(file, text) } catch { broken() }
+}
+process.on('exit', diagFlushSync)
+
 export function diag(area: string, msg: string, d?: Record<string, unknown>, lvl: DiagLevel = 'info'): void {
   const e: DiagEvent = { t: Date.now(), lvl, area, msg }
   if (d && Object.keys(d).length) e.d = d
@@ -85,14 +135,12 @@ export function diag(area: string, msg: string, d?: Record<string, unknown>, lvl
   open()
   if (!file) return
   try {
-    const line = JSON.stringify(e) + '\n'
-    if (size + line.length > FILE_MAX) { rotate(); }
-    appendFileSync(file, line)
-    size += line.length
+    pending.push(JSON.stringify(e) + '\n')
   } catch {
-    fileBroken = true
-    file = null
+    return // a value that cannot be written as JSON: kept in the ring only
   }
+  if (lvl === 'error') diagFlushSync()
+  else flushLater()
 }
 
 /** A hitch is a fault, not a fact: it gets the louder level and its own helper so it can be counted. */
@@ -134,7 +182,7 @@ export function timer(): () => number {
 
 /**
  * What may never reach the log: a television's signed token in a path (/api/tv/<token>/...), the internal key, a BTN key or
- * passkey in a URL, a cookie. Applied to every string that comes from outside this file's own sentences.
+ * passkey in a URL, any key, token, PIN or password in an address's query, a cookie. Applied to every string that comes from outside this file's own sentences.
  */
 export function redact(s: unknown): string {
   let out = String(s ?? '')
@@ -142,7 +190,7 @@ export function redact(s: unknown): string {
   if (config.btn?.apiKey) out = out.split(config.btn.apiKey).join('***')
   return out
     .replace(/\/api\/tv\/[^/\s?]+/g, '/api/tv/***')
-    .replace(/([?&](?:passkey|authkey|key|token|apikey|api_key)=)[^&\s]+/gi, '$1***')
+    .replace(/([?&](?:passkey|authkey|key|k|token|apikey|api_key|password|passwd|pass|pwd|pin|secret)=)[^&\s]+/gi, '$1***')
     .replace(/(cookie|authorization)(["':=\s]+)[^\s"',;]+/gi, '$1$2***')
 }
 
@@ -155,6 +203,7 @@ export function errInfo(e: any, lines = 5): Record<string, unknown> {
 
 /** Every file of the log, oldest first, as one text: what an admin downloads to send on. */
 export function diagAll(): string {
+  diagFlushSync()
   const age = (x: string) => (x === 'flix.log' ? 0 : Number(x.split('.').pop()) || 0) // flix.log.5 is the oldest, flix.log the newest
   const names = diagFiles().map((f) => f.name).sort((a, b) => age(b) - age(a))
   const parts: string[] = []
