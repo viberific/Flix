@@ -1071,9 +1071,11 @@ async function homeView(q, local = false, signal) {
     // summary, and Play should start the same episode the show page's Resume would. Asked once per visit to Home: the draw
     // from the page's last visit and the quiet redraw after it (and every letter of a cleared search) share the answer, and
     // the last one fills the billboard at once while the fresh one is on its way.
-    const fillHero = ({ series: sd, episodes, current: told }) => {
+    const fillHero = ({ series: sd, episodes, current: told } = {}) => {
+      // A kept answer that is not a whole show answer (an older shape, a show page's partial fill-in) is passed over: throwing
+      // here took the whole Home draw down with it, and Back landed at the top of the page.
+      if (!sd || !Array.isArray(episodes) || !$('#hwatch')) return
       const current = freshCurrent(hs.id, told)
-      if (!$('#hwatch')) return
       const bits = [sd.rating && sd.rating !== 'Unrated' ? `<span class="chip">${esc(sd.rating)}</span>` : '', sd.score ? `<span class="star">★ ${esc(sd.score.toFixed(1))}</span>` : '', sd.year ? `<span>${sd.year}</span>` : '', sd.genres?.length ? `<span>${esc(sd.genres.slice(0, 3).join(' · '))}</span>` : '']
       $('#hmeta').innerHTML = bits.filter(Boolean).join('')
       $('#hov').textContent = sd.overview || ''; $('#hov').classList.remove('wait')

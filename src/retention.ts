@@ -368,6 +368,10 @@ const noted = new Set<number>()
 
 /** Someone touched a download this recently: it may be playing right now, so it is never deleted for space. */
 export const PRUNE_BUSY_SEC = 1800
+/** How long after an episode was watched a touch counts as watching it again, not the end of the first watch (as in packtrim). */
+const REWATCH_SEC = 600
+const rewatching = (torrentId: number) => !!db.prepare(`SELECT 1 FROM interests WHERE torrent_id = ? AND released_at IS NULL AND updated_at > ?
+  AND (watched_at IS NULL OR updated_at > watched_at + ?)`).get(torrentId, now() - PRUNE_BUSY_SEC, REWATCH_SEC)
 
 /** A download that has passed every gate in whyKept() and is only waiting for disk pressure. */
 export interface PruneCandidate {
@@ -519,9 +523,10 @@ export async function sweep(): Promise<string[]> {
       if (why.deletable) pruneable.push({ torrentId: d.torrent_id, hash: d.info_hash, addedAt: d.added_at, bytes: Math.max(0, held - trimmedNow), deletable: true })
       continue
     }
-    // Somebody touched it in the last half hour: they may be watching it again right now (pressing play on a watched episode
-    // keeps it watched, so they are not a pending viewer), and the file would go from under the player. The next sweeps take it.
-    if (why.deletable && pruneHooks.busy(d.torrent_id)) continue
+    // Somebody is watching it again right now: pressing play on a watched episode keeps it watched, so they are not a pending
+    // viewer, and the file would go from under the player. A touch well after it was watched, in the last half hour, is
+    // that; the touch that marked it watched is not, so a download goes as soon as the last viewer finishes. The next sweeps take it.
+    if (why.deletable && rewatching(d.torrent_id)) continue
     if (why.deletable) {
       // One that cannot be removed right now (the engine did not answer) stays for the next sweep; the rest still go.
       try { await removeDownload(d.torrent_id, d.info_hash, 'all viewers done and seeding requirement met') } catch (e: any) { console.warn(`[retention] kept ${d.info_hash}: ${e.message}`); continue }

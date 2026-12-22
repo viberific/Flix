@@ -253,6 +253,20 @@ test('the sweep reads the engine once, and leaves a download somebody is watchin
   } finally { config.sweepGraceSec = grace }
 })
 
+test('the touch that marks an episode watched does not hold it: it goes as soon as the last viewer finishes (B28)', async () => {
+  db.exec(`UPDATE downloads SET state = 'removed'`)
+  const r = release()
+  db.prepare(`INSERT INTO downloads (torrent_id, info_hash, state, added_at) VALUES (?,?,'active',0)`).run(r.id, r.hash)
+  for (const u of db.prepare('SELECT id FROM users').all() as { id: number }[])
+    db.prepare(`INSERT INTO interests (user_id, torrent_id, file_index, created_at, updated_at, watched_at) VALUES (?,?,0,1,?,?)`).run(u.id, r.id, now(), now() - 30)
+  const t = engineRow(r.hash, { uploaded: 5000, seeding_time: 200 * 3600 })
+  engine({ listAll: () => [t], info: () => t })
+  const grace = config.sweepGraceSec; config.sweepGraceSec = 0
+  try {
+    assert.deepEqual(await sweep(), [r.hash])
+  } finally { config.sweepGraceSec = grace }
+})
+
 test('resume and stop remember which of qBittorrent’s two endpoints this engine answers (I49)', async () => {
   const hits: string[] = []
   const fake = createServer((q, s) => { hits.push(q.url!); const ok = /\/(start|stop)$/.test(q.url!); s.writeHead(ok ? 200 : 404); s.end('') })

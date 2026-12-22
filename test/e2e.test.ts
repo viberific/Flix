@@ -431,7 +431,8 @@ test('pending viewer blocks deletion even when seeding is met', async () => {
   try {
     assert.deepEqual(await sweep(), [], 'bob has not watched it yet')
     assert.ok(await qb.info(media['hls.mkv'].hash))
-    db.prepare(`UPDATE interests SET watched_at = 1 WHERE torrent_id = 1001`).run()
+    // bob finishes it now. (watched_at = 1 with a touch from just now would read as somebody watching it again, which holds it.)
+    db.prepare(`UPDATE interests SET watched_at = updated_at WHERE torrent_id = 1001`).run()
     assert.deepEqual(await sweep(), [media['hls.mkv'].hash])
   } finally { config.seed.minHours = orig }
 })
