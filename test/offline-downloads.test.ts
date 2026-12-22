@@ -131,3 +131,16 @@ test('a failed save can be tried again at once, not only after its error has bee
   while (dl.active.get(id)?.text !== 'again') await new Promise((r) => setTimeout(r, 1))
   dl.cancel(id)
 })
+
+test('saves run two at a time: a third waits for a slot, and starts once one finishes (I15)', async () => {
+  const gates: Array<() => void> = [], asked: number[] = []
+  const ep = (n: number) => ({ seriesId: 2, season: 1, label: `S01E0${n}`, seriesName: 'Queue' })
+  const ids = [1, 2, 3].map((n) => dl.start(ep(n), () => new Promise((_, no) => { asked.push(n); gates.push(() => no(new Error('stop'))) })))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(asked, [1, 2], 'only two asked the box to start')
+  gates.shift()!()
+  while (asked.length < 3) await new Promise((r) => setTimeout(r, 1))
+  assert.deepEqual(asked, [1, 2, 3])
+  for (const g of gates) g()
+  for (const id of ids) dl.cancel(id)
+})

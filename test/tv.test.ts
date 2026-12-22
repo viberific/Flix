@@ -135,7 +135,7 @@ test('the loading logo never moves when the line and the bar arrive: they hang f
 
 test('no room: a person pressing Download hears "Whoa there, tiger!", the next episode starting on its own hears "running low"', () => {
   assert.match(app, /auto \? 'We’re running low on space' : 'Whoa there, tiger!'/)
-  assert.match(app, /if \(e\.space && !play && alive\) \{ if \(await spaceModal\(\{ need: e\.need, auto: autoRun > 0 \}\) && alive\) return begin\(\) \}/, 'the player offers to make room, then tries again')
+  assert.match(app, /if \(e\.space && !play\) \{\n\s*const ok = await spaceModal\(\{ need: e\.need, auto: autoRun > 0 \}\)\n\s*if \(!current\(\)\) return\n\s*if \(ok\) return begin\(/, 'the player offers to make room, then tries again')
   assert.match(app, /if \(space && need > 0 && need > space\.room && !\(await makeRoom\(need\)\)\) return/, 'the Download sheet opens it instead of refusing')
   assert.match(app, /space: !!data\.space, need: Number\(data\.need\) \|\| 0/, 'a refusal for space is told apart from any other')
 })
@@ -166,7 +166,7 @@ test('Discover is a band of rows, one per genre in trending order, with nothing 
 test('a first download shows the trailer in the frame, facts under it and the bar, and nothing else', () => {
   assert.match(app, /if \(previewsOn\(\) && navigator\.onLine\) frameTrailer\(\)/, 'the Profile trailer switch is honoured here too')
   assert.match(app, /frameTr\?\.\(settled \|\| isTv\)/, 'the trailer goes the moment the episode does; at once on a television, whose decoder is starting')
-  assert.match(app, /clearTimeout\(stuckT\); frameTr\?\.\(true\);/, 'leaving the player stops it')
+  assert.match(app, /clearTimeout\(stuckT\); stopDrift\(\); frameTr\?\.\(true\);/, 'leaving the player stops it')
   assert.match(app, /introOff\(true\); frameTr\?\.\(true\); \$\('#wait'\)\?\.classList\.remove\('first'\)/, 'an error stops it and gets its message back')
   assert.doesNotMatch(app, /TIPS\[/, 'no tips')
   assert.match(css, /\.p-wait\.first:has\(> \.mark\) #msg, \.p-wait\.first:has\(> \.mark\) \.p-why \{ display: none; \}/, 'no status line or explanation')
@@ -227,7 +227,7 @@ test('a show that is playing takes the wait screen down even mid-hold, at HAVE_C
   // Every later 'playing' (after a stall, a retry, a reload) takes it down too, not only the first.
   assert.match(app, /v\.addEventListener\('playing', \(\) => \{ fileRetry = false; if \(started && !holding\) revealWait\(true\) \}\)/)
   // A new source drops the old one's hold.
-  assert.match(app, /started = false\n[^\n]*\n[^\n]*\n\s*clearTimeout\(holdT\); holding = false/)
+  assert.match(app, /started = false\n(?:[^\n]*\n){1,8}?\s*clearTimeout\(holdT\); holding = false/)
 })
 
 test('the Queue leads with the shows the most peers are downloading, and holds them back from the other rows', () => {

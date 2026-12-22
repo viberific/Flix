@@ -160,6 +160,16 @@ const json = async (r) => { const d = await r.json().catch(() => ({})); if (!r.o
  * Save one episode. `watch` asks the server to pick the source and start it (what pressing Play does); then we wait for the server to
  * have the whole file, ask it for a ≤1080p MP4, and stream that into Cache Storage.
  */
+/**
+ * Saves run two at a time. Each one starts a conversion on the box and streams a GB-sized file into storage, so starting a
+ * whole season at once had the box run an ffmpeg per episode while the phone wrote them all in parallel (I15).
+ */
+const SAVE_SLOTS = 2
+let running = 0
+const queued = []
+const takeSlot = () => (running < SAVE_SLOTS ? (running++, Promise.resolve()) : new Promise((res) => queued.push(res)))
+const giveSlot = () => { const next = queued.shift(); if (next) next(); else running-- }
+
 export function start(ep, watch) {
   const id = idOf(ep.seriesId, ep.season, ep.label), name = [ep.seriesName, ep.label].filter(Boolean).join(' · ')
   // A failed one stays on show for a few seconds with "Tap to try again": a tap then starts it again at once.
@@ -168,9 +178,12 @@ export function start(ep, watch) {
   const ac = new AbortController(), signal = ac.signal
   aborts.set(id, ac)
   const run = async () => {
+    await takeSlot()
     const c = await open(), made = []
     const put = async (url, res) => { made.push(url); await c.put(url, res) }
     try {
+      // Cancelled while it waited for a slot: nothing was asked of the box yet.
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       navigator.storage?.persist?.().catch(() => {})
       const play = await watch()
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -230,7 +243,7 @@ export function start(ep, watch) {
       tick(id, { text: full ? 'This device is out of space.' : e.message || 'The download failed.', error: true, pct: 0 })
       const shown = active.get(id)
       setTimeout(() => { if (active.get(id) === shown) drop(id) }, 8000) // not a later try that is running or failed since
-    }
+    } finally { giveSlot() }
   }
   // Held for the whole save, so a sweep in another tab of the app leaves this one's files alone (see sweepOnce).
   if (navigator.locks?.request) navigator.locks.request(lockName(id), run).catch(() => {})

@@ -789,7 +789,7 @@ function authView(needsSetup) {
     app.innerHTML = `<div class="auth-wrap"><form class="auth" method="post"><div class="brand">${I.logo}<span>Flix</span></div>
       <h1 style="text-align:center">${needsSetup ? 'Create the admin account' : 'Welcome back'}</h1>
       <input class="field" name="name" placeholder="Username" autocomplete="username" value="${esc(signinHint)}" required>
-      <input class="field" name="password" type="password" placeholder="${needsSetup ? 'Password' : 'Password (kids leave this empty)'}" autocomplete="${needsSetup ? 'new-password' : 'current-password'}" ${needsSetup ? 'required minlength="8" aria-describedby="pwh"' : ''}>${needsSetup ? '<p class="dim sm auth-hint" id="pwh">At least 8 characters. You add the rest of the family after this, in Settings.</p>' : ''}
+      <input class="field" name="password" type="password" placeholder="${needsSetup ? 'Password' : 'Password (kids: their PIN, or leave empty)'}" autocomplete="${needsSetup ? 'new-password' : 'current-password'}" ${needsSetup ? 'required minlength="8" aria-describedby="pwh"' : ''}>${needsSetup ? '<p class="dim sm auth-hint" id="pwh">At least 8 characters. You add the rest of the family after this, in Settings.</p>' : ''}
       <button class="btn primary" style="width:100%">${needsSetup ? 'Create account' : 'Sign in'}</button><div class="err" id="err" role="alert"></div></form></div>`
     // OK on the username moves on to the password rather than submitting half a form (a remote's keyboard ends with OK).
     const form = app.querySelector('form.auth'), nameIn = form.querySelector('input[name=name]'), passIn = form.querySelector('input[name=password]')
@@ -2262,7 +2262,7 @@ function artSlideshow(items, opts = {}) {
   // Laid out the way a television's own streaming app idles: the art fills the screen, the show's title (its own logo when
   // TMDB has one, else its name) sits at the bottom left with three words about it underneath, and Flix's mark is at the
   // bottom right.
-  box.innerHTML = [0, 1].map(() => '<div class="arts-l"><i class="arts-bg"></i><img class="arts-p" alt=""><i class="arts-shade"></i><div class="arts-info"><img class="arts-logo" alt=""><b class="arts-t"></b><div class="arts-tags"></div></div></div>').join('')
+  box.innerHTML = [0, 1].map(() => '<div class="arts-l"><img class="arts-p" alt=""><i class="arts-shade"></i><div class="arts-info"><img class="arts-logo" alt=""><b class="arts-t"></b><div class="arts-tags"></div></div></div>').join('')
     + `<div class="arts-brand">${I.logo}<span>Flix</span></div>`
   const lay = [...box.querySelectorAll('.arts-l')]
   const warm = new Map()
@@ -2286,7 +2286,6 @@ function artSlideshow(items, opts = {}) {
     // A picture with no writing on it: the show's name is set at the bottom left in its own lettering (the logo), and a
     // backdrop with the title printed across it said it twice, in two places.
     const wide = `/api/art/${s.id}/${wideKind}`
-    $('.arts-bg', el).style.backgroundImage = `url("/api/art/${s.id}/poster?w=342")` // blurred to nothing: the small copy does
     const info = $('.arts-info', el), logo = $('.arts-logo', el)
     $('.arts-t', el).textContent = s.name || ''
     $('.arts-tags', el).innerHTML = (s.tags || []).slice(0, 3).map((w) => `<span>${esc(w)}</span>`).join('<i aria-hidden="true"></i>')

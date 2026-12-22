@@ -1097,9 +1097,6 @@ svg.inl { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 /* ART_FADE_S: one picture fades slowly into the next (app.js holds each for 15 s first). */
 .arts-l { position: absolute; inset: 0; opacity: 0; transition: opacity 4s ease-in-out; }
 .arts-l.on { opacity: 1; }
-/* The blurred poster layer is never seen: every slide is wide art that covers the whole screen (.arts-p.cover), and a slide
-   only fades in once that picture has arrived. Not drawn, it costs no download, no decode and no full-screen blur each slide. */
-.arts-bg { display: none; }
 .arts-p { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 /* wide art: the whole screen, drifting slowly from right to left as a television idles */
 .arts-p.cover { inset: -5%; width: 110%; height: 110%; animation: artsPan 20s linear both; }

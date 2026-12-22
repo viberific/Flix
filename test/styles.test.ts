@@ -98,7 +98,10 @@ test('a television drops the blurs and the mask its blanket rules missed (I28, I
 })
 
 test('the slideshow does not draw its always-covered poster layer (I60)', () => {
-  assert.match(rule('.arts-bg'), /^\s*display: none;\s*$/)
+  // The layer is gone altogether: every slide is wide art that covers the screen, so the blurred poster under it was a
+  // download, a decode and a full-screen blur every slide for nothing.
+  assert.doesNotMatch(readFileSync(new URL('../public/app.js', import.meta.url), 'utf8'), /arts-bg/)
+  assert.doesNotMatch(css, /\.arts-bg/)
 })
 
 test('the hold glow and the loading shines move by transform and opacity only (I61, I62)', () => {
