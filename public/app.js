@@ -2324,12 +2324,33 @@ function saveProgress(body, where) {
       const [key, next] = progressWaiting.entries().next().value
       progressWaiting.delete(key)
       const t0 = Date.now()
-      try { await fetch('/api/progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(next), keepalive: true, cache: 'no-store' }) } catch { /* the next write carries the position anyway */ }
+      // A write that hangs (Wi-Fi gone quiet, a phone asleep, the box overloaded) used to hold every later position behind it
+      // until the browser gave up on the socket, minutes later. Each one now gets 15 seconds. A write that fails or times out
+      // is tried again, a few times and a little later each time, unless a newer position for the same file is already
+      // waiting: that one carries the position anyway.
+      let failed = false
+      try {
+        const r = await fetch('/api/progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(next), keepalive: true, cache: 'no-store', signal: progressSignal(15000) })
+        failed = !!r && !r.ok && r.status >= 500 // a refusal (signed out, say) is not going to change by trying again
+      } catch { failed = true }
       const took = Date.now() - t0
       if (took > 5000) clog('slowapi', {}, { path: '/api/progress', ms: took, waiting: progressWaiting.size })
+      const tries = (progressTries.get(next) ?? 0) + 1
+      if (failed && tries < 4 && !progressWaiting.has(key)) {
+        progressTries.set(next, tries)
+        // Back in at the front, so files still go out in the order they were left.
+        const rest = [...progressWaiting]; progressWaiting.clear(); progressWaiting.set(key, next); for (const [k, b] of rest) progressWaiting.set(k, b)
+        await new Promise((r) => setTimeout(r, 2000 * tries))
+      }
     }
     progressBusy = null
   })())
+}
+const progressTries = new WeakMap()
+/** Aborts a request after `ms`. AbortSignal.timeout where the browser has it, a timer where it does not (older WebViews). */
+const progressSignal = (ms) => {
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) return AbortSignal.timeout(ms)
+  const ac = new AbortController(); setTimeout(() => ac.abort(), ms); return ac.signal
 }
 /** Resolves once the writes in flight have landed, or after `ms`, whichever is first. */
 const progressSettled = (ms) => (progressBusy ? Promise.race([progressBusy, new Promise((r) => setTimeout(r, ms))]) : Promise.resolve())

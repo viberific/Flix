@@ -70,3 +70,23 @@ test('a write that is slow to be answered says so in the log', async () => {
   assert.equal(h.logs[0][0], 'slowapi')
   assert.equal(h.logs[0][2].ms, 14_283)
 })
+
+test('every write has a time limit, and one that fails is tried again unless a newer position for that file is waiting (B18)', async () => {
+  const sent: any[] = [], answers: Array<(ok: boolean) => void> = [], signals: any[] = []
+  const fetch = (_url: string, init: any) => {
+    sent.push(JSON.parse(init.body)); signals.push(init.signal)
+    return new Promise((ok, no) => answers.push((good) => (good ? ok({ ok: true, status: 200 }) : no(new Error('timed out')))))
+  }
+  const api: any = new Function('fetch', 'clog', `${code}; return { saveProgress }`)(fetch, () => {})
+  const step = async (good: boolean) => { answers.shift()?.(good); await new Promise((r) => setTimeout(r, 0)) }
+  const done = api.saveProgress(at(100), ep4)
+  assert.ok(signals[0] instanceof AbortSignal, 'a hung write is given up on rather than holding the queue')
+  api.saveProgress(at(110), ep4) // a newer position for the same file is waiting
+  await step(false)
+  assert.deepEqual(sent.map((b) => b.position), [100, 110], 'the failed one is not sent again: the newer one carries the position')
+  await step(false)
+  await new Promise((r) => setTimeout(r, 2100))
+  assert.deepEqual(sent.map((b) => b.position), [100, 110, 110], 'with nothing newer, it is tried again a little later')
+  await step(true)
+  await done
+})
