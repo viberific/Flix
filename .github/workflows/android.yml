@@ -4,22 +4,25 @@ name: Build Android / TV app
 # shell around the web app (android/), so it is exactly what the server serves.
 # Every run uploads the APK as a build artifact. A merge to main does not start
 # this directly: release.yml gives the merge a new version, tags it v<version>
-# and starts this on the tag, which attaches the APK to the GitHub release for
-# that version, so it can be downloaded straight onto a TV (e.g. with the
-# Downloader app) or pushed with adb.
+# and starts this on the tag (only when android/ changed since the last Android
+# release), which attaches the APK to the GitHub release for that version, so it
+# can be downloaded straight onto a TV (e.g. with the Downloader app) or pushed
+# with adb. A pull request that touches android/ builds it as a check, debug-signed
+# and with no secrets at all: its own Gradle code runs here.
 #
 # The installed app checks the latest release on launch and installs a newer APK itself (Updater.java);
 # that only works when every build is signed with the same key, so set the secrets below.
 #
 # Signing: set the repository secrets ANDROID_KEYSTORE_BASE64,
 # ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS (and ANDROID_KEY_PASSWORD if it
-# differs) so every build is signed with the same key and installs as an update.
+# differs) so every release build is signed with the same key and installs as an
+# update. Only a run on a v<version> tag gets them, and only in the steps that sign.
 # Without them the APK is signed with a throwaway debug key: it installs fine,
 # but the previous version has to be uninstalled first.
 #
-# Google Play (internal testing): with the signing secrets set, every run also builds
-# the Play bundle (flix-play-<version>.aab, an artifact). A release (a v<version> tag
-# from release.yml) uploads it to the internal testing track when
+# Google Play (internal testing): with the signing secrets set, a release (a v<version>
+# tag from release.yml) also keeps the Play bundle (flix-play-<version>.aab, an
+# artifact), and uploads it to the internal testing track when
 # PLAY_SERVICE_ACCOUNT_JSON (a service account's JSON key with release rights in
 # Play Console) is set; the Play app then updates itself on its next launch
 # (PlayUpdates.java), or Play updates it in the background. Android Auto lists the car screen
@@ -28,16 +31,23 @@ name: Build Android / TV app
 on:
   pull_request:
     branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  apk:
+  # Builds both flavors in one Gradle run. Read-only: nothing here can write to the repository or its releases.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
-    env:
-      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      contents: read
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      signed: ${{ steps.key.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
 
@@ -60,109 +70,151 @@ jobs:
           "$sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           ls -d "$ANDROID_HOME"/platforms/android-36
 
+      # The release key is what every TV trusts for silent updates, so only a release tag's build sees it: release.yml
+      # makes those tags on main's own commits. A pull request (even from a branch of this repository) or a run on a
+      # branch is debug-signed, so its Gradle code never runs next to the key or its passwords.
       - name: Signing key
+        id: key
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE" ]; then
             echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/flix.jks"
             echo "FLIX_KEYSTORE_FILE=$RUNNER_TEMP/flix.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with a debug key, so installing it over an earlier build needs an uninstall first."
           fi
 
-      - name: Build the APK
+      # One Gradle run for both: the sideload APK, and the Play bundle (on a pull request just a check that the play
+      # flavor still builds; Play refuses a debug-signed bundle, so it is kept only when signed). The passwords are
+      # given to this step alone, and only when there is a key; the key file is gone again as soon as it is used.
+      - name: Build the APK and the Play bundle
+        id: build
         env:
-          FLIX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          FLIX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          FLIX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          FLIX_KEYSTORE_PASSWORD: ${{ steps.key.outputs.signed == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          FLIX_KEY_ALIAS: ${{ steps.key.outputs.signed == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+          FLIX_KEY_PASSWORD: ${{ steps.key.outputs.signed == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
-          gradle -p android --no-daemon assembleSideloadRelease
+          set -e
+          trap 'rm -f "$RUNNER_TEMP/flix.jks"' EXIT
+          gradle -p android --no-daemon assembleSideloadRelease bundlePlayRelease
           version="$(node -p "require('./package.json').version")"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           cp android/app/build/outputs/apk/sideload/release/app-sideload-release.apk "flix-$version.apk"
+          cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "flix-play-$version.aab"
 
-      # Play refuses a bundle signed with a debug key, so there is no Play bundle without the signing secrets.
-      - name: Build the Play bundle
-        if: env.FLIX_KEYSTORE_FILE != ''
+      # What the sideloaded app reads to learn whether the APK on the release is newer than itself.
+      - name: update.json
         env:
-          FLIX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          FLIX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          FLIX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SIGNED: ${{ steps.key.outputs.signed }}
         run: |
-          gradle -p android --no-daemon bundlePlayRelease
-          cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "flix-play-$VERSION.aab"
-
-      # What the artifacts really declare, so a Play refusal points at a number instead of a guess. aapt2 reads the
-      # sideload APK; bundletool reads the Play bundle itself (its manifest is compiled protobuf, not the sources).
-      # continue-on-error: this is evidence, and a failed download must not stop the Play upload that follows.
-      - name: Report the SDK levels in the built artifacts
-        continue-on-error: true
-        run: |
-          aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
-          echo "== sideload APK"
-          "$aapt2" dump badging "flix-$VERSION.apk" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:"
-          if [ -f "flix-play-$VERSION.aab" ]; then
-            echo "== play bundle"
-            curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" \
-              https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
-            java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle="flix-play-$VERSION.aab" \
-              | grep -E "uses-sdk|<manifest"
-          fi
-
-      - uses: actions/upload-artifact@v4
-        if: env.FLIX_KEYSTORE_FILE != ''
-        with:
-          name: flix-play-${{ env.VERSION }}-aab
-          path: flix-play-${{ env.VERSION }}.aab
-          if-no-files-found: error
-
-      # The very first bundle has to be uploaded by hand in Play Console (the API cannot create the app); from then on
-      # every push to main lands on the internal testing track, and the testers' phones update from Play.
-      - name: Upload to Google Play (internal testing)
-        if: startsWith(github.ref, 'refs/tags/v') && env.FLIX_KEYSTORE_FILE != '' && env.PLAY_JSON != ''
-        uses: r0adkll/upload-google-play@v1.1.3
-        with:
-          serviceAccountJsonPlainText: ${{ env.PLAY_JSON }}
-          packageName: com.viberific.flix
-          releaseFiles: flix-play-${{ env.VERSION }}.aab
-          releaseName: ${{ env.VERSION }}
-          track: internal
-          status: completed
-
-      # Said out loud, because a skipped step is easy to miss: without these, a release never reaches the phone.
-      - name: Not sent to Google Play
-        if: startsWith(github.ref, 'refs/tags/v') && (env.FLIX_KEYSTORE_FILE == '' || env.PLAY_JSON == '')
-        run: |
-          if [ -z "$FLIX_KEYSTORE_FILE" ]; then echo "::warning::No signing secrets (ANDROID_KEYSTORE_BASE64 ...): no Play bundle was built, so Flix $VERSION is not on Google Play."; fi
-          if [ -z "$PLAY_JSON" ]; then echo "::warning::No PLAY_SERVICE_ACCOUNT_JSON secret: Flix $VERSION was built but not uploaded to Google Play, so phones installed from Play will not update. See docs/play-internal-testing.md, step 4."; fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: flix-${{ env.VERSION }}-apk
-          path: flix-${{ env.VERSION }}.apk
-          if-no-files-found: error
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="v$VERSION"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$GITHUB_SHA" --title "Flix $VERSION" --notes "Flix $VERSION. Install \`flix-$VERSION.apk\` on an Android TV or phone."
-          fi
           # The key this APK was actually signed with, as the installed app sees its own: the two must match or the
           # installer refuses the update, so the app says that plainly instead of trying and failing in silence.
           cert="$(keytool -printcert -jarfile "flix-$VERSION.apk" | awk '/SHA256:/ { print $2; exit }' | tr -d ':' | tr 'A-F' 'a-f')"
           # A debug-signed APK is signed with a key the runner makes up on the spot, so it can never install over an
           # earlier build. Saying versionCode 0 keeps the app from offering an update that cannot land.
           code="$GITHUB_RUN_NUMBER"
-          if [ -z "$FLIX_KEYSTORE_FILE" ]; then
+          if [ "$SIGNED" != true ]; then
             code=0
-            echo "::warning::This APK is debug-signed, so it cannot install over an earlier Flix. Not offering it as an in-app update; set ANDROID_KEYSTORE_BASE64 to make self-updates work."
+            if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+              echo "::warning::This APK is debug-signed, so it cannot install over an earlier Flix. Not offering it as an in-app update; set ANDROID_KEYSTORE_BASE64 to make self-updates work."
+            fi
           fi
-          # The installed app reads this to learn whether the APK on the release is newer than itself.
           echo "{\"versionCode\": $code, \"versionName\": \"$VERSION\", \"apk\": \"flix-$VERSION.apk\", \"cert\": \"$cert\"}" > update.json
           cat update.json
-          gh release upload "$tag" "flix-$VERSION.apk" update.json --clobber
+
+      # What the artifacts really declare, so a Play refusal points at a number instead of a guess. aapt2 reads the
+      # sideload APK; bundletool reads the Play bundle itself (its manifest is compiled protobuf, not the sources).
+      # continue-on-error: this is evidence, and a failed download must not stop the release that follows.
+      - name: Report the SDK levels in the built artifacts
+        continue-on-error: true
+        run: |
+          aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          echo "== sideload APK"
+          "$aapt2" dump badging "flix-$VERSION.apk" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:"
+          echo "== play bundle"
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle="flix-play-$VERSION.aab" \
+            | grep -E "uses-sdk|<manifest"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flix-${{ env.VERSION }}-apk
+          path: |
+            flix-${{ env.VERSION }}.apk
+            update.json
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.signed == 'true'
+        with:
+          name: flix-play-${{ env.VERSION }}-aab
+          path: flix-play-${{ env.VERSION }}.aab
+          if-no-files-found: error
+
+  # A release tag only: the APK goes on the GitHub release first, because TVs and sideloaded phones update from there,
+  # then the bundle goes to Play. A Play refusal is a warning, never a reason to hold the APK back from the TVs.
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      SIGNED: ${{ needs.build.outputs.signed }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flix-*
+          merge-multiple: true
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          tag="v$VERSION"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flix $VERSION" --notes "Flix $VERSION. Install \`flix-$VERSION.apk\` on an Android TV or phone."
+          fi
+          gh release upload "$tag" "flix-$VERSION.apk" update.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      # Only whether the Play key is there, as true or false: the key itself goes to the upload step alone.
+      - name: Is Google Play set up
+        id: play
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$PLAY_JSON" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "ready=false" >> "$GITHUB_OUTPUT"; fi
+
+      # The very first bundle has to be uploaded by hand in Play Console (the API cannot create the app); from then on
+      # every Android release lands on the internal testing track, and the testers' phones update from Play.
+      - name: Upload to Google Play (internal testing)
+        id: upload
+        if: env.SIGNED == 'true' && steps.play.outputs.ready == 'true'
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1.1.3
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.viberific.flix
+          releaseFiles: flix-play-${{ env.VERSION }}.aab
+          releaseName: ${{ env.VERSION }}
+          track: internal
+          status: completed
+
+      # Said out loud, because a skipped or failed step is easy to miss: without these, a release never reaches the phone.
+      - name: Not sent to Google Play
+        if: steps.upload.outcome != 'success'
+        env:
+          READY: ${{ steps.play.outputs.ready }}
+          OUTCOME: ${{ steps.upload.outcome }}
+        run: |
+          if [ "$SIGNED" != true ]; then echo "::warning::No signing secrets (ANDROID_KEYSTORE_BASE64 ...): no Play bundle was built, so Flix $VERSION is not on Google Play."; fi
+          if [ "$READY" != true ]; then echo "::warning::No PLAY_SERVICE_ACCOUNT_JSON secret: Flix $VERSION was built but not uploaded to Google Play, so phones installed from Play will not update. See docs/play-internal-testing.md, step 4."; fi
+          if [ "$OUTCOME" = failure ]; then echo "::warning::Google Play refused Flix $VERSION (see the upload step). The APK is on the GitHub release, so TVs and sideloaded phones still update."; fi

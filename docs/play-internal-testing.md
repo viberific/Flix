@@ -19,10 +19,12 @@ is the private way to install from Play: there is no public listing and no wait 
     handles updates.
 - Both flavors use the package name **`com.viberific.flix`** and include the Android Auto service.
 - `.github/workflows/android.yml` ("Build Android / TV app"):
-  - On every run where the signing secrets are set, it builds `flix-play-<version>.aab` and keeps it as a run
-    artifact named `flix-play-<version>-aab`.
-  - On a release (the `v<version>` tag `release.yml` makes for every merge to `main`) where
-    `PLAY_SERVICE_ACCOUNT_JSON` is also set, it uploads that bundle to the **internal** track with status `completed`.
+  - On a release where the signing secrets are set, it builds `flix-play-<version>.aab` and keeps it as a run
+    artifact named `flix-play-<version>-aab`. (Pull requests build it debug-signed, as a check only.)
+  - On a release (the `v<version>` tag `release.yml` makes for every tested merge to `main`; the Android build runs
+    only when `android/` changed since the last one) where
+    `PLAY_SERVICE_ACCOUNT_JSON` is also set, it uploads that bundle to the **internal** track with status `completed`, after the APK is on the GitHub release.
+    A Play refusal is a warning on the run.
   - The Play build checks Play each time it is opened and installs a newer release at once (`PlayUpdates.java`).
 - `versionCode` is the GitHub Actions run number. Play only accepts a versionCode higher than any it has seen, so
   re-running an old workflow run (which keeps its old run number) fails to upload. Start a new run instead.
@@ -150,7 +152,9 @@ Known errors:
    - the installer line from step 6.5
 
 Notes:
-- The car screen works only while parked. Flix pauses and covers the page when the car reports that it is moving.
+- The car screen works only while parked. Flix pauses and covers the page unless the car reports that it is standing
+  still. The first time it opens, the phone asks to let Flix see the car's speed; until that is allowed (and on a car
+  that reports no speed) the page stays covered.
 - The phone's Flix must have been opened and signed in at least once. Otherwise the car shows
   "Open Flix on your phone and enter your server's address first."
 - TVs can keep using the sideloaded APK from the GitHub releases page, or install from Play the same way.

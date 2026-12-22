@@ -12,6 +12,17 @@ if [ -f /data/.env ]; then
   set +a
 fi
 
+# The database must live on a volume. Only /data and /downloads survive an update, and a relative DATA_DIR (the
+# ./data that .env.example once set) resolves inside the image at /app/data, so accounts, watch history and backups
+# would be deleted by the next update. Relative paths are put back on the volume; an absolute one is taken as meant.
+case "${DATA_DIR:-/data}" in
+  /*) ;;
+  *)
+    echo "entrypoint: DATA_DIR=${DATA_DIR} is not an absolute path and would not survive an update; using /data instead" >&2
+    DATA_DIR=/data
+    ;;
+esac
+
 # Defaults the .env can override.
 QB_USER="${QB_USER:-admin}"
 QB_PASS="${QB_PASS:-}"
@@ -103,4 +114,29 @@ if ! wait_for_webui; then
   echo "entrypoint: qBittorrent's Web UI did not answer on 127.0.0.1:${QB_PORT} within 30s" >&2
 fi
 
-exec node --import tsx src/server.ts
+# The shell stays as node's parent instead of exec-ing it, to shut qBittorrent down cleanly when the container stops.
+# tini hands SIGTERM to this shell only; node has no handler of its own, and with exec qBittorrent was simply killed
+# with the container, so it never saved its resume data: seeding time and upload counted since its last save were
+# lost, and torrents could need a full re-check (hours on a big library) on the next start. Now node is stopped
+# first, so nothing asks qBittorrent for anything while it closes, then qBittorrent gets its own SIGTERM and is
+# waited for while it writes its state.
+node --import tsx src/server.ts &
+NODE_PID=$!
+
+shutdown() {
+  trap - TERM INT
+  kill -TERM "$NODE_PID" 2>/dev/null || true
+  stop_qb
+}
+trap shutdown TERM INT
+
+# wait returns as soon as a trapped signal arrives, so keep waiting until node has really gone; its exit status
+# becomes the container's, so a crash still shows as one.
+status=0
+wait "$NODE_PID" || status=$?
+while kill -0 "$NODE_PID" 2>/dev/null; do
+  wait "$NODE_PID" || status=$?
+done
+# node stopped by itself (a crash): qBittorrent still gets to save before the container goes.
+stop_qb
+exit "$status"

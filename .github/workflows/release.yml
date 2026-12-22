@@ -1,21 +1,28 @@
 name: Release
 
-# Every push to main becomes a release that Umbrel and Google Play can offer:
+# Every push to main that passes its tests becomes a release that Umbrel and Google Play can offer. This runs when the
+# Tests workflow (test.yml) finishes for a push to main, and only if it succeeded, so a merge that breaks a test is
+# never tagged or shipped. It releases exactly the commit that was tested.
 #
 #   1. It gets a version nobody has had before. Umbrel only offers an update when the version string changes, so a
 #      merge that left package.json alone used to be rebuilt under the number already installed and was never
 #      offered (0.3.154 was published twice). When package.json's version is already taken -- a git tag v<version>
 #      or an image of that name on ghcr -- the patch number is bumped here and committed to main.
 #   2. That commit is tagged v<version>.
-#   3. The container build (docker.yml: image, then the Umbrel app-store bump) and the Android build (android.yml:
-#      GitHub release APK, then the Google Play upload) are started on that tag, so both build exactly it.
+#   3. The container build (docker.yml: image, then the Umbrel app-store bump) is started on that tag, so it builds
+#      exactly it. The Android build (android.yml: GitHub release APK, then the Google Play upload) is started too, but
+#      only when android/ changed since the last Android release: the app is a shell around the server's web app, so a
+#      server-only merge would otherwise send every TV and phone a full reinstall of an identical app.
 #
 # Runs one at a time, so two quick merges never claim the same version.
 # Pushes made here with GITHUB_TOKEN do not trigger workflows themselves, so the bump commit does not loop.
 
 on:
-  push:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
     branches: [main]
+  # By hand: releases main as it is now, tested or not (Actions -> Release -> Run workflow).
   workflow_dispatch:
 
 concurrency:
@@ -24,15 +31,23 @@ concurrency:
 
 jobs:
   release:
+    # Only a passing run of the tests, for a push to main of this repository itself (not a pull request whose branch
+    # happens to be called main).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write   # the version bump commit and the tag
       actions: write    # starting docker.yml and android.yml
     steps:
+      # The commit the tests passed on, not whatever main is by now: a newer push has its own test run and release.
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event.workflow_run.head_sha || 'main' }}
           fetch-depth: 0
 
       - name: Pick a version nobody has had, and tag it
@@ -67,12 +82,19 @@ jobs:
             git commit -qam "Release $version" -m "package.json said $was, which is already published: Umbrel and Play only offer a version they have not seen."
           fi
           git tag "v$version"
-          # main can only move under this run through another merge, and that merge has its own release run queued
-          # behind this one (they run one at a time), which will release both. So a refused push just steps aside.
+          # main can only move on from the tested commit through another merge, and that merge has its own test run
+          # and release run (they run one at a time), which releases both once its tests pass. So a push refused
+          # because main moved just steps aside. Any other refusal -- branch protection on main, a token without
+          # rights -- is a failure, and says so, instead of quietly skipping every release.
           if ! git push --atomic origin HEAD:refs/heads/main "refs/tags/v$version"; then
-            echo "::notice::main moved while this ran; the release run for the newer push publishes it instead."
-            echo "new=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            git fetch -q origin main
+            if [ "$(git rev-parse FETCH_HEAD)" != "$head" ]; then
+              echo "::notice::main moved on from $head while this ran; the newer commit is released once its own tests pass."
+              echo "new=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::GitHub refused the release push although main is still at $head. If main is protected, let github-actions push to it (or bump the version in the pull request itself), or no merge is ever released."
+            exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "new=true" >> "$GITHUB_OUTPUT"
@@ -83,6 +105,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.v.outputs.version }}
         run: |
+          set -euo pipefail
           gh workflow run docker.yml --ref "$TAG"
-          gh workflow run android.yml --ref "$TAG"
-          echo "Started the container and Android builds for $TAG."
+          echo "Started the container build for $TAG."
+          # Only android.yml makes GitHub releases, so the latest one is the last Android build that went out. When
+          # nothing under android/ changed since it, the installed apps are already this code: no new APK, no Play
+          # upload, no reinstall on every TV. Anything uncertain (no release yet, the tag not here) builds as before.
+          last="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+          if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null \
+              && git diff --quiet "refs/tags/$last" "$TAG" -- android/; then
+            echo "::notice::android/ has not changed since $last, so no new Android app is built for $TAG."
+          else
+            gh workflow run android.yml --ref "$TAG"
+            echo "Started the Android build for $TAG (android/ changed since ${last:-the last release})."
+          fi

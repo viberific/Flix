@@ -9,19 +9,24 @@
     <!-- Android Auto: Flix on the car screen while parked (the car/ package). Nothing here affects the phone or TV app. -->
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <!-- The car's speed, so the car screen shows Flix only while parked. A runtime permission: FlixScreen asks for it. -->
     <uses-permission android:name="com.google.android.gms.permission.CAR_SPEED" />
 
     <!-- Runs on Android TV (Leanback launcher, remote, no touchscreen) as well as phones and tablets. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
-    <!-- usesCleartextTraffic: a Flix server on the home network is often plain http://. -->
+    <!-- usesCleartextTraffic: a Flix server on the home network is often plain http://.
+         Backups (and moving to a new device) carry the app's settings but not the WebView's data: its cookies and storage
+         hold a 180-day sign-in that belongs to this device, not to whichever device the backup is restored onto. -->
     <application
         android:label="Flix"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
@@ -49,7 +54,9 @@
         </activity>
 
         <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
-        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="2" />
+        <!-- 3: the first car API level that gives an app the car's speed (CarHardwareManager); without it Flix could never
+             tell a parked car from a moving one. -->
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="3" />
         <service android:name=".car.FlixCarService" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
