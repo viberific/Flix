@@ -40,7 +40,7 @@ export function storeTorrents(list: BtnTorrent[]) {
     }
     db.exec('COMMIT')
     catalogChanged(touched)
-    releasesChanged() // the newest-upload-per-show order is built from these rows: it has to be built again
+    releasesChanged(touched) // the newest-upload-per-show order is built from these rows: it has to be built again
     for (const id of new Set(list.map((x) => Number(x.SeriesID)).filter(Boolean))) queueRating(id)
   } catch (e) { db.exec('ROLLBACK'); throw e }
 }

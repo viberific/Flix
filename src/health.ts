@@ -1,4 +1,5 @@
-import { statfsSync, mkdirSync, readdirSync, rmSync, existsSync } from 'node:fs'
+import { statfsSync, mkdirSync, readdirSync, renameSync, rmSync, existsSync } from 'node:fs'
+import { Worker } from 'node:worker_threads'
 import { dirname, join } from 'node:path'
 import { gpuPresent } from './encode.ts'
 import { config } from './config.ts'
@@ -59,18 +60,38 @@ export function lastBackup(): string | null {
   try { return readdirSync(backupDir()).filter((f) => /^flix-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().pop() ?? null } catch { return null }
 }
 
-/** One consistent copy per day (VACUUM INTO works while the app is running), keeping the newest 7. */
-export function backupNow(): string | null {
-  if ((process.env.DB_PATH ?? '') === ':memory:') return null
-  const file = join(backupDir(), `flix-${dayStamp()}.db`)
+/**
+ * One consistent copy per day (VACUUM INTO works while the app is running), keeping the newest 7. Null when there is no
+ * file to copy.
+ *
+ * Made on a thread of its own, with its own connection: copying the whole library can take the box many seconds, and the
+ * app has one thread, so done there everything waited for it once a day, the episode being watched included.
+ *
+ * Written beside its final name and moved there once it is whole. A copy the disk had no room for used to stay under the
+ * day's name half written: it counted as that day's backup, and an older good one was cleared away for it.
+ */
+export async function backupNow(dbPath = process.env.DB_PATH ?? join(config.dataDir, 'flix.db')): Promise<string | null> {
+  if (dbPath === ':memory:') return null
+  const file = join(backupDir(), `flix-${dayStamp()}.db`), part = file + '.part'
   if (existsSync(file)) return file
   mkdirSync(backupDir(), { recursive: true })
-  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
+  const clear = () => { for (const f of readdirSync(backupDir())) if (/^flix-.*\.part(-journal)?$/.test(f)) rmSync(join(backupDir(), f), { force: true }) }
+  clear() // one that was cut off by a restart
+  try {
+    await new Promise<void>((ok, no) => {
+      const w = new Worker(`const { workerData: d } = require('node:worker_threads'); const { DatabaseSync } = require('node:sqlite')
+        const c = new DatabaseSync(d.path); c.exec('PRAGMA busy_timeout = 30000'); c.exec(d.sql); c.close()`,
+      { eval: true, execArgv: ['--no-warnings'], workerData: { path: dbPath, sql: `VACUUM INTO '${part.replace(/'/g, "''")}'` } })
+      w.on('error', no)
+      w.on('exit', (code) => (code ? no(new Error(`the backup stopped early (${code})`)) : ok()))
+    })
+  } catch (e) { clear(); throw e }
+  renameSync(part, file)
   for (const old of readdirSync(backupDir()).filter((f) => /^flix-.*\.db$/.test(f)).sort().slice(0, -7)) rmSync(join(backupDir(), old), { force: true })
   return file
 }
 export function startBackups() {
-  const run = () => { try { backupNow() } catch (e: any) { console.warn(`[backup] ${e.message}`) } }
+  const run = () => { void backupNow().catch((e) => console.warn(`[backup] ${e.message}`)) }
   run()
   setInterval(run, 6 * 3600_000).unref()
 }

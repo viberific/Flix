@@ -57,16 +57,20 @@ export async function syncFolder() {
   const underDl = (t: QbTorrent) => t.save_path.replace(/[\\/]+$/, '') === dl || inside(t.save_path)
 
   // 1. Torrents of releases we know that are in the engine and in the Downloads folder but not managed by Flix: take them over.
-  const known = new Map((db.prepare('SELECT torrent_id, info_hash FROM releases').all() as { torrent_id: number; info_hash: string }[]).map((r) => [r.info_hash.toLowerCase(), r.torrent_id]))
   const active = new Set((db.prepare(`SELECT info_hash FROM downloads WHERE state = 'active'`).all() as { info_hash: string }[]).map((r) => r.info_hash.toLowerCase()))
+  // Looked up only for a torrent Flix does not already have: this used to read the hash of every release there is, on every
+  // sweep, to find that there was nothing to take over.
+  const known = db.prepare('SELECT torrent_id, series_id FROM releases WHERE info_hash = ? COLLATE NOCASE LIMIT 1')
   for (const t of all) {
     const hash = t.hash.toLowerCase()
-    const torrentId = known.get(hash)
-    if (torrentId === undefined || active.has(hash) || !underDl(t)) continue
+    if (active.has(hash) || !underDl(t)) continue
+    const rel = known.get(hash) as { torrent_id: number; series_id: number | null } | undefined
+    if (!rel) continue
+    const torrentId = rel.torrent_id
     db.prepare(`INSERT INTO downloads (torrent_id, info_hash, state, added_at, origin) VALUES (?,?, 'active', ?, 'adopted')
       ON CONFLICT(torrent_id) DO UPDATE SET state='active', removed_at=NULL, remove_reason=NULL, origin='adopted'`).run(torrentId, hash, now())
     await qb.addTags(t.hash, 'flix').catch(() => {})
-    catalogChanged()
+    catalogChanged([rel.series_id])
     console.log(`[folder] took over ${t.name} from the Downloads folder`)
   }
 

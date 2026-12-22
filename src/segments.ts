@@ -61,7 +61,7 @@ export function printOf(source: string, from: number, dur: number): Promise<Uint
     const timer = setTimeout(() => finish(null), TIMEOUT_MS)
     proc.stdout!.on('data', (d: Buffer) => chunks.push(d))
     proc.on('error', () => finish(null))
-    proc.on('exit', (code) => {
+    proc.on('close', (code) => {
       if (code !== 0) return finish(null)
       const buf = Buffer.concat(chunks)
       const out = new Uint32Array(Math.floor(buf.length / 4))

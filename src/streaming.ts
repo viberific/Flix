@@ -1,8 +1,8 @@
 import { Readable } from 'node:stream'
 import { open } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { markFileDone } from './wanted.ts'
+import { fileOnBox, forgetTorrentDone, trimmedFrom } from './wanted.ts'
 import { db, now } from './db.ts'
 import { config } from './config.ts'
 import { convertCost, pickRelease } from './pick.ts'
@@ -44,6 +44,9 @@ async function ensureAdded(rel: Release, origin: 'flix' | 'auto' = 'flix', needB
     try {
       heldBack = !!rel.is_pack
       await qb.add(file, config.downloadDir, { paused: heldBack }) // straight into the Downloads folder: qBittorrent puts each torrent in its own named folder there
+      // Taken as new: whatever Flix had seen whole of an earlier copy (deleted behind its back, in qBittorrent itself) is not
+      // here now, and this is a download again. (An engine still reading its torrents back in refuses it as a duplicate.)
+      forgetTorrentDone(rel.torrent_id)
     } catch (e) {
       // The reply is not the proof: qBittorrent can take the torrent and still answer oddly. If it is in the engine now, it was added.
       if (!(await qb.info(hash).catch(() => undefined))) throw e
@@ -115,7 +118,7 @@ const MAX_DEAD_SKIPS = 2
 function markDead(rel: Release, why: string) {
   db.prepare('UPDATE releases SET dead_at = ? WHERE torrent_id = ?').run(now(), rel.torrent_id)
   catalogChanged([rel.series_id]) // a dead release stops counting as available, so the cached listings have to see it
-  releasesChanged() // and stops counting toward the Queue's most-wanted list (peersByShow in server.ts)
+  releasesChanged([rel.series_id]) // and stops counting toward the Queue's most-wanted list (peersByShow in server.ts)
   diag('play', `release ${rel.torrent_id} is dead: ${why}`, { torrentId: rel.torrent_id, series: rel.series, label: rel.label }, 'warn')
 }
 
@@ -207,7 +210,9 @@ async function playOne(userId: number, rel: Release, fileIndex: number | undefin
   // instead (the player offers to make room), unless this play adds nothing to fetch.
   if (existed) {
     const state = (await qb.info(rel.info_hash).catch(() => undefined))?.state ?? ''
-    const need = addedBytes(files, wanted, IDLE_STATE.test(state))
+    // An episode on the box that is only short of a trimmed neighbour's edge is not a download either: on a full disk those few
+    // megabytes used to get it refused for want of room.
+    const need = addedBytes(files.filter((f) => f.progress >= 1 || trimmed.has(f.index) || !fileOnBox(torrentId, f)), wanted, IDLE_STATE.test(state))
     if (need > 0) assertSpace(need)
     await qb.resume(rel.info_hash).catch(() => {})
   }
@@ -241,13 +246,50 @@ const pieceCache = new Map<string, { at: number; states: number[] }>()
 async function layoutFor(hash: string): Promise<Layout> {
   const l = layouts.get(hash)
   if (l && Date.now() - l.at < 5000) return l
-  const [files, props] = await Promise.all([qb.files(hash), qb.properties(hash)])
+  const [listed, props] = await Promise.all([qb.files(hash), qb.properties(hash)])
   const offsets = new Map<number, number>()
   let off = 0
-  for (const f of [...files].sort((a, b) => a.index - b.index)) { offsets.set(f.index, off); off += f.size }
+  for (const f of [...listed].sort((a, b) => a.index - b.index)) { offsets.set(f.index, off); off += f.size }
+  const files = await wholeBesideTrimmed(hash, listed, offsets, props.piece_size, props.save_path)
   const nl = { files, offsets, pieceSize: props.piece_size, savePath: props.save_path, at: Date.now() }
   layouts.set(hash, nl)
   return nl
+}
+
+/**
+ * Whether all a file is short of is pieces it shares with a trimmed episode. `states` is the engine's word on every piece
+ * (2 = here); every missing one must hold bytes of a file in `gone`, and bytes of this one that end or begin inside it.
+ */
+export function shortOnlyBeside(f: Pick<QbFile, 'index' | 'size'>, all: Pick<QbFile, 'index' | 'size'>[], gone: Set<number>, offsets: Map<number, number>, pieceSize: number, states: number[]): boolean {
+  const from = offsets.get(f.index) ?? 0, first = Math.floor(from / pieceSize), last = Math.floor((from + f.size - 1) / pieceSize)
+  for (let i = first; i <= last; i++) {
+    if (states[i] === 2) continue
+    if (i !== first && i !== last) return false
+    const a = i * pieceSize, b = a + pieceSize
+    if (!all.some((g) => { const o = offsets.get(g.index) ?? 0; return gone.has(g.index) && o < b && o + g.size > a })) return false
+  }
+  return true
+}
+
+/**
+ * The files of a pack, with an episode next to a trimmed one read as the whole file it is. Deleting a watched episode breaks
+ * the pieces that ran across its edges, and the engine then calls the episode beside it short of them -- but only the deleted
+ * file's half is gone: this file's bytes are all still in it. Waiting for the engine to fetch the piece again held up an
+ * episode that was on the box, by its very first bytes, and for ever when nobody else shares the pack any more. Only for a
+ * file seen whole before, short of nothing but those pieces, and still its full size on disk.
+ */
+async function wholeBesideTrimmed(hash: string, files: QbFile[], offsets: Map<number, number>, pieceSize: number, savePath: string): Promise<QbFile[]> {
+  const short = files.filter((f) => f.progress < 1 && f.size > 0)
+  const trim = short.length ? trimmedFrom(hash) : null
+  const maybe = trim ? short.filter((f) => !trim.gone.has(f.index) && fileOnBox(trim.torrentId, f)) : []
+  if (!trim || !maybe.length) return files
+  const states = await pieces(hash).catch(() => null)
+  if (!states) return files
+  const whole = new Set(maybe.filter((f) => {
+    if (!shortOnlyBeside(f, files, trim.gone, offsets, pieceSize, states)) return false
+    try { return statSync(join(savePath, f.name)).size === f.size } catch { return false }
+  }).map((f) => f.index))
+  return whole.size ? files.map((f) => (whole.has(f.index) ? { ...f, progress: 1 } : f)) : files
 }
 
 async function pieces(hash: string): Promise<number[]> {
@@ -338,12 +380,14 @@ export async function bufferStatus(torrentId: number, fileIndex: number) {
   const t = await qb.info(rel.info_hash)
   const headBytes = Math.min(file.size, 8 << 20)
   const base = layout.offsets.get(fileIndex)!
-  const states = await pieces(rel.info_hash)
+  // A whole file has every piece: the engine is not asked to list them (thousands of numbers for a season pack, on every poll).
+  const states = file.progress >= 1 ? [] : await pieces(rel.info_hash)
   const a = Math.floor(base / layout.pieceSize), b = Math.max(a, Math.floor((base + headBytes - 1) / layout.pieceSize)) // an empty file still spans one piece
   let have = 0
   for (let i = a; i <= b; i++) if (states[i] === 2) have++
-  if (file.progress >= 0.999) markFileDone(torrentId, fileIndex)
   return {
+    // Whether the episode is on the box, by the same rule /api/watch uses: the player's word on whether this is a download.
+    onBox: fileOnBox(torrentId, file),
     bufferedPct: file.progress >= 1 ? 100 : Math.round((have / (b - a + 1)) * 100),
     fileProgress: file.progress, size: file.size, dlspeed: t?.dlspeed ?? 0, seeds: t?.num_seeds ?? 0, peers: t?.num_leechs ?? 0, state: t?.state ?? 'unknown',
   }

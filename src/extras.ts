@@ -39,7 +39,10 @@ export async function planExtras() {
   if (busy) return
   busy = true
   try {
-    const rows = db.prepare('SELECT DISTINCT torrent_id, file_index FROM interests').all() as { torrent_id: number; file_index: number }[]
+    // Only what is on the box. What somebody watched outlives its download, and going through all of it asked the engine about
+    // shows long gone every few minutes -- and looking at a sheet marks it as used, so theirs were never cleaned up.
+    const rows = db.prepare(`SELECT DISTINCT i.torrent_id, i.file_index FROM interests i JOIN downloads d ON d.torrent_id = i.torrent_id AND d.state = 'active'
+      WHERE NOT EXISTS (SELECT 1 FROM pack_trimmed p WHERE p.torrent_id = i.torrent_id AND p.file_index = i.file_index)`).all() as { torrent_id: number; file_index: number }[]
     let creditsDone = 0, segmentsDone = 0
     for (const r of rows) {
       if (tooBusy()) return

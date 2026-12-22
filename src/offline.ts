@@ -30,6 +30,7 @@ export function offlineReadyPath(t: number, f: number): string | null {
 /** Where the finished copy is, or the state of making it. `source` is the downloaded video file on disk. */
 export async function offlineCopy(t: number, f: number, p: Probe, source: string): Promise<OfflineState> {
   if (isPlainMp4(p)) return { state: 'ready', path: source, size: statSync(source).size, type: 'video/mp4' }
+  const tone = p.hdr && (await canToneMap()) // waited for before looking at the jobs, so two people asking together share one
   const out = outFor(t, f), key = `${t}:${f}`
   const j = jobs.get(key)
   if (j) {
@@ -41,7 +42,6 @@ export async function offlineCopy(t: number, f: number, p: Probe, source: string
   // A codec MP4 can carry is copied. Anything else is converted, on the CPU: only copies that play as they are get
   // downloaded in the first place, so this is rare, and when it is needed it simply happens.
   const copies = p.copyVideo || (config.transcode.mode === 'off' && MP4_CARRY.has(String(p.videoCodec ?? '')))
-  const tone = p.hdr && (await canToneMap())
   const filters = [...((p.height ?? 0) > 1080 ? ['scale=-2:1080'] : []), ...(tone ? [TONEMAP] : [])]
   const part = out + '.part.mp4'
   rmSync(part, { force: true })
@@ -64,8 +64,11 @@ export async function offlineCopy(t: number, f: number, p: Probe, source: string
   })
   let err = ''
   proc.stderr!.on('data', (d) => { err = (err + d).slice(-500) })
+  const failed = (why: string) => { job.error ??= `ffmpeg failed: ${why}`; setTimeout(() => { if (jobs.get(key) === job) jobs.delete(key) }, 60_000).unref() }
+  proc.on('error', (e) => failed(e.message))
   proc.on('exit', (code) => {
-    if (code === 0 && existsSync(part)) { renameSync(part, out); jobs.delete(key) } else { rmSync(part, { force: true }); job.error = `ffmpeg failed: ${err.trim() || code}`; setTimeout(() => jobs.delete(key), 60_000) }
+    if (jobs.get(key) !== job) return // stopped, because its download was removed: a newer copy of it may be under way
+    if (code === 0 && existsSync(part)) { renameSync(part, out); jobs.delete(key) } else { rmSync(part, { force: true }); failed(err.trim() || String(code)) }
   })
   return { state: 'working', progress: 0, started: true }
 }
@@ -81,4 +84,4 @@ export function sweepOffline() {
   }
 }
 export function startOfflineSweeper() { rmSync(root(), { recursive: true, force: true }); setInterval(sweepOffline, 15 * 60_000).unref() }
-export function stopOfflineFor(t: number) { for (const [k, j] of jobs) if (k.startsWith(`${t}:`)) { j.proc.kill('SIGKILL'); jobs.delete(k) } }
+export function stopOfflineFor(t: number) { for (const [k, j] of jobs) if (k.startsWith(`${t}:`)) { j.proc.kill('SIGKILL'); jobs.delete(k); rmSync(j.out + '.part.mp4', { force: true }) } }

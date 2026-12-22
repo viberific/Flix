@@ -116,3 +116,31 @@ test('a held HEVC pack keeps its season in copy-only mode', async () => {
     assert.deepEqual(eps.map((e) => [e.label, e.torrentId, e.onServer]), [['S01E01', pack, true], ['S01E02', pack, true]])
   } finally { config.transcode.mode = was; catalogChanged() }
 })
+
+// A copy counts as "on the server" from the moment it is asked for. One only just started then beat one that was all here.
+test('a copy that is all on the box beats one still arriving', async () => {
+  const { pickRelease } = await import('../src/pick.ts')
+  const c = (id: number, resolution: string, o: any = {}) => ({ torrent_id: id, resolution, codec: 'H.264', seeders: 10, size: 1, on_server: true, ...o })
+  assert.equal(pickRelease([c(1, '1080p', { seeders: 99 }), c(2, '720p', { whole: true })])!.torrent_id, 2)
+  assert.equal(pickRelease([c(1, '1080p', { whole: true }), c(2, '720p', { whole: true })])!.torrent_id, 1, 'both here: the sharper one')
+})
+
+test('an episode here as a single plays from it until the pack that was started has its own copy', async () => {
+  const { db } = await import('../src/db.ts')
+  const { catalogChanged, seasonsOf } = await import('../src/seasons.ts')
+  const { buildEpisodes } = await import('../src/episodes.ts')
+  const { markFileDone } = await import('../src/wanted.ts')
+  const u = user(db, 'onbox_startedpack')
+  const sid = 930700
+  show(db, sid)
+  const e1 = rel(db, sid, 1, 1); onBox(db, e1); markFileDone(e1, 0)
+  rel(db, sid, 1, 2, { dead: T })
+  const pack = rel(db, sid, 1, null, { pack: 1, seeders: 30 }); onBox(db, pack)
+  for (const [idx, ep] of [[0, 1], [1, 2]]) db.prepare('INSERT INTO pack_files (torrent_id, idx, path, size, season, episode, episode_end) VALUES (?,?,?,?,1,?,?)').run(pack, idx, `Show.S01E0${ep}.mkv`, 1, ep, ep)
+  catalogChanged()
+  assert.equal(seasonsOf(sid)?.get(1), 'pack')
+  const of = () => buildEpisodes(sid, u).map((e) => [e.label, e.torrentId])
+  assert.deepEqual(of(), [['S01E01', e1], ['S01E02', pack]])
+  markFileDone(pack, 0) // the pack's own E01 has arrived
+  assert.deepEqual(of(), [['S01E01', pack], ['S01E02', pack]])
+})

@@ -244,6 +244,57 @@ test('a "first time" whose file the engine is only re-checking keeps the logo', 
   } finally { await page.close() }
 })
 
+// The two ways an episode that was on the box still got "the start of the downloading show screen (large image in the middle)".
+const framed = (page: Page) => page.evaluate(() => { const f = document.querySelector('#pframe') as HTMLElement | null; return !!f && f.offsetHeight > 0 })
+
+test('the server saying the file is on the box outranks a "first time" guessed as it was opened, whatever the engine is fetching', { skip }, async () => {
+  // The episode after one trimmed out of its pack: 98% and growing, downloading, and on the box all along.
+  watch = { torrentId: 9020, fileIndex: 1, seriesName: 'Test Show', label: 'S01E02', quality: '1080p', position: 0, next: null, firstTime: true }
+  status = { fileProgress: 0.98, dlspeed: 4e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading', onBox: true }
+  const page = await open()
+  try {
+    await run(page, 12_000)
+    const s = await screen(page)
+    assert.equal(s.intro, true, 'the Flix logo is still up')
+    assert.equal(s.first || s.bar || await framed(page), false, 'no download screen')
+  } finally { await page.close() }
+  // And the other way: thought to be here, but it is still being fetched. That is a download, and says so.
+  watch = { ...watch, torrentId: 9021, firstTime: false }
+  status = { fileProgress: 0.1, dlspeed: 4e6, seeds: 9, peers: 2, size: 1e9, state: 'downloading', onBox: false }
+  const page2 = await open()
+  try {
+    await run(page2, 6000)
+    assert.equal((await screen(page2)).first, true, 'a download gets the download screen')
+    assert.equal(await framed(page2), true)
+  } finally { await page2.close() }
+})
+
+test('swapping to another copy that is on the box shows the logo, never the framed picture', { skip }, async () => {
+  watch = { torrentId: 9022, fileIndex: 1, seriesName: 'Test Show', label: 'S01E01', quality: '1080p', position: 0, next: null, firstTime: false }
+  status = { fileProgress: 1, dlspeed: 0, seeds: 9, peers: 2, size: 1e9, state: 'stalledUP', onBox: true }
+  const page = await open()
+  try {
+    await run(page, 5000); await release(page); await run(page, 5000)
+    assert.equal(await page.evaluate(() => !!document.querySelector('#pintro')), false, 'the opening is over')
+    const swap = async () => {
+      await page.evaluate(() => { (window as any).__hold = true; (document.querySelector('#rep') as HTMLElement).click() })
+      await page.clock.runFor(500)
+      await page.locator('button', { hasText: 'Try another copy' }).click()
+    }
+    await swap(); await run(page, 3000)
+    const at = await page.evaluate(() => ({ up: !document.querySelector('#wait')!.classList.contains('gone'), msg: document.querySelector('#msg')!.textContent }))
+    assert.deepEqual(at, { up: true, msg: 'Finding a faster source…' })
+    assert.equal(await framed(page), false, 'no framed picture over a copy that is here')
+    // The next copy is one to download: now it is the download screen's turn, starting from that copy's own progress.
+    watch = { ...watch, torrentId: 9023, firstTime: true }
+    status = { fileProgress: 0.1, dlspeed: 2e5, seeds: 9, peers: 2, size: 1e9, state: 'downloading', onBox: false }
+    await swap(); await run(page, 6000)
+    assert.equal((await screen(page)).first, true)
+    assert.equal(await framed(page), true)
+    assert.ok(await page.evaluate(() => parseFloat((document.querySelector('#pfill') as HTMLElement).style.width) < 50), 'the bar is not left where the last copy had it')
+  } finally { await page.close() }
+})
+
 test("with nothing known about the show, the facts card holds the episode's summary beside the suggestion", { skip }, async () => {
   const kept = facts
   facts = { facts: [], source: null }

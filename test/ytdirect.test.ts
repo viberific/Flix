@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync, writeFileSync, chmodSync, readFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -60,4 +60,20 @@ test('a trailer cut off partway by the video host still arrives whole, piece by 
     assert.ok(readFileSync(kept!.path).equals(FILE))
     assert.ok(Number(readFileSync(join(dir, 'n'), 'utf8')) >= 2, 'the refused link was worked out again')
   } finally { globalThis.fetch = real; void resolves }
+})
+
+test('a disk with no room left for a trailer is a trailer not kept, not a server gone down', { skip: process.platform !== 'linux' }, async () => {
+  const real = globalThis.fetch
+  globalThis.fetch = ((u: any, o: any) => real(String(u).replace(/^https:/, 'http:'), o)) as any
+  try {
+    const { keepTrailer, keptTrailer, trailerState } = await import('../src/ytdirect.ts')
+    // /dev/full answers every write with "no space left on device".
+    const id = 'fulldisk000', part = join(dir, 'trailers', `${id}.hd.mp4.part`)
+    mkdirSync(join(dir, 'trailers'), { recursive: true })
+    symlinkSync('/dev/full', part)
+    await keepTrailer(id)
+    assert.equal(keptTrailer(id), null)
+    assert.match(trailerState.keepError?.message ?? '', /ENOSPC|no space/i)
+    assert.ok(!existsSync(part), 'and nothing is left lying about')
+  } finally { globalThis.fetch = real }
 })

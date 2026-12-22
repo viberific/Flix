@@ -1,4 +1,4 @@
-import { db, now } from './db.ts'
+import { db, dbStamp, now } from './db.ts'
 import { config } from './config.ts'
 import { NET_VER, catalogChanged, releasesVersion } from './seasons.ts'
 import { tvmazeGet } from './tvmaze.ts'
@@ -162,9 +162,13 @@ export async function ensureNet(seriesId: number): Promise<void> {
   await readNet(seriesId).catch((e) => console.warn(`[networks] series ${seriesId}: ${e.message}`))
 }
 
+let nothingAt: { stamp: number; at: number } | null = null
 /** Read one more show's service/premiere/popularity (newest first; a show not yet read, else the stalest). True when it did something. */
 export async function crawlNetworksOnce(): Promise<boolean> {
   if (busy) return false
+  // Nothing to read, and nothing written since: the same answer, until a minute has passed (a show going stale, or a failed
+  // one's wait running out). This is asked every two seconds, and sorting through every show that often was for nothing.
+  if (nothingAt?.stamp === dbStamp() && Date.now() - nothingAt.at < 60_000) return false
   busy = true
   try {
     const skip = (id: number) => (failedAt.get(id) ?? 0) > Date.now() - 3600_000
@@ -176,7 +180,7 @@ export async function crawlNetworksOnce(): Promise<boolean> {
     const byNew = (a: number, b: number) => (latest.get(b) ?? 0) - (latest.get(a) ?? 0)
     const next = ids.filter((id) => !have.has(id) && !skip(id)).sort(byNew)[0]
       ?? ids.filter((id) => (have.get(id) ?? 0) < now() - 14 * 86400 && !skip(id)).sort((a, b) => (have.get(a) ?? 0) - (have.get(b) ?? 0))[0]
-    if (next === undefined) return false
+    if (next === undefined) { nothingAt = { stamp: dbStamp(), at: Date.now() }; return false }
     try { await readNet(next) } catch (e: any) { failedAt.set(next, Date.now()); console.warn(`[networks] series ${next}: ${e.message}`); return false }
     return true
   } finally { busy = false }
@@ -227,9 +231,13 @@ export function startNetworkCrawler(everyMs = 2000) {
 
 export interface NetRow { streamer: string | null; first_air: string | null; notable: boolean; popularity: number; trending: number | null; lang?: string | null }
 /** Everything the home screen needs about every show we have read: service, premiere, popularity, trending rank. */
+let netKept: { at: number; map: Map<number, NetRow> } | null = null
 export function netInfo(): Map<number, NetRow> {
+  const at = dbStamp()
+  if (netKept?.at === at) return netKept.map
   const m = new Map<number, NetRow>()
   for (const r of db.prepare(`SELECT n.series_id, n.streamer, n.first_air, n.notable, n.popularity, n.lang, t.rank FROM series_net n LEFT JOIN trending_tv t ON t.tmdb_id = n.tmdb_id`).all() as any[])
     m.set(r.series_id, { streamer: r.streamer, first_air: r.first_air, notable: !!r.notable, popularity: r.popularity ?? 0, trending: r.rank ?? null, lang: r.lang ?? null })
+  netKept = { at, map: m }
   return m
 }

@@ -6,7 +6,7 @@ import { stopOfflineFor } from './offline.ts'
 import { syncFolder, tidyAfterRemoval } from './folder.ts'
 import { recordStorage } from './storage.ts'
 import { diskInfo } from './health.ts'
-import { wantedBytes } from './wanted.ts'
+import { allNoted, anyFileDone, engineFiles, trimmedPackWhole, wantedBytes } from './wanted.ts'
 import { canView, getRating, parseAllowed } from './ratings.ts'
 import { catalogChanged } from './seasons.ts'
 import { trimPlan, trimPack, trimUnderPressure, trimTriggerPct, type TrimCandidate } from './packtrim.ts'
@@ -69,7 +69,7 @@ function untouchedEligible(torrentId: number): string[] {
 export function updateLeaving(torrentId: number, t: Pick<QbTorrent, 'amount_left' | 'uploaded' | 'total_size' | 'seeding_time'>): number | null {
   const d = db.prepare('SELECT leaving_at FROM downloads WHERE torrent_id = ?').get(torrentId) as { leaving_at: number | null } | undefined
   if (!d) return null
-  const applies = config.leavingDays > 0 && t.amount_left === 0 && seedStatus(t).met
+  const applies = config.leavingDays > 0 && (t.amount_left === 0 || trimmedPackWhole(torrentId)) && seedStatus(t).met
     && pendingViewers(torrentId).length === 0
     && !!db.prepare('SELECT 1 FROM interests WHERE torrent_id = ? AND watched_at IS NOT NULL').get(torrentId)
     && untouchedEligible(torrentId).length > 0
@@ -156,6 +156,13 @@ export function holdersOf(torrentId: number): Holder[] {
   return [...by.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/**
+ * The engine is reading this torrent's files back in, re-checking or moving them, or cannot find them where they were. Until it
+ * is done its numbers say nothing: a finished season reads as 0 bytes here and all of it still to fetch.
+ */
+const UNSETTLED = /^(checking|moving|allocating|missingFiles)/i
+export const unsettled = (t: Pick<QbTorrent, 'state'>): boolean => UNSETTLED.test(t.state ?? '')
+
 export function whyKept(t: QbTorrent, torrentId: number): { deletable: boolean; reasons: string[]; pending: string[]; seed: SeedStatus; windowPassed: boolean; notWatched: string[] } {
   const pending = pendingViewers(torrentId)
   const seed = seedStatus(t)
@@ -170,12 +177,16 @@ export function whyKept(t: QbTorrent, torrentId: number): { deletable: boolean; 
   const origin = (db.prepare('SELECT origin FROM downloads WHERE torrent_id = ?').get(torrentId) as any)?.origin
   if (origin === 'adopted' && !db.prepare('SELECT 1 FROM interests WHERE torrent_id = ?').get(torrentId))
     return { deletable: false, reasons: ['added to the Downloads folder outside Flix; kept until someone has watched it'], pending, seed, windowPassed, notWatched }
+  // Decided on numbers that mean something, or not at all.
+  if (unsettled(t)) return { deletable: false, reasons: ['the download engine is checking its files'], pending, seed, windowPassed, notWatched }
   // A torrent that never got a single byte (no seeders, or the viewer was moved to another source) owes BTN nothing and is
   // not worth keeping; without this a dead torrent would sit in the engine forever, "still downloading". Every one of these
-  // has to hold for that to be true: a torrent that fetched even a byte, or holds a partial file, is kept and seeded.
-  if (t.downloaded === 0 && t.progress === 0 && t.amount_left >= t.size && !pending.length) return { deletable: true, reasons: [], pending, seed, windowPassed, notWatched }
+  // has to hold for that to be true: a torrent that fetched even a byte, or holds a partial file, is kept and seeded. One
+  // whose files were already there when it was added has "downloaded" nothing either, and reads as empty while its folder is
+  // away: it has been seen whole here (file_done), so it is not one of these.
+  if (t.downloaded === 0 && t.progress === 0 && !anyFileDone(torrentId) && t.amount_left >= t.size && !pending.length) return { deletable: true, reasons: [], pending, seed, windowPassed, notWatched }
   const reasons: string[] = []
-  if (t.amount_left > 0) reasons.push('still downloading')
+  if (t.amount_left > 0 && !trimmedPackWhole(torrentId)) reasons.push('still downloading')
   if (pending.length) reasons.push(`waiting for: ${pending.join(', ')}`)
   const asked = (db.prepare('SELECT remove_when_seeded FROM downloads WHERE torrent_id = ?').get(torrentId) as { remove_when_seeded: number } | undefined)?.remove_when_seeded === 1
   // The admin asked for it to go once seeded: only someone partway through (or with it lined up) still keeps it.
@@ -208,6 +219,9 @@ export async function removeDownload(torrentId: number, hash: string, reason: st
     console.warn(`[retention] ${hash} is not in the engine, so its seeding cannot be confirmed; not removing`)
     throw new Error('could not confirm BTN seeding requirement (torrent not in engine); not removing')
   }
+  // Being re-checked or moved: what it says of itself now (nothing downloaded, nothing here) proves nothing about seeding.
+  // Files that are missing are another matter: an admin may still clear that one away.
+  if (unsettled(t) && !/^missingFiles$/i.test(t.state)) throw new Error('the download engine is still checking its files; try again when it is done')
   if (t.downloaded > 0 && !seedStatus(t).met)
     throw new Error(`BTN seeding requirement (${config.seed.minHours}h or ${config.seed.minRatio}:1) not met yet; refusing to remove`)
   stopJobsFor(torrentId)
@@ -215,8 +229,10 @@ export async function removeDownload(torrentId: number, hash: string, reason: st
   await qb.remove(hash, true)
   tidyAfterRemoval(t) // the engine deletes the files; sweep up the empty folders it leaves in Downloads
   db.prepare(`UPDATE downloads SET state='removed', removed_at=?, remove_reason=? WHERE torrent_id=?`).run(now(), reason, torrentId)
-  catalogChanged()
+  catalogChanged([seriesOf(torrentId)])
 }
+/** The show a torrent belongs to, for catalogChanged: naming it saves the listings from reading every release again. */
+const seriesOf = (torrentId: number) => (db.prepare('SELECT series_id FROM releases WHERE torrent_id = ?').get(torrentId) as { series_id: number | null } | undefined)?.series_id
 
 /** Torrents Flix put in the engine are tagged 'flix'; anything else is only Flix's if it has a downloads row. */
 function hasFlixTag(t: Pick<QbTorrent, 'tags'>): boolean {
@@ -295,6 +311,9 @@ export async function recheckMissingFiles(): Promise<{ rechecked: number; failed
 /** When each active download was first found missing from the engine (see sweep). */
 const absentSince = new Map<number, number>()
 const ABSENT_FOR_SEC = 600
+
+/** Downloads whose finished files have been noted since this server started (see sweep). */
+const noted = new Set<number>()
 
 /** Someone touched a download this recently: it may be playing right now, so it is never deleted for space. */
 export const PRUNE_BUSY_SEC = 1800
@@ -387,21 +406,32 @@ export async function sweep(): Promise<string[]> {
   // at its word marked every download "missing from engine": they stopped counting as on the server and, no longer
   // active, were never swept again once seeded. So a torrent only counts as gone when the engine is plainly holding
   // others and this one has been absent for ten minutes of sweeps.
-  const engineHasAny = rows.length ? (await qb.listAll().catch(() => [])).length > 0 : false
+  // One question for all of them: this used to ask about every download separately, every minute. What is about to be deleted
+  // is asked about again first (removeDownload, trimPack).
+  const engine = new Map((rows.length ? await qb.listAll() : []).map((t) => [t.hash.toLowerCase(), t]))
+  const engineHasAny = engine.size > 0
+  const active = new Set(rows.map((r) => r.torrent_id))
+  for (const id of noted) if (!active.has(id)) noted.delete(id)
   for (const d of rows) {
-    const t = await qb.info(d.info_hash)
+    const t = engine.get(d.info_hash.toLowerCase())
     if (!t) { // vanished from the engine (manually deleted) -> reflect it
       const first = absentSince.get(d.torrent_id) ?? now()
       absentSince.set(d.torrent_id, first)
       if (engineHasAny && now() - first >= ABSENT_FOR_SEC) {
         absentSince.delete(d.torrent_id)
         db.prepare(`UPDATE downloads SET state='removed', removed_at=?, remove_reason='missing from engine' WHERE torrent_id=?`).run(now(), d.torrent_id)
-        catalogChanged()
+        catalogChanged([seriesOf(d.torrent_id)])
       }
       continue
     }
     absentSince.delete(d.torrent_id)
-    const held = (await wantedBytes(d.torrent_id).catch(() => null))?.held ?? t.size * t.progress
+    const whole = t.amount_left === 0 && t.progress >= 1 && !unsettled(t)
+    // Its files are noted as on the box once it is whole (engineFiles does it), so that an episode nobody has opened yet is
+    // known to be here whatever the engine says of it later (see noteWholeFiles).
+    if (!whole) noted.delete(d.torrent_id)
+    else if (!noted.has(d.torrent_id) && (allNoted(d.torrent_id) || (await engineFiles(d.info_hash).catch(() => [])).length)) noted.add(d.torrent_id)
+    // A whole torrent holds its size; only one still short of it needs its files added up.
+    const held = whole ? t.size : (await wantedBytes(d.torrent_id).catch(() => null))?.held ?? t.size * t.progress
     onDisk += held
     if (d.added_at > now() - config.sweepGraceSec) continue // just added: its first viewer's interest may not be written yet
     updateLeaving(d.torrent_id, t)

@@ -130,11 +130,24 @@ export function changedSince(v: number): Set<number> | null {
 }
 export const catalogVersion = () => version
 
-let relVersion = 0
+let relVersion = 0, relFullAt = 0
+const relChangedAt = new Map<number, number>()
 /** Bumped when the release rows themselves are written (see storeTorrents, and markDead in streaming.ts), which is the
  *  only thing that changes "the newest upload per show". Kept apart from catalogChanged so a crawl learning a show's
- *  network does not make the crawler re-read every release row on its next tick. */
-export const releasesChanged = () => { relVersion++ }
+ *  network does not make the crawler re-read every release row on its next tick. Pass the shows written, as there, and
+ *  the lists built from these rows redo only those shows (see releasesChangedSince). */
+export const releasesChanged = (seriesIds?: Iterable<number | null | undefined>) => {
+  relVersion++
+  if (!seriesIds) { relFullAt = relVersion; return }
+  for (const id of seriesIds) if (id != null) relChangedAt.set(id, relVersion)
+}
+/** changedSince(), for the release rows: the shows written after `v`, or null to start again in full. */
+export function releasesChangedSince(v: number): Set<number> | null {
+  if (relFullAt > v) return null
+  const out = new Set<number>()
+  for (const [id, at] of relChangedAt) if (at > v && out.add(id).size > PATCH_MAX) return null
+  return out
+}
 /** Released rows' revision, for anything caching an answer built from them (see latestBySeries in networks.ts, and
  *  allShows / peersByShow in server.ts). */
 export const releasesVersion = () => relVersion
@@ -262,6 +275,13 @@ function patchListable(last: Map<number, Map<number, SeasonSource>>, ids: number
 export const seasonsOf = (seriesId: number) => listable().get(seriesId)
 
 /** How many shows still have to be read from BTN before the catalog is complete (for the "still checking" notice). */
+let unsynced: { at: string; n: number } | null = null
 export function unsyncedCount(): number {
+  // A look at every release, for a number on the Home screen: kept until a release or a show's reading is written.
+  const at = `${version} ${relVersion}`
+  if (unsynced?.at !== at) unsynced = { at, n: countUnsynced() }
+  return unsynced.n
+}
+function countUnsynced(): number {
   return (db.prepare('SELECT COUNT(DISTINCT series_id) AS n FROM releases WHERE series_id NOT IN (SELECT series_id FROM series_sync)').get() as any).n
 }
