@@ -344,15 +344,21 @@ function renderTop() {
   // page, so the field keeps focus and the caret, and a slow answer never overwrites a newer one.
   // Asking BTN is slow and spends its API budget, so that waits until typing pauses rather than going out for every letter,
   // and an answer that would draw the same tiles again is left alone, so the grid does not flash while it settles.
-  let liveT = 0, fullT = 0, liveN = 0
+  // BTN is asked only from the third letter (two letters match half the catalogue and cost a search each), and a request
+  // overtaken by more typing is dropped rather than left to finish (liveStop).
+  let liveT = 0, fullT = 0, liveN = 0, liveStop = null
   const show = (view, v) => {
     if (!/^#?\/?(\?|$)/.test(location.hash)) return
     history.replaceState(null, '', v ? '#/?q=' + encodeURIComponent(v) : '#/')
     if (v && $('#app [data-live]')?.dataset.live === view.key) return
+    // The page drawn before this one is put away first, as route() does: Home's billboard trailer and slideshow otherwise
+    // lived on behind a detached billboard, one more with every letter typed and cleared.
+    cleanup?.(); cleanup = null
     view(); centerFills()
   }
   q.oninput = () => {
     clearTimeout(liveT); clearTimeout(fullT)
+    liveStop?.abort(); const stop = (liveStop = new AbortController()).signal
     const v = q.value.trim(), mine = ++liveN
     // Typing on any other page (a show, Settings) goes straight to the results, the way it does from Home: before this the
     // field took the letters and nothing happened until Enter. It is a page of its own, so Back returns to where it started,
@@ -360,11 +366,11 @@ function renderTop() {
     if (v && !/^#?\/?(\?|$)/.test(location.hash)) { keepSearch = true; go('#/?q=' + encodeURIComponent(v)); return }
     liveT = setTimeout(async () => {
       if (!v) { const r = await homeView('').catch(() => null); if (r && mine === liveN) { show(r, v); window.scrollTo({ top: 0, behavior: 'instant' }) } return }
-      const quick = await homeView(v, true).catch(() => null)
+      const quick = await homeView(v, true, stop).catch(() => null)
       if (quick && mine === liveN) show(quick, v)
     }, 120)
-    if (v.length >= 2) fullT = setTimeout(async () => {
-      const full = await homeView(v).catch(() => null)
+    if (v.length >= 3) fullT = setTimeout(async () => {
+      const full = await homeView(v, false, stop).catch(() => null)
       if (full && mine === liveN) show(full, v)
     }, 650)
   }
@@ -938,9 +944,9 @@ function wireLeavingPrompt() {
   lp.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close() } })
 }
 
-async function homeView(q, local = false) {
+async function homeView(q, local = false, signal) {
   const [list, home, leaving] = await Promise.all([
-    q ? api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : '')) : { series: [] },
+    q ? api('/api/series?q=' + encodeURIComponent(q) + (local ? '&local=1' : ''), null, 'GET', 0, signal) : { series: [] },
     // `q` is null on the home page and '' when a search is cleared: both draw the home rows, so only a real search skips them.
     q ? { hero: null, sections: [] } : api('/api/home'),
     q ? { items: [] } : api('/api/leaving').catch(() => ({ items: [] })),
@@ -2814,22 +2820,44 @@ function searchTvView() {
         </div>
       </aside>
       <section class="tvs-main" data-navzone="res"><h2 class="sec" id="tvsh"></h2><div class="grid tvs-grid" id="tvsg"></div></section></div>`
-    let v = saved, n = 0, t1 = 0, t2 = 0
+    let v = saved, n = 0, t1 = 0, t2 = 0, stopper = null
     const txt = $('#tvst'), ph = $('#tvsph'), head = $('#tvsh'), grid = $('#tvsg')
     const paint = (list = [], q) => {
       head.textContent = q ? (list.length ? `${list.length} show${list.length === 1 ? '' : 's'} for “${q}”` : `No shows match “${q}”`) : 'Recently added'
+      // The same shows again (BTN's answer adding nothing to what Flix already knew): the grid stays as it is, under the remote.
+      const ids = list.map((s) => s.id).join(',')
+      if (grid.dataset.ids === ids) return
+      // Otherwise the tile that had the highlight keeps it when it is still there, else the one in its place, so a viewer who
+      // had moved into the results is not dropped back to the page when BTN's answer arrives.
+      const had = grid.contains(document.activeElement) ? document.activeElement.closest('.tile') : null
+      const at = had ? [...grid.querySelectorAll('.tile')].indexOf(had) : -1, href = had?.getAttribute('href')
+      grid.dataset.ids = ids
       grid.innerHTML = list.map((s, i) => tile(s, i)).join('')
+      if (had) {
+        const tiles = [...grid.querySelectorAll('.tile')]
+        const to = tiles.find((t) => t.getAttribute('href') === href) ?? tiles[Math.min(at, tiles.length - 1)]
+        ;(to ?? $('.key[data-k="a"]'))?.focus({ preventScroll: true })
+      }
     }
     const run = () => {
       clearTimeout(t1); clearTimeout(t2)
+      // A request overtaken by another letter is dropped, not left to finish (and spend BTN's budget) for nothing.
+      stopper?.abort(); const stop = (stopper = new AbortController()).signal
       const q = v.trim(), mine = ++n
       try { sessionStorage.setItem('flix.tvq', v) } catch { /* no storage */ }
       txt.textContent = v; ph.hidden = !!v
-      // Nothing typed yet: the newest shows, so the right of the screen is never empty.
-      if (!q) { t1 = setTimeout(async () => { const r = await api('/api/series?local=1').catch(() => null); if (r && mine === n) paint(r.series.slice(0, 24), '') }, 60); return }
-      // What Flix already knows lands almost at once; BTN's wider answer follows once the typing pauses.
-      t1 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1').catch(() => null); if (r && mine === n) paint(r.series, q) }, 150)
-      if (q.length >= 2) t2 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q)).catch(() => null); if (r && mine === n) paint(r.series, q) }, 750)
+      // Nothing typed yet: the newest shows, so the right of the screen is never empty. Kept for a few minutes (tvRecent), so
+      // opening this screen again or clearing the field does not ask the server for the same list each time.
+      if (!q) {
+        if (tvRecent && Date.now() - tvRecent.at < TV_RECENT_MS && tvRecent.who === me?.id) { paint(tvRecent.list, ''); return }
+        t1 = setTimeout(async () => { const r = await api('/api/series?local=1', null, 'GET', 0, stop).catch(() => null); if (!r) return; tvRecent = { who: me?.id, at: Date.now(), list: r.series.slice(0, 24) }; if (mine === n) paint(tvRecent.list, '') }, 60)
+        return
+      }
+      // What Flix already knows lands almost at once; BTN's wider answer follows once the typing pauses. On a remote every
+      // letter is a few presses apart, so that pause is a long one, and BTN is asked only from the third letter: before
+      // this nearly every prefix was a BTN search of its own.
+      t1 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1', null, 'GET', 0, stop).catch(() => null); if (r && mine === n) paint(r.series, q) }, 150)
+      if (q.length >= 3) t2 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q), null, 'GET', 0, stop).catch(() => null); if (r && mine === n) paint(r.series, q) }, TV_BTN_PAUSE_MS)
     }
     const set = (x) => { v = x.slice(0, 40); run() }
     app.querySelectorAll('.key').forEach((b) => b.onclick = () => {
@@ -2847,11 +2875,16 @@ function searchTvView() {
     }
     addEventListener('keydown', onKey)
     const prev = cleanup
-    cleanup = () => { prev?.(); removeEventListener('keydown', onKey); clearTimeout(t1); clearTimeout(t2) }
+    cleanup = () => { prev?.(); removeEventListener('keydown', onKey); clearTimeout(t1); clearTimeout(t2); stopper?.abort() }
     run()
     $('.key[data-k="a"]')?.focus({ preventScroll: true }) // a remote starts on the keys
   }
 }
+/** The TV search screen's "Recently added", and how long it is shown again without asking. */
+let tvRecent = null
+const TV_RECENT_MS = 5 * 60_000
+/** How long the TV search waits after the last letter before asking BTN (letters on a remote are seconds apart). */
+const TV_BTN_PAUSE_MS = 1800
 
 async function settingsView(section = 'torrents') {
   const [downloads, health, reports, family, conns] = await Promise.all([
