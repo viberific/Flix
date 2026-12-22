@@ -2551,7 +2551,8 @@ async function seriesView(id) {
     }
     const sdl = $('#sdl'); if (sdl) sdl.onclick = () => openSheet(undefined)
     paintSum()
-    const onDl = async () => { for (const m of await dl.list()) saved.add(m.id); if (alive) paintDl() }
+    // Only a finished save changes what is on the device; a progress tick just moves its ring.
+    const onDl = async (ev) => { if (ev?.detail?.done === true) for (const m of await dl.list()) saved.add(m.id); if (alive) paintDl() }
     let alive = true
     addEventListener('flix-dl', onDl)
     cleanup = () => { alive = false; clearInterval(pollT); removeEventListener('flix-dl', onDl) }
@@ -3884,10 +3885,12 @@ async function downloadsView(offline = false) {
     top.hidden = offline || !me
     paint(items)
     if (isTv) (app.querySelector('.dl-item') || $('#rt'))?.focus({ preventScroll: true }) // something for a remote to start from
-    // Progress ticks come many times a second; the page only changes when an episode lands (or one more starts or stops).
-    let seen = items.map((m) => m.id).join() + '|' + dl.active.size
-    const on = async () => {
-      if (!alive) return
+    // Progress ticks come often; the page only changes when an episode lands (or one more starts or stops), so storage is
+    // read again only then.
+    let seen = items.map((m) => m.id).join() + '|' + dl.active.size, size = dl.active.size
+    const on = async (ev) => {
+      if (!alive || (ev?.detail?.done === undefined && dl.active.size === size)) return
+      size = dl.active.size
       const list = await dl.list(), key = list.map((m) => m.id).join() + '|' + dl.active.size
       if (key !== seen && alive) { seen = key; paint(list) }
     }
@@ -3912,9 +3915,12 @@ async function offlinePlayView(id) {
     v.src = dl.videoUrl(id)
     if (m.position > 5) v.addEventListener('loadedmetadata', () => { v.currentTime = m.position }, { once: true })
     const save = (ended) => dl.saveProgress(id, v.currentTime, v.duration || m.duration, ended).then(() => syncDownloads()).catch(() => {})
-    v.ontimeupdate = () => { if (Date.now() - last > 10000) { last = Date.now(); save(false) } }
-    v.onpause = () => save(false)
-    v.onended = () => { save(true); go('#/downloads') }
+    // Played to the end: that is the last word. The write on the way out (cleanup, below) used to land after it with the
+    // position at the very end, so the episode reopened there and ended at once.
+    let finished = false
+    v.ontimeupdate = () => { if (!finished && Date.now() - last > 10000) { last = Date.now(); save(false) } }
+    v.onpause = () => { if (!finished && !v.ended) save(false) }
+    v.onended = () => { finished = true; save(true); go('#/downloads') }
     v.onerror = () => { app.innerHTML = `<div class="pad page-msg"><div class="empty err">This download can’t be played any more. Delete it and download it again.<br><br><a class="btn" href="#/downloads">Back</a></div></div>` }
     // The remote works the saved episode the way it works the streamed one: back leaves, left and right skip ten seconds,
     // OK and the media keys play and pause.
@@ -3929,12 +3935,14 @@ async function offlinePlayView(id) {
       wake()
     }
     addEventListener('keydown', key)
-    cleanup = () => { clearTimeout(idleT); removeEventListener('keydown', key); if (v.currentTime) dl.saveProgress(id, v.currentTime, v.duration || m.duration, false).catch(() => {}); top.hidden = !me; if (document.fullscreenElement) document.exitFullscreen?.() }
+    cleanup = () => { clearTimeout(idleT); removeEventListener('keydown', key); if (v.currentTime && !finished && !v.ended) dl.saveProgress(id, v.currentTime, v.duration || m.duration, false).catch(() => {}); top.hidden = !me; if (document.fullscreenElement) document.exitFullscreen?.() }
   }
 }
 
 /** What was watched offline goes to the server once it can be reached, so "Continue watching" and "watched" stay right on every device. */
 function syncDownloads() {
+  // Nothing to do on a device that keeps nothing (a TV), or with no connection: the online event below tries then.
+  if (!canDownload || navigator.onLine === false) return Promise.resolve()
   return dl.syncPending((m) => api('/api/progress', { torrentId: m.torrentId, fileIndex: m.fileIndex, position: m.pending.position, duration: m.pending.duration, ended: m.pending.ended }))
 }
 addEventListener('online', () => syncDownloads().catch(() => {}))
