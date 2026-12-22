@@ -74,7 +74,7 @@ export interface Candidate { torrentId: number; fileIndex: number; size: number;
  * ones somebody picked have arrived), and not the kind of file that plays as it is -- a file that needs no playlist needs
  * no copy, and one whose picture has to be re-encoded is left to the play rather than tying the box up for an hour.
  */
-export async function prebuildCandidates(filesOf: typeof settledFiles = settledFiles): Promise<Candidate[]> {
+export async function prebuildCandidates(filesOf: typeof settledFiles = settledFiles, limit = Infinity): Promise<Candidate[]> {
   // No alias is named `group`: GROUP is a keyword in SQLite, and `r.group_name AS group` is a syntax error at prepare time,
   // not a bad row -- which threw this whole query every tick for seven versions and copied nothing ahead (0.3.89-0.3.96).
   // test/prebuild-candidates.test.ts runs this statement against real rows so a keyword can never silence it again.
@@ -83,13 +83,20 @@ export async function prebuildCandidates(filesOf: typeof settledFiles = settledF
     WHERE d.state = 'active' ORDER BY d.added_at DESC`).all() as { torrentId: number; infoHash: string; isPack: number }[]
   const out: Candidate[] = []
   for (const r of rows) {
+    // The tick builds one copy, so it asks for one candidate and the walk stops there instead of asking the engine about
+    // every download on the box every minute (I46).
+    if (out.length >= limit) break
     const files = await filesOf(r.infoHash).catch(() => [])
     for (const f of files) {
       if (f.progress < 1) continue
       if (!isVideo(f.name)) continue // the .nfo, the subtitles and the sample beside an episode are not episodes
       if (isSetAside(r.torrentId, f.index)) continue // tried, and could not be built: not the head of the queue again
       if (r.isPack && !(f.priority > 0)) continue // a pack's other episodes have not been fetched at all
-      if (getMarker(r.torrentId, f.index) > now() - config.hls.keepHours * 3600) continue // asked for already
+      // Planned (or found to play as it is) once is enough. The marker used to lapse after keepHours, and every finished
+      // episode on the box was planned again twice a day, re-creating a folder in the cache each time (I46); the keyframe
+      // list and the subtitle the plan made are kept on disk for good, and a play makes its plan again in moments.
+      if (getMarker(r.torrentId, f.index) > 0) continue
+      if (out.length >= limit) break
       out.push({ torrentId: r.torrentId, fileIndex: f.index, size: f.size, name: f.name })
     }
   }
@@ -228,16 +235,14 @@ export async function prebuildTick(): Promise<void> {
   try {
     // The room is made every tick, not only when something is about to be built: a cache left over the cap is the thing
     // that fills the disk quietly.
-    const cap = Math.round(config.hls.cacheMaxGb * 1073741824)
-    const freed = evictHls(cap)
-    if (freed.removed.length) diag('prebuild', 'evicted copies to stay under the cache cap', { freedMb: Math.round(freed.freed / 1e6), leftMb: Math.round(freed.left / 1e6), capGb: config.hls.cacheMaxGb })
+    guardCache()
     step = 'memory'
     if (shortOfMemory('queue')) return
     // Nothing is built while somebody is watching: the disk it reads is the disk the player reads.
     step = 'busy'
     if (hlsBusy() || playingNow()) return quietWhilePlaying()
     step = 'candidates'
-    const list = await prebuildCandidates()
+    const list = await prebuildCandidates(settledFiles, 1)
     if (!list.length) return
     // The lock is read again here, not only at the top of the tick: waiting for the file list is where a play can have
     // started, and the rule is that nothing else reads the disk the player reads.
@@ -252,11 +257,22 @@ export async function prebuildTick(): Promise<void> {
   }
 }
 
+/** Keep the conversion cache under its cap: the oldest folders nobody is watching go first (see evictHls). */
+export function guardCache() {
+  const cap = Math.round(config.hls.cacheMaxGb * 1073741824)
+  const freed = evictHls(cap)
+  if (freed.removed.length) diag('prebuild', 'evicted copies to stay under the cache cap', { freedMb: Math.round(freed.freed / 1e6), leftMb: Math.round(freed.left / 1e6), capGb: config.hls.cacheMaxGb })
+}
+
 /**
  * Start the sweeper. Every minute: cheap when there is nothing to do (one query, and the engine's file list is cached), and
  * it starts at most one copy per tick, so a queue of finished episodes is worked through slowly rather than all at once.
+ *
+ * The cache guard has a timer of its own. It used to run only from this tick (and once at boot), so with HLS_PREBUILD=off
+ * every episode converted for a play kept its folder until a restart, about the file's size each (B41).
  */
 export function startPrebuild() {
+  setInterval(() => { try { guardCache() } catch (e: any) { diag('prebuild', 'cache guard failed', { why: String(e?.message ?? e).slice(0, 160) }) } }, 10 * 60_000).unref()
   if (!config.hls.prebuild) return
   const every = 60_000
   setTimeout(() => void prebuildTick(), 30_000).unref() // let the app finish starting first
