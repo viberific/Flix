@@ -473,6 +473,25 @@ app.get('/api/series/:id', auth, async (req) => {
   }
 })
 
+// ---- A show's download progress on its own (I11) --------------------------------------------------------------------
+// The show page reads this every few seconds while episodes are arriving, in place of the whole show: no BTN sync, no pack
+// listing, no lookups, no rating, cast or summary -- only how far each episode's own file has got. `files` lists the
+// episodes whose file is arriving (some of it here, not all); `done` counts those whose file is here in full and `episodes`
+// all of them, so the page can tell when something changed in kind (one finished or stopped, the list itself changed) and
+// only then read the whole show again. Seen by the same people as the show itself.
+app.get('/api/series/:id/progress', auth, async (req) => {
+  const id = Number((req.params as any).id)
+  if (!canViewSeries(req.user, id)) throw notFound()
+  const eps = await withFileProgress(buildEpisodes(id, req.user!.id))
+  return {
+    episodes: eps.length,
+    done: eps.filter((e) => e.onServer).length,
+    files: eps.filter((e) => !e.onServer && (e.fileProgress ?? 0) > 0)
+      .map((e) => ({ season: e.season, label: e.label, torrentId: e.torrentId, fileIndex: e.fileIndex, progress: e.fileProgress, state: 'downloading' })),
+  }
+})
+// ---- end of the show's progress ----------------------------------------------------------------------------------------
+
 /** Add each episode's title, summary, length and still image when we know them. */
 function withInfo<T extends { season: number | null; episode: number | null; watched: boolean; position: number; label: string }>(seriesId: number, eps: T[]) {
   const info = episodeInfoFor(seriesId)
