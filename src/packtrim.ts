@@ -227,7 +227,7 @@ export async function trimPack(torrentId: number, wanted: number[], reason: stri
   // to the ones deleted: they lose the pieces they shared with them. Noted first, so they still count as on the box.
   noteWholeFiles(d.info_hash, all)
   stopJobsFor(torrentId, picked.map((f) => f.index)) // only the episodes going: one of the others may be on screen (B43)
-  stopOfflineFor(torrentId)
+  stopOfflineFor(torrentId, picked.map((f) => f.index)) // likewise: a phone may be saving another episode of the pack (I15)
   await qb.filePrio(d.info_hash, picked.map((f) => f.index), 0)
   const ins = db.prepare('INSERT OR REPLACE INTO pack_trimmed (torrent_id, file_index, trimmed_at, bytes) VALUES (?,?,?,?)')
   let freed = 0

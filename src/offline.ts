@@ -103,4 +103,15 @@ export function startOfflineSweeper() {
   setInterval(sweepOffline, 15 * 60_000).unref()
   setInterval(() => stopIdle(), 60_000).unref()
 }
-export function stopOfflineFor(t: number) { for (const [k, j] of jobs) if (k.startsWith(`${t}:`)) { j.proc.kill('SIGKILL'); jobs.delete(k); rmSync(j.out + '.part.mp4', { force: true }) } }
+/**
+ * Stop the device-save conversions reading this torrent's files. `files` names the files that are going, when it is not the
+ * whole torrent: trimming a pack's watched episodes used to stop the save of every episode in it, including ones a phone was
+ * still saving to watch next (I15).
+ */
+export function stopOfflineFor(t: number, files?: number[]) {
+  for (const [k, j] of jobs) {
+    const [jt, jf] = k.split(':').map(Number)
+    if (jt !== t || (files && !files.includes(jf))) continue
+    j.proc.kill('SIGKILL'); jobs.delete(k); rmSync(j.out + '.part.mp4', { force: true })
+  }
+}
