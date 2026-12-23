@@ -38,39 +38,48 @@ import java.util.Locale;
  * Once the app has installed itself, Android 12+ installs the next update with no confirmation and closes the running
  * app to do it. So nothing is downloaded or installed while an episode is open (watching, kept by FlixMedia from what
  * the page reports): the update waits for a return to the app with nothing playing.
+ *
+ * A waiting update is offered every time the app is opened, until it is installed (UpdateAsk says what an opening is). A
+ * no, to the install prompt or to the "install unknown apps" screen, holds it back only until the next opening. Only
+ * Android itself refusing the update (another signing key, no room) holds that version back for longer.
  */
 public class Updater {
     private static final String TAG = "FlixUpdater";
     private static final String LATEST = "https://api.github.com/repos/viberific/flix/releases/latest";
+    /** How often to look while no update is known to be waiting. A waiting one is looked at on every opening. */
     private static final long EVERY_MS = 15 * 60 * 1000;
-    /** After a failed install, leave that version alone for a while instead of offering it again on every launch. */
+    /** After Android refused an update, leave that version alone for a while instead of failing again on every opening. */
     private static final long RETRY_MS = 6 * 60 * 60 * 1000;
     private static final String PREFS = "updater";
     private static final String KEY_MESSAGE = "message";
     private static final String KEY_FAILED_CODE = "failed_code";
     private static final String KEY_FAILED_AT = "failed_at";
     private static final String KEY_PENDING_CODE = "pending_code";
-    /** The update the user was last sent to the "install unknown apps" screen for: they are asked once per version. */
-    private static final String KEY_ASKED_CODE = "asked_install_code";
     private static long lastCheck;
     private static boolean busy;
-    /** The user was just sent to the "install unknown apps" screen: the first return to the app looks again at once. */
-    private static boolean askedJustNow;
+    /** The last look found an update newer than the app. */
+    private static boolean waiting;
     /** An episode is open in the app (set from the page's reports by FlixMedia): an install now would close it. */
     static volatile boolean watching;
 
+    /** On every resume of the app; looks once for each opening of it. */
     public static void check(Activity a) {
+        // Back from the "install unknown apps" screen with the permission given: the update goes on at once.
+        if (UpdateAsk.resumed() == UpdateAsk.PERMISSION && canInstall(a)) UpdateAsk.again();
         if (watching) return;
         long now = System.currentTimeMillis();
         synchronized (Updater.class) {
-            boolean back = askedJustNow && canInstall(a);
-            if (busy || (!back && now - lastCheck < EVERY_MS)) return;
+            if (busy || !UpdateAsk.take()) return;
+            if (!waiting && now - lastCheck < EVERY_MS) return;
             busy = true;
-            askedJustNow = false;
             lastCheck = now;
         }
         Thread t = new Thread(() -> {
-            try { run(a); } catch (Exception e) { Log.w(TAG, "update check failed: " + e); }
+            try { run(a); }
+            catch (Exception e) {
+                Log.w(TAG, "update check failed: " + e);
+                synchronized (Updater.class) { lastCheck = 0; } // nothing was learned: the next opening looks again
+            }
             finally { synchronized (Updater.class) { busy = false; } }
         });
         t.setDaemon(true);
@@ -116,9 +125,11 @@ public class Updater {
         JSONObject info = new JSONObject(readText(infoUrl));
         long remote = info.getLong("versionCode");
         if (remote <= installedCode(a)) {
+            synchronized (Updater.class) { waiting = false; }
             forget(a);
             return;
         }
+        synchronized (Updater.class) { waiting = true; }
         String apkUrl = assetUrl(assets, info.getString("apk"));
         if (apkUrl == null) return;
         if (recentlyFailed(a, remote)) return;
@@ -134,23 +145,26 @@ public class Updater {
         }
 
         // Installing from inside the app is a permission the user grants once ("install unknown apps"). They are sent to
-        // that screen once per version, with a word first on why: someone who goes Back without allowing it is not sent
-        // there again on every return to the app (which made Flix unusable), only when the next version comes out.
+        // that screen once for each opening of the app, with a word first on why. Going Back without allowing it is a
+        // return from the question, not an opening, so it leads into Flix and not to that screen again (that loop once
+        // made Flix unusable).
         if (!canInstall(a)) {
-            if (prefs(a).getLong(KEY_ASKED_CODE, 0) == remote) return;
-            prefs(a).edit().putLong(KEY_ASKED_CODE, remote).apply();
             String name = info.optString("versionName", "");
             a.runOnUiThread(() -> {
-                if (a.isFinishing() || watching) return;
+                if (a.isFinishing() || !UpdateAsk.onScreen()) return; // left meanwhile: the next opening asks
+                if (watching) { UpdateAsk.again(); return; }
                 Toast.makeText(a.getApplicationContext(), "Flix " + name + " is ready. To let Flix update itself, allow it to install apps on the next screen, then press Back.", Toast.LENGTH_LONG).show();
+                UpdateAsk.asked(UpdateAsk.PERMISSION);
                 try {
                     a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
-                    synchronized (Updater.class) { askedJustNow = true; } // allowed there, the update goes on at the return
-                } catch (Exception e) { Log.w(TAG, "cannot open the install-permission screen: " + e); }
+                } catch (Exception e) {
+                    UpdateAsk.resumed(); // nothing went on screen
+                    Log.w(TAG, "cannot open the install-permission screen: " + e);
+                }
             });
             return;
         }
-        if (watching) return; // an episode was opened while this looked
+        if (watching) { UpdateAsk.again(); return; } // an episode was opened while this looked
         install(a, apkUrl, remote);
     }
 
@@ -195,6 +209,9 @@ public class Updater {
             if (code < 200 || code >= 300) throw new java.io.IOException("the APK download answered HTTP " + code);
 
             PackageInstaller pi = c.getPackageManager().getPackageInstaller();
+            // A prompt that was left without an answer keeps its session, APK included. This one takes its place, and
+            // Android allows an app only so many at a time.
+            for (PackageInstaller.SessionInfo old : pi.getMySessions()) abandon(pi, old.getSessionId());
             PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             if (length > 0) params.setSize(length);
             if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
@@ -209,13 +226,14 @@ public class Updater {
                 // A truncated or error-page download would fail later with a message that says nothing useful.
                 if (total < 4096 || (length > 0 && total != length)) {
                     pi.abandonSession(id);
-                    failed(c, remote, "Flix could not download the update: the APK came back as " + total + " bytes.");
+                    Log.w(TAG, "the APK came back as " + total + " bytes, not " + length);
+                    toast(c, "Flix could not download the update. It tries again the next time you open Flix.");
                     return;
                 }
                 // An episode opened while the APK downloaded: installing now would close it. The next check starts again.
                 if (watching) {
                     pi.abandonSession(id);
-                    synchronized (Updater.class) { lastCheck = 0; }
+                    UpdateAsk.again();
                     return;
                 }
                 Intent cb = new Intent(c, Result.class).setPackage(c.getPackageName());
@@ -231,8 +249,9 @@ public class Updater {
     }
 
     /**
-     * The installer's verdict. When it needs a tap from the user it shows its prompt; every other outcome -- a
-     * success, a refusal, a cancelled session -- is said out loud, because a silent failure looks like a bug.
+     * The installer's verdict. When it needs a tap from the user it shows its prompt. The user's no is taken without a
+     * word: the next opening of the app asks again. A refusal by Android is said out loud, because a silent failure
+     * looks like a bug.
      */
     public static class Result extends BroadcastReceiver {
         @SuppressWarnings("deprecation")
@@ -242,7 +261,21 @@ public class Updater {
             String message = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm != null) c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                // Flix was left, or an episode opened, while the APK downloaded: no prompt over that. It is asked later.
+                if (confirm == null || watching || !UpdateAsk.onScreen()) {
+                    abandon(c.getPackageManager().getPackageInstaller(), i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1));
+                    if (watching) UpdateAsk.again();
+                    return;
+                }
+                UpdateAsk.asked(UpdateAsk.INSTALL);
+                try {
+                    // CLEAR_TASK: a prompt left open earlier (Home pressed on it) would only be brought back to the front
+                    // in place of this one, and its Install button does nothing now that its session is gone.
+                    c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                } catch (Exception e) {
+                    UpdateAsk.resumed(); // nothing went on screen
+                    Log.w(TAG, "cannot show the install prompt: " + e);
+                }
                 return;
             }
             if (status == PackageInstaller.STATUS_SUCCESS) {
@@ -252,6 +285,9 @@ public class Updater {
             }
             Log.w(TAG, "install status " + status + ": " + message);
             String said = message == null ? "" : message;
+            // The user said no (or a session was given up on above): nothing is wrong with the update, so nothing is held
+            // against it. A failed verification comes with the same status, but that is Android's refusal.
+            if (status == PackageInstaller.STATUS_FAILURE_ABORTED && !said.contains("INSTALL_FAILED_VERIFICATION")) return;
             long code = prefs(c).getLong(KEY_PENDING_CODE, 0);
             if (said.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") || said.contains("INSTALL_FAILED_ALREADY_EXISTS")) {
                 said = "This update is signed with a different key than the Flix on this device, so Android will not install it. Install the APK by hand once from the GitHub release.";
@@ -260,6 +296,10 @@ public class Updater {
             }
             failed(c, code, said);
         }
+    }
+
+    private static void abandon(PackageInstaller pi, int session) {
+        try { pi.abandonSession(session); } catch (Exception e) { Log.i(TAG, "install session " + session + " was already gone: " + e); }
     }
 
     private static SharedPreferences prefs(Context c) {
@@ -272,7 +312,7 @@ public class Updater {
     }
 
     private static void forget(Context c) {
-        prefs(c).edit().remove(KEY_FAILED_CODE).remove(KEY_FAILED_AT).remove(KEY_MESSAGE).remove(KEY_PENDING_CODE).remove(KEY_ASKED_CODE).apply();
+        prefs(c).edit().remove(KEY_FAILED_CODE).remove(KEY_FAILED_AT).remove(KEY_MESSAGE).remove(KEY_PENDING_CODE).apply();
     }
 
     /** Records why an update did not land: shown now, and again on the next launch if this one is missed. */

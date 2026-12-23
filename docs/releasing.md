@@ -36,7 +36,9 @@ Merging to `main` is the whole release. Nobody has to bump a version, tag anythi
    release (debug-signed) and reads the APK back to check that those names survived, so a broken rule fails the pull
    request instead of a TV. The Play app checks Play each time
    it is opened and installs a newer release straight away (`PlayUpdates.java`); Play's own background auto-update
-   covers the times it is not opened.
+   covers the times it is not opened. The sideloaded app checks the newest GitHub release when it is opened
+   (`Updater.java`). In both, saying no to an update only puts it off: it is asked again every time the app is opened,
+   with no episode open, until it is installed (`UpdateAsk.java`).
 
 ## Secrets (repository Settings → Secrets and variables → Actions)
 
