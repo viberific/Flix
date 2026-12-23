@@ -1381,6 +1381,9 @@ html.in-player #ambient { display: none; }
    one (a full-width blur), and the sign-in card and the PIN box are big ones, so while any of them is up the light holds
    where it is; it drifts on from there when they go. Too slow a movement to see stop. */
 html:has(> body > header#top.solid) #ambient i, html:has(.auth-wrap) #ambient i, html:has(.pin-modal) #ambient i { animation-play-state: paused; }
+/* And while nothing is happening: no input or scroll for 20 seconds, or the page hidden (app.js sets html.amb-still, and takes
+   it off at the next input). Paused, not stopped, so it drifts on from where it is with nothing to see jump. */
+html.amb-still #ambient i { animation-play-state: paused; }
 html.tv #ambient i:nth-child(3) { display: none; }
 @media (prefers-reduced-motion: reduce) { #ambient i { animation: none !important; } }
 
@@ -1908,6 +1911,14 @@ tap); three lines of sticky tabs would eat a fifth of the screen. */
 .rowwrap.more .row-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent); }
 /* ...but never over a trailer playing in it: a grown card at the right-hand end would have its far side faded away. */
 .rowwrap.more .row-scroll.pv-row { -webkit-mask-image: none; mask-image: none; }
+/* A television's rail, while it glides sideways (app.js: railFade). A mask over moving posters is drawn and masked again on
+   every frame of the glide, so for the glide the mask comes off and an overlay in the colours of what is behind the rail's
+   edge (the still light, the Discover band) stands in for it, placed by the graphics chip at no cost per frame. Phones and
+   computers keep the mask: there a rail moves only while a finger or a wheel scrolls it, and only that rail pays then. */
+.rw-fade { display: none; position: absolute; z-index: 1; pointer-events: none; }
+html.tv .rowwrap.more.gliding > .rw-fade { display: block; }
+html.tv .rowwrap.more.gliding > .row-scroll { -webkit-mask-image: none; mask-image: none; }
+html.tv .rowwrap.gliding > .row-scroll.pv-row + .rw-fade { display: none; }
 
 /* The Queue is a stack of rails, one per group, built on the same .row-scroll as every other row on the screen. Keep watching is
    wide cards (a picture 16:9 with a glass play button, the time left and a progress line); the rest are posters. */

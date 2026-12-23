@@ -449,6 +449,32 @@ addEventListener('click', () => { for (const m of document.querySelectorAll('.me
   document.body.prepend(mark)
   new IntersectionObserver(([e]) => top.classList.toggle('solid', !e.isIntersecting)).observe(mark)
 })()
+// The light behind the glass (#ambient, style.css) holds still once nothing has been touched or scrolled for 20 seconds, and
+// while the page is hidden: a phone left on Home, a computer's tab left open, kept the graphics chip moving two or three
+// screen-sized layers (and re-blurring every frosted surface over them) for a drift nobody was looking at. It is paused where
+// it is (animation-play-state), so it stops and later drifts on from the same place, with nothing to see jump. Any input
+// wakes it. A television's light never moves at all (style.css), so nothing is watched there.
+;(() => {
+  if (isTv) return
+  const IDLE_MS = 20_000, root = document.documentElement
+  let last = Date.now(), timer = 0
+  const check = () => {
+    timer = 0
+    const left = IDLE_MS - (Date.now() - last)
+    if (left > 50) timer = setTimeout(check, left) // input came meanwhile: one timer, moved on, not one per event
+    else root.classList.add('amb-still')
+  }
+  const wake = () => {
+    last = Date.now()
+    if (document.hidden) return
+    if (root.classList.contains('amb-still')) root.classList.remove('amb-still')
+    if (!timer) timer = setTimeout(check, IDLE_MS)
+  }
+  // Capture, so a rail or a sheet scrolling on its own (scroll does not bubble) counts as well as the page.
+  for (const t of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll']) addEventListener(t, wake, { passive: true, capture: true })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) root.classList.add('amb-still'); else wake() })
+  timer = setTimeout(check, IDLE_MS)
+})()
 // "/" goes to the search field from anywhere outside the player, the way most sites do.
 addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.target.isContentEditable) return
@@ -1067,26 +1093,34 @@ async function homeView(q, local = false, signal) {
       const stopTrailer = heroTrailer($('.hero'), hs.id)
       if (stopTrailer) { const prev = cleanup; cleanup = () => { prev?.(); stopTrailer() } }
     }
-    // The billboard's details and its episode come from the show itself, after the page has drawn: the row data has no
-    // summary, and Play should start the same episode the show page's Resume would. Asked once per visit to Home: the draw
-    // from the page's last visit and the quiet redraw after it (and every letter of a cleared search) share the answer, and
-    // the last one fills the billboard at once while the fresh one is on its way.
+    // The billboard's details and its episode. The home answer carries them (heroDetailOf): drawn with the page, and the
+    // show's own answer is not asked for at all. Only when this device has just played an episode of it that the server may
+    // not have heard about yet (freshCurrent), or from a server whose home answer has no such field, do they come from the
+    // show itself, after the page has drawn: Play should start the same episode the show page's Resume would.
+    const paintHero = (sd, resume, ep) => {
+      if (!$('#hwatch')) return
+      const bits = [sd.rating && sd.rating !== 'Unrated' ? `<span class="chip">${esc(sd.rating)}</span>` : '', Number.isFinite(sd.score) && sd.score ? `<span class="star">★ ${esc(sd.score.toFixed(1))}</span>` : '', sd.year ? `<span>${esc(sd.year)}</span>` : '', sd.genres?.length ? `<span>${esc(sd.genres.slice(0, 3).join(' · '))}</span>` : '']
+      $('#hmeta').innerHTML = bits.filter(Boolean).join('')
+      $('#hov').textContent = sd.overview || ''; $('#hov').classList.remove('wait')
+      if (ep) { const w = $('#hwatch'); w.href = playHref(hs.id, ep); $('span', w).textContent = `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` }
+    }
+    // Asked once per visit to Home: the draw from the page's last visit and the quiet redraw after it (and every letter of a
+    // cleared search) share the answer, and the last one fills the billboard at once while the fresh one is on its way.
     const fillHero = ({ series: sd, episodes, current: told } = {}) => {
       // A kept answer that is not a whole show answer (an older shape, a show page's partial fill-in) is passed over: throwing
       // here took the whole Home draw down with it, and Back landed at the top of the page.
       if (!sd || !Array.isArray(episodes) || !$('#hwatch')) return
-      const current = freshCurrent(hs.id, told)
-      const bits = [sd.rating && sd.rating !== 'Unrated' ? `<span class="chip">${esc(sd.rating)}</span>` : '', sd.score ? `<span class="star">★ ${esc(sd.score.toFixed(1))}</span>` : '', sd.year ? `<span>${sd.year}</span>` : '', sd.genres?.length ? `<span>${esc(sd.genres.slice(0, 3).join(' · '))}</span>` : '']
-      $('#hmeta').innerHTML = bits.filter(Boolean).join('')
-      $('#hov').textContent = sd.overview || ''; $('#hov').classList.remove('wait')
-      const { resume, hero: ep } = nextEpisode(episodes, current)
-      if (ep) { const w = $('#hwatch'); w.href = playHref(hs.id, ep); $('span', w).textContent = `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` }
+      const { resume, hero: ep } = nextEpisode(episodes, freshCurrent(hs.id, told))
+      paintHero(sd, resume, ep)
     }
-    if (hs) {
+    const det = hs ? heroDetailOf(hs) : null
+    if (det && freshCurrent(hs.id, null) == null) paintHero(det.series, det.resume, det.ep)
+    else if (hs) {
       const who = me?.id ?? null, kept = heroKept?.who === who && heroKept.id === hs.id ? heroKept : null
       let last = kept?.d
       if (!last) try { last = JSON.parse(pageCache.get(cacheKey('/api/series/' + hs.id)) ?? 'null') } catch { /* none kept */ }
       if (last) fillHero(last)
+      else if (det) paintHero(det.series, det.resume, det.ep) // the summary at once; Play follows from the show's own answer
       if (!kept || kept.nav !== navToken) {
         const mine = (heroKept = { who, id: hs.id, nav: navToken, d: last })
         api('/api/series/' + hs.id).then((d) => { mine.d = d; if (heroKept === mine) fillHero(d) }).catch(() => { $('#hov')?.classList.remove('wait') })
@@ -1099,6 +1133,25 @@ let discKept = null
 const DISC_FRESH_MS = 60_000
 /** The billboard show's own answer, and the visit to Home (navToken) it was asked for in. */
 let heroKept = null
+/**
+ * The billboard show's summary and Play button as /api/home carries them (I10), read into what the billboard draws:
+ * { series: { overview, rating, score, year, genres }, resume, ep }, or null when the answer has none (a server from before
+ * it), and the billboard then asks the show itself. Every name the home answer uses is read here and nowhere else:
+ *   hero.detail                   the block (HERO_DETAIL)
+ *   .overview .rating .score .year .genres
+ *   .label    "Resume" or "Play"  (or .resume: true/false)
+ *   .episode  { season, episode, label }, the episode the button starts (none: nothing to play, the button opens the show)
+ */
+const HERO_DETAIL = 'detail'
+function heroDetailOf(hero) {
+  const d = hero?.[HERO_DETAIL]
+  if (!d || typeof d !== 'object') return null
+  const e = d.episode && typeof d.episode === 'object' ? d.episode : null
+  const ep = e && e.label != null ? { season: e.season ?? null, episode: e.episode ?? null, label: String(e.label) } : null
+  const resume = typeof d.resume === 'boolean' ? d.resume : /^resume\b/i.test(String(d.label ?? ''))
+  const genres = Array.isArray(d.genres) ? d.genres.map(String) : []
+  return { series: { overview: d.overview ?? null, rating: d.rating ?? null, score: Number.isFinite(d.score) ? d.score : null, year: d.year ?? null, genres }, resume, ep }
+}
 
 /* ---------- telling YouTube who is asking ----------
    Since 2025 YouTube refuses an embedded player that cannot say which site it is on: no Referer, and the player shows
@@ -2585,6 +2638,27 @@ async function seriesView(id) {
       } catch { /* the next tick tries again */ }
       if (alive) { paintDl(); paintSum() }
     }
+    // Each tick asks only how far this show's arriving files have got (/api/series/:id/progress, a few hundred bytes) and
+    // moves the rings where they stand. The whole show is read again (refreshEps) only when the answer says something changed
+    // in kind: a file finished (the count of those here moved), one that was arriving is no longer (stopped, removed), or the
+    // list of episodes itself is not the one on the page. A server without that answer is read in full, as before.
+    let progressApi = true
+    const refreshProgress = async () => {
+      if (!progressApi) return refreshEps()
+      let d
+      try { d = await apiFetch(`/api/series/${id}/progress`) } catch (err) {
+        if (err?.status === 404) { progressApi = false; return refreshEps() } // a server from before it (or the show has gone): the whole show says which
+        return // the next tick tries again
+      }
+      if (!alive) return
+      if (!Array.isArray(d?.files)) { progressApi = false; return refreshEps() }
+      const at = new Map(d.files.map((f) => [`${f.season ?? 'x'}|${f.label}`, f]))
+      const changed = d.episodes !== episodes.length || d.done !== episodes.filter((e) => e.onServer).length
+        || episodes.some((e) => !e.onServer && e.fileProgress > 0 && !at.has(key(e)))
+      if (changed) return refreshEps()
+      for (const e of episodes) { const f = at.get(key(e)); if (f && !e.onServer && typeof f.progress === 'number') e.fileProgress = f.progress }
+      paintDl(); paintSum()
+    }
     // Every 4 seconds while the rings are moving. Nothing is asked while the page is hidden (another app, a locked phone),
     // and when a tick brings no change (a pack with no peers can sit still for hours) the next one waits longer, up to a
     // minute, back to 4 seconds as soon as anything moves.
@@ -2597,7 +2671,7 @@ async function seriesView(id) {
       if (!alive || pollBusy) return
       if (document.hidden) return // picked up again by onVisible
       pollBusy = true
-      try { await refreshEps() } finally { pollBusy = false }
+      try { await refreshProgress() } finally { pollBusy = false }
       if (!alive || !episodes.some(goingOf)) return
       const now = pollState()
       pollGap = now === pollWas ? Math.min(60_000, pollGap * 2) : 4000
@@ -4405,12 +4479,152 @@ function easeScroll(box, prop, to) {
     const near = els.filter((el) => { const b = el.getBoundingClientRect(); return b.right > r.left - reach && b.left < r.right + reach })
     if (near.length) els = near
   }
-  if (rmq.matches || Math.abs(start) < 2 || !els.length || !els[0].animate) return
   const page = box === window
+  if (!page) railFade(sc, false) // a glide cut short by this one: its fade goes back to the mask, or on to the new glide's
+  if (rmq.matches || Math.abs(start) < 2 || !els.length || !els[0].animate) return
   const anims = els.map((el) => el.animate([glideFrame(axis, start), glideFrame(axis, 0)], { duration: page ? pageGlideMs(start) : GLIDE_MS, easing: page ? PAGE_GLIDE_EASE : GLIDE_EASE }))
   const g = { els, anims, axis }
   glides.set(sc, g)
-  anims[0].onfinish = () => { if (glides.get(sc) === g) glides.delete(sc) }
+  if (!page) railFade(sc, true)
+  anims[0].onfinish = () => { if (glides.get(sc) === g) { glides.delete(sc); if (!page) railFade(sc, false) } }
+}
+
+/* ---------- a rail's right-hand fade while it glides, on a television (I30) ----------
+   At rest a rail that scrolls on fades out at its right edge through a mask (style.css, .rowwrap.more). A mask over moving
+   content is drawn into a layer of its own and masked again on every frame of the movement, so while a television's rail
+   glides sideways the mask comes off and the same fade is laid over the rail instead: a gradient in the colours of what is
+   behind its edge, which the graphics chip only has to place. A television's light behind the glass holds still (style.css),
+   so what is behind is known and fixed: the page colour, the light's patterns, and the Discover band's own colour. It is
+   worked out from their own computed styles, once per glide (the rail does not move up or down while it glides sideways),
+   to within a few pixels of the mask it stands in for. With anything else behind the rail, a light that moves, or a style
+   that cannot be read, the mask simply stays, as before. */
+const FADE_W = 72 // style.css: .rowwrap.more .row-scroll's mask fades over its last 72px
+function railFade(sc, on) {
+  const w = sc.parentElement
+  if (!isTv || !w?.classList.contains('rowwrap') || !sc.classList.contains('row-scroll')) return
+  if (!on) { w.classList.remove('gliding'); return }
+  const fill = railFadeFill(sc, w)
+  if (!fill) return
+  let el = w.querySelector(':scope > .rw-fade')
+  if (!el) { el = document.createElement('i'); el.className = 'rw-fade'; el.setAttribute('aria-hidden', 'true'); sc.after(el) }
+  const st = `left:${sc.offsetLeft + sc.offsetWidth - FADE_W}px;top:${sc.offsetTop}px;width:${FADE_W}px;height:${sc.offsetHeight}px;background:${fill}`
+  if (el.style.cssText !== st) el.style.cssText = st
+  w.classList.add('gliding')
+}
+/** The overlay's background for this rail where it stands now, or null when it cannot be worked out (then the mask stays). */
+function railFadeFill(sc, w) {
+  try {
+    const amb = document.getElementById('ambient')
+    if (!amb || getComputedStyle(amb).display === 'none') return null
+    const light = [...amb.children].filter((i) => getComputedStyle(i).display !== 'none')
+    // The light must be still: a moving one would not be where these colours say it is.
+    if (light.some((i) => { const c = getComputedStyle(i); return c.animationName !== 'none' && c.animationPlayState !== 'paused' })) return null
+    const base = cssColor(getComputedStyle(amb).backgroundColor)
+    if (!base || base[3] < 1) return null
+    // Where the page will be once a glide of its own has landed (the rect read now includes its transform).
+    const off = glideOffset(document.scrollingElement)
+    const at = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top - off, width: r.width, height: r.height } }
+    const layers = [] // bottom to top: [box, gradient]
+    for (const i of light) {
+      const box = i.getBoundingClientRect() // fixed: never moved by the page's glide
+      for (const g of cssLayers(getComputedStyle(i).backgroundImage).reverse()) layers.push([box, g])
+    }
+    // Between the light and the rail: only the Discover band's colour (its ::before, across the whole screen) may lie.
+    const band = w.closest('.disc-band')
+    for (let a = w.parentElement; a && a !== document.body; a = a.parentElement) {
+      const c = getComputedStyle(a)
+      if (c.backgroundImage !== 'none' || (cssColor(c.backgroundColor)?.[3] ?? 0) > 0) return null
+    }
+    if (band) {
+      const b = at(band), bc = getComputedStyle(band, '::before')
+      if (bc.content !== 'none' && bc.backgroundImage !== 'none') {
+        const box = { left: b.left + b.width / 2 - innerWidth / 2, top: b.top, width: innerWidth, height: b.height }
+        for (const g of cssLayers(bc.backgroundImage).reverse()) layers.push([box, g])
+      }
+    }
+    if (layers.some(([, g]) => !g)) return null
+    const r = at(sc), x0 = r.left + r.width - FADE_W
+    const behind = (x, y) => {
+      let c = [base[0], base[1], base[2], 1]
+      for (const [box, g] of layers) { const s = gradAt(g, box, x - box.left, y - box.top); c = c.map((v, k) => s[k] + v * (1 - s[3])) }
+      return c.slice(0, 3).map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255))
+    }
+    // In bands 12px or so tall, each a fade along the edge in the colours behind it at that height, set edge to edge on whole
+    // pixels (a band that overlapped the next by a fraction drew a darker line across the rail).
+    const H = sc.offsetHeight, N = Math.max(1, Math.round(H / 12)), STEPS = 4
+    const out = []
+    for (let k = 0; k < N; k++) {
+      const y0 = Math.round((k * H) / N), y1 = Math.round(((k + 1) * H) / N), y = r.top + (y0 + y1) / 2
+      const stops = []
+      for (let j = 0; j <= STEPS; j++) { const t = j / STEPS, c = behind(x0 + t * FADE_W, y); stops.push(`rgba(${c[0]},${c[1]},${c[2]},${t}) ${Math.round(t * FADE_W)}px`) }
+      out.push(`linear-gradient(to right,${stops.join(',')}) 0 ${y0}px/100% ${y1 - y0}px no-repeat`)
+    }
+    return out.join(',')
+  } catch { return null }
+}
+/** A computed colour (rgb(), rgba(), color(srgb ...)) as [r, g, b, a], each 0-1; null for anything else. */
+function cssColor(s) {
+  let m = /^rgba?\(([^)]*)\)$/.exec(s = String(s).trim())
+  if (m) { const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number); return p.length >= 3 && p.every(Number.isFinite) ? [p[0] / 255, p[1] / 255, p[2] / 255, p[3] ?? 1] : null }
+  m = /^color\(srgb ([^)]*)\)$/.exec(s)
+  if (m) { const p = m[1].split(/[\s/]+/).filter(Boolean).map(Number); return p.length >= 3 && p.every(Number.isFinite) ? [p[0], p[1], p[2], p[3] ?? 1] : null }
+  if (s === 'transparent') return [0, 0, 0, 0]
+  return null
+}
+/** Split at the commas that are not inside brackets. */
+function topSplit(s) {
+  const out = []; let depth = 0, from = 0
+  for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '(') depth++; else if (c === ')') depth--; else if (c === ',' && !depth) { out.push(s.slice(from, i).trim()); from = i + 1 } }
+  out.push(s.slice(from).trim())
+  return out.filter(Boolean)
+}
+/** A computed background-image's layers (top first, as CSS lists them), each read by cssGradient (null where it cannot be). */
+const cssLayers = (s) => (s === 'none' ? [] : topSplit(s).map(cssGradient))
+/** The gradients the light and the Discover band are made of: linear (top to bottom) and radial (closest-side, or a size
+    and a place), with colour stops in px or %. Anything else: null. */
+function cssGradient(s) {
+  const m = /^(linear|radial)-gradient\((.*)\)$/.exec(s)
+  if (!m) return null
+  const args = topSplit(m[2])
+  const len = (v) => { const n = /^(-?[\d.]+)(px|%)$/.exec(v); return n ? { v: Number(n[1]), u: n[2] } : null }
+  let shape = null
+  if (!cssColor(args[0].replace(/\s+(-?[\d.]+(px|%))$/, ''))) {
+    shape = args.shift()
+    if (m[1] === 'linear' && !/^(to bottom|180deg)$/.test(shape)) return null
+  }
+  const stops = []
+  for (const a of args) {
+    const p = /^(.*?)(?:\s+(-?[\d.]+(?:px|%)))?$/.exec(a)
+    const c = cssColor(p[1]); if (!c) return null
+    stops.push({ c: [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]], at: p[2] ? len(p[2]) : null })
+  }
+  if (stops.length < 2) return null
+  const g = { kind: m[1], stops }
+  if (m[1] === 'radial') {
+    const r = /^(?:ellipse\s+)?(?:closest-side|(-?[\d.]+(?:px|%))\s+(-?[\d.]+(?:px|%)))(?:\s+at\s+(-?[\d.]+(?:px|%))\s+(-?[\d.]+(?:px|%)))?$/.exec(shape ?? 'closest-side')
+    if (!r) return null
+    g.rx = r[1] ? len(r[1]) : null; g.ry = r[2] ? len(r[2]) : null; g.cx = r[3] ? len(r[3]) : null; g.cy = r[4] ? len(r[4]) : null
+  }
+  return g
+}
+/** A gradient's premultiplied colour [r, g, b, a] at (x, y) in its box. */
+function gradAt(g, box, x, y) {
+  const L = (l, full, dflt) => (!l ? dflt : l.u === '%' ? (l.v / 100) * full : l.v)
+  let t, ray
+  if (g.kind === 'linear') { ray = box.height; t = y / ray }
+  else {
+    const cx = L(g.cx, box.width, box.width / 2), cy = L(g.cy, box.height, box.height / 2)
+    const rx = g.rx ? L(g.rx, box.width) : Math.min(cx, box.width - cx), ry = g.ry ? L(g.ry, box.height) : Math.min(cy, box.height - cy)
+    if (!(rx > 0 && ry > 0)) return [0, 0, 0, 0]
+    ray = rx; t = Math.hypot((x - cx) / rx, (y - cy) / ry)
+  }
+  // Stop places as fractions of the ray; a stop with none is the first (0), the last (1), or evenly between its neighbours.
+  const pos = g.stops.map((s, i) => (s.at ? (s.at.u === '%' ? s.at.v / 100 : s.at.v / ray) : i === 0 ? 0 : i === g.stops.length - 1 ? 1 : null))
+  for (let i = 1; i < pos.length; i++) if (pos[i] == null) { let j = i; while (pos[j] == null) j++; for (let k = i; k < j; k++) pos[k] = pos[i - 1] + ((pos[j] - pos[i - 1]) * (k - i + 1)) / (j - i + 1) }
+  for (let i = 1; i < pos.length; i++) pos[i] = Math.max(pos[i], pos[i - 1])
+  if (t <= pos[0]) return g.stops[0].c
+  for (let i = 1; i < pos.length; i++) if (t <= pos[i]) { const f = pos[i] > pos[i - 1] ? (t - pos[i - 1]) / (pos[i] - pos[i - 1]) : 1; return g.stops[i].c.map((v, k) => g.stops[i - 1].c[k] + (v - g.stops[i - 1].c[k]) * f) }
+  return g.stops[g.stops.length - 1].c
 }
 
 function revealStop(el, dir = [0, 1]) {
