@@ -22,8 +22,8 @@ import org.json.JSONObject;
  * taken them, and the system's own media controls all reach the episode that is playing. Each request is handed to the
  * page (window.__flixMedia in player.js), which does exactly what the same press on the remote does there.
  *
- * The other way, the page tells the session what is on (window.FlixMedia.state, about once a second when something
- * changes): playing, paused or loading, where it is and how long it is, and the show and episode -- the Assistant needs
+ * The other way, the page tells the session what is on (window.FlixMedia.state, through PageBridge, about once a second
+ * when something changes): playing, paused or loading, where it is and how long it is, and the show and episode -- the Assistant needs
  * the position to work out "skip forward 30 seconds", and the title to answer "what's playing?".
  *
  * Voice requests that name a show ("Play Severance on Flix", "Search for The Bear on Flix") come in as an intent to
@@ -110,6 +110,16 @@ final class FlixMedia {
             web.evaluateJavascript(js, done -> { if (!"true".equals(done)) { pendingKind = kind; pendingQuery = query; } });
         });
     }
+
+    /** The page's calls as PageBridge messages (see there): the same methods as the @JavascriptInterface ones below. */
+    final PageBridge.Calls calls = (m, a, answer) -> {
+        switch (m) {
+            case "ready": ready(); break;
+            case "state": state(a.optString(0, "")); break;
+            case "end": end(); break;
+            default: break;
+        }
+    };
 
     /** A call from the page, run on the main thread, and only while the page is the server's own. */
     private void fromPage(Runnable r) {

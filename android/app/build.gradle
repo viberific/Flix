@@ -1,12 +1,13 @@
-import groovy.json.JsonSlurper
-
 plugins {
     id 'com.android.application'
 }
 
-// The APK carries the same version as the server it opens (package.json), and the CI run number as its
-// versionCode so every build installs over the last one.
-def flixVersion = new JsonSlurper().parse(rootProject.file('../package.json')).version
+// The app has a version of its own (android/version.properties), apart from the server's: it is a shell around the
+// server's web app, so a server-only release must not look like a new app to every TV and to Play. release.yml raises it
+// in the release commit when something under android/ changed since the last Android release, and versionCode only ever
+// grows: Play refuses a code it has seen, and the sideloaded app (Updater) installs an update only when its code is higher.
+def appVersion = new Properties()
+rootProject.file('version.properties').withInputStream { appVersion.load(it) }
 def keystore = System.getenv('FLIX_KEYSTORE_FILE')
 
 android {
@@ -22,8 +23,8 @@ android {
         // The sideload APK ships to TVs and phones today on 35. Android 16's behaviour changes (mandatory
         // edge-to-edge, and no opt-out) are not needed for it, so it stays where it is known to work.
         targetSdk 35
-        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
-        versionName flixVersion
+        versionCode(appVersion.getProperty('versionCode') as int)
+        versionName appVersion.getProperty('versionName')
     }
 
     buildFeatures {
@@ -68,8 +69,15 @@ android {
     }
 
     buildTypes {
+        // Shrunk: every TV and sideloaded phone downloads the whole APK for each update. R8 drops the unused parts of the
+        // car, media3 and Play libraries and renames what is left; proguard-rules.pro keeps what is called by name (the
+        // JavaScript interfaces, the car's models, media3's reflection). A pull request builds this same minified release
+        // (debug-signed), so a rule that breaks the build fails its check, and android.yml checks the mapping for the
+        // names the WebView and the car call.
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig keystore ? signingConfigs.release : signingConfigs.debug
         }
     }
@@ -86,6 +94,9 @@ dependencies {
     implementation 'androidx.car.app:app-projected:1.4.0'
     // The TV's own player (NativeVideo): plays a file's AC-3 / E-AC-3 sound as it is, which a WebView cannot.
     implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    // The bridges as message listeners that reach only the server's own frames (PageBridge). 1.12 builds against
+    // compileSdk 34 and up with AGP 8.x; its API used here (addWebMessageListener, addDocumentStartJavaScript) is from 1.9.
+    implementation 'androidx.webkit:webkit:1.12.1'
     // The Play build's own update check (PlayUpdates): installs a newer release from the testing track on launch.
     playImplementation 'com.google.android.play:app-update:2.1.0'
 }

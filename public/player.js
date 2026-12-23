@@ -4,7 +4,7 @@
  * run once both files have loaded. A binding of app.js that the player changes (the page's cleanup, the log's player) is
  * changed through its setter, because an imported binding cannot be assigned to. */
 import { isPlaying } from '/playclock.js'
-import { cueText, dropNative, makeNative, nativeAudio, nativeOk } from '/nativevideo.js'
+import { cueText, dropNative, makeNative, nativeAudio, nativeOk, nativeReady } from '/nativevideo.js'
 import {
   $,
   CAN_PLAY,
@@ -2080,6 +2080,7 @@ export function playView(seriesId, season, label) {
       // No track named: the language this device prefers goes with the ask, and the box picks the track (see pickAudio), so
       // a file whose first track is another language is not answered -- and converted -- for that track first.
       const wantLang = store.get('audio', null) || 'eng'
+      await nativeReady() // the TV app's codecs, which its message port answers a moment after the page starts
       const q = [a ? 'a=' + a : 'al=' + encodeURIComponent(wantLang), qAsk() ? 'q=' + qAsk() : '', convertPic ? 'x=1' : '', 'cv=' + [...CAN_PLAY, ...nativeAudio()].join(',')].filter(Boolean).join('&')
       const infoAskedAt = Date.now()
       const got = await api(`${base}/info${q ? '?' + q : ''}`)

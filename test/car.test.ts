@@ -22,7 +22,9 @@ test('a wide car screen puts the picture at 16:9 beside a panel, and the page an
   assert.match(css, /html\.car \.player:not\(\.car-max\) #vw \{ right: var\(--side\)/)
   assert.match(app, /window\.FlixCar\?\.immersive\(true\)/)
   assert.match(app, /window\.FlixCar\?\.immersive\(false\)/)
-  assert.match(screen, /addJavascriptInterface\(new Bridge\(\), "FlixCar"\)/)
+  // Through PageBridge, which gives it to the server's main frame only (and as a JavaScript interface where it cannot).
+  assert.match(screen, /bridge\.add\("FlixCar", car\.calls, car\);/)
+  assert.doesNotMatch(screen, /addJavascriptInterface/)
   assert.match(screen, /@JavascriptInterface\s+public void immersive\(boolean on\)/)
 })
 

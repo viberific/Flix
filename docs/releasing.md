@@ -8,8 +8,9 @@ Merging to `main` is the whole release. Nobody has to bump a version, tag anythi
 1. **Release** (`.github/workflows/release.yml`) runs when the tests for a push to `main` have passed, on exactly the
    commit that was tested. Umbrel and Play only offer a version
    they have not seen, so if `package.json`'s version is already published (as a git tag `v<version>` or a ghcr image),
-   it bumps the patch number and commits `Release <version>` to `main`. It then tags the commit `v<version>` and starts
-   the builds below on that tag. Release runs one at a time, so two quick merges never get the same version. If GitHub
+   it bumps the patch number and commits `Release <version>` to `main`. When something under `android/` changed since
+   the last Android release, it also raises the app's own version in that commit (step 3). It then tags the commit
+   `v<version>` and starts the builds below on that tag. Release runs one at a time, so two quick merges never get the same version. If GitHub
    refuses its push while `main` has not moved (for example a protected `main`), the run fails and says so.
 2. **Container** (`docker.yml`) builds `ghcr.io/viberific/flix:<version>`. Once the image exists, it moves the Umbrel
    app-store package (`blofstedt-flix/` in `viberific/Autora`) to it: `version` in `umbrel-app.yml` and
@@ -20,7 +21,20 @@ Merging to `main` is the whole release. Nobody has to bump a version, tag anythi
    and TVs are not reinstalled for nothing. It attaches the sideload APK to a GitHub release for the tag (TVs and
    sideloaded phones update themselves from the newest one), then uploads the Play bundle to the internal testing
    track; a Play refusal is a warning and never holds the APK back. A server-only release therefore has a tag but no
-   GitHub release, and the app keeps the version number of the release it was built in. The Play app checks Play each time
+   GitHub release.
+
+   The app has a version of its own, apart from the server's: `android/version.properties` (`versionName`, shown in
+   Settings and on Play, and `versionCode`, which devices compare). Release raises both in its commit when `android/`
+   changed: `versionCode` goes above the newest one released (read from that release's `update.json`), so it only ever
+   grows, which Play requires and the sideloaded app's update check (`Updater.java`, which installs a higher
+   `versionCode` only) relies on. Nobody edits the file by hand. The GitHub release is still named after the server's
+   tag it was built from (`v<version>`), and holds `flix-<app version>.apk` and `update.json`; a build whose
+   `versionCode` is not above the newest release's stops before it publishes anything.
+
+   The release build is shrunk (R8, `minifyEnabled` and `shrinkResources`); `android/app/proguard-rules.pro` keeps what
+   is called by name from outside the Java code. A pull request that touches `android/` builds the same minified
+   release (debug-signed) and reads the APK back to check that those names survived, so a broken rule fails the pull
+   request instead of a TV. The Play app checks Play each time
    it is opened and installs a newer release straight away (`PlayUpdates.java`); Play's own background auto-update
    covers the times it is not opened.
 

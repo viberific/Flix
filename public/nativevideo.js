@@ -15,17 +15,68 @@
  * and the player's ordinary error path asks /info again, which this time answers with the converted playlist.
  */
 
+/* The app's bridges as message ports: the same code as android/app/src/main/assets/flix-bridge.js (a test holds the two
+   equal). The app injects it itself where its WebView can; this runs it for one that cannot, and leaves alone a bridge
+   that is already there (an object from an older app, or the app's own injection). */
+/* bridge-shim */
+;(function (w) {
+  // The Android app's bridges, where its WebView hands them only to the main frame of the Flix server
+  // (WebViewCompat.addWebMessageListener, see android/.../PageBridge.java): there the app gives the page a message port
+  // per bridge (__FlixNativePort, ...) instead of an object, and this turns each port back into the object the page
+  // calls (window.FlixNative.load(...), ...). The app injects it before the page's own scripts, and nativevideo.js runs
+  // the same code again for an app that cannot inject it; either way a bridge that is already there is left alone. Only
+  // caps() answers: the app sends its answer once, and caps() is null until it has come.
+  var api = { FlixNative: ['load', 'play', 'pause', 'seek', 'stop'], FlixMedia: ['ready', 'state', 'end'], FlixCar: ['immersive'] }
+  Object.keys(api).forEach(function (name) {
+    var port = w['__' + name + 'Port']
+    if (!port || w[name]) return
+    var send = function (m, a) { try { port.postMessage(JSON.stringify({ m: m, a: a })) } catch (e) { /* the app is going */ } }
+    var o = {}
+    api[name].forEach(function (m) { o[m] = function () { send(m, Array.prototype.slice.call(arguments)) } })
+    if (name === 'FlixNative') {
+      var waiting = []
+      o.caps = function () { return typeof w.__flixCaps === 'string' ? w.__flixCaps : null }
+      o.whenCaps = function (f) { if (o.caps() !== null) f(); else waiting.push(f) }
+      port.addEventListener('message', function (e) {
+        var r
+        try { r = JSON.parse(e.data) } catch (x) { return }
+        if (!r || r.m !== 'caps' || typeof r.r !== 'string') return
+        w.__flixCaps = r.r
+        waiting.splice(0).forEach(function (f) { try { f() } catch (x) { /* one waiter must not stop the rest */ } })
+      })
+      if (o.caps() === null) send('caps', [])
+    }
+    w[name] = o
+  })
+})(window)
+/* end-bridge-shim */
+
 const bridge = () => (typeof window !== 'undefined' && window.FlixNative) || null
 let broken = false
 let codecs = null
 
-/** The sound codecs this device's own player takes as they are, for /info's `cv`. Empty in a browser and after a failure. */
+/**
+ * The sound codecs this device's own player takes as they are, for /info's `cv`. Empty in a browser and after a failure.
+ * Through a message port the app answers a moment after the page starts (caps() is null until then): that is not taken as
+ * "none", so a later call asks again. nativeReady() waits for the answer.
+ */
 export function nativeAudio() {
   if (broken) return []
   if (codecs) return codecs
   const b = bridge()
-  try { codecs = b ? (JSON.parse(b.caps()).audio || []).filter((c) => typeof c === 'string') : [] } catch { codecs = [] }
+  if (!b) return (codecs = [])
+  let raw
+  try { raw = b.caps() } catch { return (codecs = []) }
+  if (raw == null) return []
+  try { codecs = (JSON.parse(raw).audio || []).filter((c) => typeof c === 'string') } catch { codecs = [] }
   return codecs
+}
+
+/** Resolves once the app has said which codecs it plays: at once in a browser or with the older bridge, else within 2 s. */
+export function nativeReady() {
+  const b = bridge()
+  if (broken || codecs || !b?.whenCaps) return Promise.resolve()
+  return new Promise((done) => { const t = setTimeout(done, 2000); b.whenCaps(() => { clearTimeout(t); done() }) })
 }
 
 /** Whether a play the box marked `native` can go to the device's player now. */

@@ -4,7 +4,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.webkit.WebResourceRequest;
 
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 
@@ -18,6 +20,8 @@ import java.util.Set;
  * The server can answer its own address with a redirect to another one (PUBLIC_URL, see src/server.ts), so an origin
  * reached by a redirect of the main page, or while the app's own load of the server is under way, counts as the server's
  * too. Main-thread only, like the WebView itself.
+ *
+ * Which frames get the bridges at all is PageBridge's: where the WebView can, only the main frame of these origins.
  */
 public final class PageTrust {
     private final Set<String> origins = new HashSet<>();
@@ -38,6 +42,24 @@ public final class PageTrust {
 
     /** A main-frame page finished loading: whatever it was, the app's own load is over. */
     public void loaded() { appLoad = false; }
+
+    /** The server's origins as they stand (scheme://host:port), for PageBridge's origin rules. */
+    public Set<String> origins() { return Collections.unmodifiableSet(new LinkedHashSet<>(origins)); }
+
+    /**
+     * An origin as one of WebViewCompat's allowed-origin rules: scheme://host, with :port only when it is not the scheme's
+     * default (a rule without a port means 80 for http and 443 for https). Null for anything that is not an origin.
+     */
+    public static String rule(String origin) {
+        if (origin == null) return null;
+        int colon = origin.lastIndexOf(':');
+        if (colon < 0 || colon < origin.indexOf("://") + 3 || origin.endsWith("]")) return origin;
+        String port = origin.substring(colon + 1);
+        if ((origin.startsWith("http://") && port.equals("80")) || (origin.startsWith("https://") && port.equals("443"))) {
+            return origin.substring(0, colon);
+        }
+        return origin;
+    }
 
     /** Whether a page at this address is one of the server's own. */
     public boolean owns(String url) {
