@@ -23,6 +23,10 @@ const mkvSrc = join(dir, 'bf.mkv')
 const mp4Src = join(dir, 'bf.mp4')
 // A subtitle every 3 s, for the read at the download edge.
 const subSrc = join(dir, 'subbed.mkv')
+// Five minutes with a keyframe every 6 s, for a remux of a download that arrives slowly (I16).
+const longSrc = join(dir, 'long.mkv')
+// HDR10: HEVC Main 10, BT.2020, PQ, with its mastering metadata, for the tone-map (I3).
+const hdrSrc = join(dir, 'hdr.mkv')
 if (hasFfmpeg) {
   ff(['-f', 'lavfi', '-i', 'testsrc=duration=60:size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=duration=60', '-c:v', 'mpeg4', '-c:a', 'ac3', encSrc])
   ff(['-f', 'lavfi', '-i', 'testsrc=duration=120:size=320x180:rate=24', '-f', 'lavfi', '-i', 'sine=duration=120', '-c:v', 'libx264', '-preset', 'veryfast', '-bf', '3',
@@ -31,10 +35,15 @@ if (hasFfmpeg) {
   const cues = Array.from({ length: 100 }, (_, i) => { const t = (s: number) => `00:${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')},000`; return `${i + 1}\n${t(i * 3)} --> ${t(i * 3 + 2)}\nLine ${i}\n` }).join('\n')
   writeFileSync(join(dir, 'subs.srt'), cues)
   ff(['-f', 'lavfi', '-i', 'testsrc=duration=300:size=160x90:rate=10', '-i', join(dir, 'subs.srt'), '-c:v', 'libx264', '-preset', 'ultrafast', '-c:s', 'srt', subSrc])
+  ff(['-f', 'lavfi', '-i', 'testsrc=duration=300:size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=duration=300', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '150',
+    '-pix_fmt', 'yuv420p', '-c:a', 'ac3', longSrc])
+  ff(['-f', 'lavfi', '-i', 'testsrc2=duration=8:size=320x180:rate=24', '-f', 'lavfi', '-i', 'sine=duration=8', '-c:v', 'libx265', '-pix_fmt', 'yuv420p10le',
+    '-x265-params', 'log-level=error:hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400',
+    '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-c:a', 'ac3', hdrSrc])
 }
 
 /** Which file each torrent id stands for, and how its download behaves. */
-const files: Record<number, string> = { 51: encSrc, 52: mkvSrc, 53: mp4Src, 54: mkvSrc, 55: mkvSrc, 56: mkvSrc, 57: subSrc, 58: mkvSrc, 59: mkvSrc }
+const files: Record<number, string> = { 51: encSrc, 52: mkvSrc, 53: mp4Src, 54: mkvSrc, 55: mkvSrc, 56: mkvSrc, 57: subSrc, 58: mkvSrc, 59: mkvSrc, 60: hdrSrc, 61: longSrc }
 const hung: import('node:http').ServerResponse[] = []
 // Stands in for Flix's own /raw endpoint. 56 is a download whose reader gives up part way; 57 one that has arrived up to
 // half, plus its last pieces (qBittorrent fetches the ends of a file first), and waits at the edge.
@@ -52,6 +61,14 @@ const raw = createServer((req, res) => {
     hung.push(res)
     if (start >= edge) return
     createReadStream(file, { start, end: edge - 1 }).pipe(res, { end: false })
+    return
+  }
+  if (t === 61) {
+    // A download arriving at about 400 KB/s: the five minutes take some 20 s to come through.
+    const rs = createReadStream(file, { start, end, highWaterMark: 16384 })
+    rs.on('data', (c) => { rs.pause(); res.write(c); setTimeout(() => rs.resume(), 40) })
+    rs.on('end', () => res.end())
+    res.on('close', () => rs.destroy())
     return
   }
   createReadStream(file, { start, end }).pipe(res)
@@ -173,4 +190,46 @@ test('a play that joins a copy the prebuild made runs it at the play\'s priority
   assert.equal(low(), true, 'made in the background, below everything')
   await tc.ensureHls(59, 0, p, 0, false, whole(59, mkvSrc))
   assert.equal(low(), false, 'the play has it now')
+})
+
+test('an HDR source with no GPU is tone-mapped on the CPU, as before (I3)', { skip }, async () => {
+  const p = await tc.probe(60, 0, whole(60, hdrSrc))
+  assert.equal(p.hdr, true); assert.equal(p.hdrKind, 'pq')
+  await tc.ensureHls(60, 0, p, 0, false, whole(60, hdrSrc))
+  const f = await tc.vodSegment(60, 0, name(0), new AbortController().signal)
+  const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt', '-of', 'csv=p=0', f!]).toString()
+  assert.match(out, /^h264,yuv420p$/m, 'SDR 8-bit H.264 out of an HDR10 source')
+  // Tone-mapped, not just cut to 8 bits: the PQ test picture read as if it were SDR averages about 121, mapped about 190.
+  const yavg = Number(/YAVG=([\d.]+)/.exec(execFileSync('ffmpeg', ['-v', 'error', '-i', f!, '-vf', 'signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-', '-frames:v', '1', '-f', 'null', '-']).toString())?.[1])
+  assert.ok(yavg > 160, `the picture went through the tone-map (average luma ${yavg})`)
+  tc.stopJobsFor(60)
+})
+
+test('a remux of a download still arriving is held far ahead of the player, and carries on when the player catches up (I16)', { skip, timeout: 90_000 }, async () => {
+  const p = await tc.probe(61, 0, whole(61, longSrc))
+  await tc.ensureHls(61, 0, p, 0, false, { complete: false })
+  const job = () => tc.hlsSummary().find((j) => j.job.startsWith('61:0:'))
+  const last = () => { const m = [...readFileSync(join(tc.jobDir(61, 0), 'index.m3u8'), 'utf8').matchAll(/seg(\d{5})\.ts/g)].pop(); return m ? Number(m[1]) : -1 }
+  const wait = async (ok: () => boolean, ms: number) => { for (const t = Date.now(); Date.now() - t < ms && !ok();) await new Promise((r) => setTimeout(r, 100)) }
+  // Nobody has read anything yet: it is held once it is REMUX_LEAD pieces past the start, long before the end.
+  await wait(() => !!job()?.paused, 40_000)
+  assert.equal(job()?.paused, true, 'held')
+  const held = last()
+  assert.ok(held >= tc.REMUX_LEAD && held < tc.REMUX_LEAD + 5, `held at piece ${held}`)
+  await new Promise((r) => setTimeout(r, 3000))
+  assert.equal(last(), held, 'and it really is stopped: no piece in three seconds')
+  // The player reads its way up to the edge: the remux carries on at once, from where it was.
+  assert.equal(await tc.vodSegment(61, 0, name(held - tc.REMUX_RESUME), new AbortController().signal), undefined, 'served from disk by the caller, as before')
+  assert.equal(job()?.paused, false, 'let go as soon as the player caught up')
+  await wait(() => last() > held + 2, 20_000)
+  assert.ok(last() > held + 2, 'it carries on')
+  // And it is held again once it is that far ahead of the player once more, then finishes as the player reads on.
+  await wait(() => !!job()?.paused, 40_000)
+  assert.equal(job()?.paused, true)
+  for (let n = held; n < 50 && job(); n += 5) { await tc.vodSegment(61, 0, name(n), new AbortController().signal); await new Promise((r) => setTimeout(r, 300)) }
+  await wait(() => /ENDLIST/.test(readFileSync(join(tc.jobDir(61, 0), 'index.m3u8'), 'utf8')), 40_000)
+  assert.match(readFileSync(join(tc.jobDir(61, 0), 'index.m3u8'), 'utf8'), /ENDLIST/, 'the whole episode, nothing lost across the holds')
+  const pieces = [...readFileSync(join(tc.jobDir(61, 0), 'index.m3u8'), 'utf8').matchAll(/#EXTINF:([\d.]+)/g)].reduce((a, m) => a + Number(m[1]), 0)
+  assert.ok(Math.abs(pieces - 300) < 1, `the pieces add up to the episode (${pieces} s)`)
+  tc.stopJobsFor(61)
 })
