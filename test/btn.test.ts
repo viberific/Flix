@@ -264,13 +264,123 @@ test('the crawler refreshes kept shows twice a day and the rest weekly', async (
   assert.deepEqual(read, ['%Old%', '%Kept%'])
 })
 
-test('a search reads the shows it turned up within the budget, and does not wait on them for long', async () => {
-  const { syncSome } = await import('../src/catalog.ts')
-  const done: number[] = []
-  const t0 = Date.now()
-  await syncSome([1, 2], async (id) => { await new Promise((r) => setTimeout(r, id === 1 ? 10 : 400)); done.push(id) }, 100)
-  assert.ok(Date.now() - t0 < 350, 'answered before the slow one finished')
-  assert.deepEqual(done, [1])
-  await new Promise((r) => setTimeout(r, 450))
-  assert.deepEqual(done, [1, 2], 'which carried on in the background')
+/**
+ * A stand-in for BTN's answer to one search: `rows` newest first, paged by offset as BTN pages them. BTN's own reply keys
+ * its torrents by id, so they come back in id order, not in BTN's.
+ */
+const paged = (rows: ReturnType<typeof row>[], onAsk?: (search: any, offset: number) => void) => () => {
+  const { search, results, offset } = last.params
+  onAsk?.(search, offset)
+  const page = rows.slice(offset, offset + results)
+  return ok({ results: String(rows.length), torrents: Object.fromEntries(page.map((t) => [t.TorrentID, t])) })()
+}
+/** `n` rows of other shows whose names contain `name`, newest first, then the show's own (oldest) release last. */
+function crowd(n: number, first: number, show: { id: number; series: number; name: string }) {
+  const out = Array.from({ length: n }, (_, i) => ({ ...row({ id: first + i, series: 9000 + (i % 7), name: `${show.name} Hunters`, group: 'S01E01' }), Time: String(1_800_000_000 - i) }))
+  out.push({ ...row({ id: show.id, series: show.series, name: show.name, group: 'S01E01' }), Time: String(1_800_000_000 - n - 1) })
+  return out
+}
+
+test('a show too big for one read is read over several turns, from where the last stopped, and marked read only at the end (B46)', async () => {
+  const { db } = await import('../src/db.ts')
+  const { config } = await import('../src/config.ts')
+  config.btn.maxCallsPerHour = 10_000 // the tests above spent part of the hour; these read many pages
+  const rows = crowd(8500, 600_000, { id: 5601, series: 560, name: 'Hous' })
+  storeTorrents([{ ...row({ id: 5602, series: 560, name: 'Hous', group: 'S04E01' }), Time: '1900000000' }])
+  const offsets: number[] = []
+  answer = paged(rows, (_s, o) => offsets.push(o))
+  const one = await syncSeries(560, true)
+  assert.equal(one?.complete, false)
+  assert.deepEqual(offsets, [0, 1000, 2000, 3000, 4000, 5000])
+  assert.equal(db.prepare('SELECT 1 FROM series_sync WHERE series_id = 560').get(), undefined, 'not read while rows are left')
+  assert.equal((db.prepare('SELECT next_row FROM sync_pass WHERE series_id = 560').get() as any).next_row, 6000)
+  offsets.length = 0
+  const two = await syncSeries(560, true)
+  assert.equal(two?.complete, true)
+  assert.deepEqual(offsets, [5900, 6900, 7900], 'went on from where it stopped, a little before it')
+  assert.ok(db.prepare('SELECT 1 FROM releases WHERE torrent_id = 5601').get(), 'the show\'s own oldest release, past the old cap, is stored')
+  assert.ok(db.prepare('SELECT 1 FROM series_sync WHERE series_id = 560').get(), 'and only now is it marked as read')
+  assert.equal(db.prepare('SELECT 1 FROM sync_pass WHERE series_id = 560').get(), undefined)
+})
+
+test('releases BTN deleted between turns do not make the next turn skip the rows that moved up (B46)', async () => {
+  const { db } = await import('../src/db.ts')
+  const rows = crowd(7500, 700_000, { id: 5701, series: 570, name: 'Lost' })
+  storeTorrents([{ ...row({ id: 5702, series: 570, name: 'Lost', group: 'S06E01' }), Time: '1900000000' }])
+  answer = paged(rows)
+  assert.equal((await syncSeries(570, true))?.complete, false)
+  // 400 of the rows already read are deleted: everything after them moves up 400 places.
+  const after = rows.slice(0, 1000).concat(rows.slice(1400))
+  db.prepare('DELETE FROM releases WHERE torrent_id >= 700000 AND torrent_id < 800000').run()
+  const offsets: number[] = []
+  answer = paged(after, (_s, o) => offsets.push(o))
+  assert.equal((await syncSeries(570, true))?.complete, true)
+  assert.equal(offsets[0], 5900)
+  assert.equal(offsets[1], 5000, 'the oldest row read last time was not where it was: a page earlier')
+  const stored = new Set((db.prepare('SELECT torrent_id AS id FROM releases').all() as any[]).map((r) => r.id))
+  const missed = after.slice(5600).filter((t) => !stored.has(Number(t.TorrentID)))
+  assert.deepEqual(missed, [], 'every row past the first turn was read')
+  assert.ok(db.prepare('SELECT 1 FROM releases WHERE torrent_id = 5701').get())
+})
+
+test('a turn stops between pages once the budget is down to its floor, and the next one goes on from there (B46)', async () => {
+  const { db } = await import('../src/db.ts')
+  const rows = crowd(4500, 800_000, { id: 5801, series: 580, name: 'Cops' })
+  storeTorrents([{ ...row({ id: 5802, series: 580, name: 'Cops', group: 'S30E01' }), Time: '1900000000' }])
+  const offsets: number[] = []
+  answer = paged(rows, (_s, o) => offsets.push(o))
+  clearBtnPause()
+  assert.equal((await syncSeries(580, true, { floor: btnBudgetLeft() - 2 }))?.complete, false)
+  assert.deepEqual(offsets, [0, 1000])
+  assert.equal((db.prepare('SELECT next_row FROM sync_pass WHERE series_id = 580').get() as any).next_row, 2000)
+  // A show page within the hour does not ask again; the crawler's next turn finishes it.
+  offsets.length = 0
+  assert.equal((await syncSeries(580))?.complete, false)
+  assert.deepEqual(offsets, [])
+  assert.equal((await syncSeries(580, true))?.complete, true)
+  assert.deepEqual(offsets, [1900, 2900, 3900])
+})
+
+test('a TVDB read too big for one turn goes on by TVDB id, not by name (B46)', async () => {
+  const { db } = await import('../src/db.ts')
+  const { forgetTvdbProbe } = await import('../src/catalog.ts')
+  forgetTvdbProbe() // a test above had BTN ignore the filter
+  const own = Array.from({ length: 1500 }, (_, i) => ({ ...row({ id: 900_000 + i, series: 590, name: 'Big', group: `S01E${String(i % 99 + 1).padStart(2, '0')}`, tvdb: 5959 }), Time: String(1_800_000_000 - i) }))
+  storeTorrents([own[0]])
+  const asked: any[] = []
+  answer = paged(own, (s, o) => asked.push({ ...s, o }))
+  assert.equal((await syncSeries(590, true, { floor: btnBudgetLeft() - 1 }))?.complete, false)
+  assert.equal((await syncSeries(590, true))?.complete, true)
+  assert.deepEqual(asked, [{ tvdb: 5959, o: 0 }, { tvdb: 5959, o: 900 }])
+  assert.ok(db.prepare('SELECT 1 FROM series_sync WHERE series_id = 590').get())
+})
+
+test('a search queues every show it matched for a background read, never waits on one, and keeps the reserve (I5)', async () => {
+  const { db } = await import('../src/db.ts')
+  const { config } = await import('../src/config.ts')
+  const { queueSync, queuedSyncs, RESERVE } = await import('../src/catalog.ts')
+  storeTorrents([row({ id: 6001, series: 600, name: 'Queued One', group: 'S01E01' }), row({ id: 6002, series: 601, name: 'Queued Two', group: 'S01E01' })])
+  const read: string[] = []
+  answer = () => { read.push(last.params.search.series); return ok({ results: '0' })() }
+  clearBtnPause()
+  const was = config.btn.maxCallsPerHour
+  try {
+    // The budget is down to the reserve: nothing is read, and the queue waits.
+    config.btn.maxCallsPerHour = was - btnBudgetLeft() + RESERVE
+    const t0 = Date.now()
+    const after: number[] = []
+    queueSync([600, 601], async (id) => { after.push(id) })
+    assert.ok(Date.now() - t0 < 50, 'answered at once')
+    await new Promise((r) => setTimeout(r, 100))
+    assert.deepEqual(read, [])
+    assert.equal(queuedSyncs(), 2)
+    // Budget back: the next turn reads them, best match first, and their details follow.
+    config.btn.maxCallsPerHour = was
+    queueSync([])
+    for (let i = 0; i < 50 && queuedSyncs(); i++) await new Promise((r) => setTimeout(r, 20))
+    await new Promise((r) => setTimeout(r, 20))
+    assert.deepEqual(read, ['%Queued One%', '%Queued Two%'])
+    assert.deepEqual(after, [600, 601])
+    assert.ok(db.prepare('SELECT 1 FROM series_sync WHERE series_id = 601').get())
+  } finally { config.btn.maxCallsPerHour = was }
 })

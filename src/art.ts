@@ -148,7 +148,8 @@ export type ArtKind = 'poster' | 'banner' | 'trailer' | 'still' | 'logo' | 'clea
 
 // ---- backup artwork -------------------------------------------------------------------------------------
 // BTN's own poster/banner come first. When they are missing, or BTN's image host refuses us, the lookup below finds
-// the same show's artwork on TMDB (with a key) and TVmaze (without), and remembers the answer for a day.
+// the same show's artwork on TMDB (with a key), fanart.tv, Wikidata and TVmaze (without), asking only the sources that
+// can supply the kind wanted (see lookupFallback). Found art is kept for a month, a miss for a day.
 
 db.exec(`CREATE TABLE IF NOT EXISTS art_fallback (series_id INTEGER PRIMARY KEY, poster TEXT, banner TEXT, fetched_at INTEGER NOT NULL)`)
 // The show's title as artwork (TMDB's "logo", a transparent PNG in the show's own lettering): '' once looked up and there is none.
@@ -159,6 +160,9 @@ try { db.exec('ALTER TABLE art_fallback ADD COLUMN logos TEXT') } catch { /* alr
 try { db.exec('ALTER TABLE art_fallback ADD COLUMN clean TEXT') } catch { /* already there */ }
 // When a lookup some source failed during is to be tried again (unix seconds); NULL when every source answered.
 try { db.exec('ALTER TABLE art_fallback ADD COLUMN retry_at INTEGER') } catch { /* already there */ }
+// When each kind (poster, banner, logo, clean) was last looked up, and when one a source failed for is tried again: a JSON
+// object (see fallbackFor). NULL on a row from before kinds were looked up on their own.
+try { db.exec('ALTER TABLE art_fallback ADD COLUMN kinds TEXT') } catch { /* already there */ }
 
 async function getJson(url: string): Promise<any> {
   const res = await fetch(url, { headers: { 'user-agent': 'Flix/0.1', accept: 'application/json' }, signal: AbortSignal.timeout(15_000) })
@@ -167,8 +171,6 @@ async function getJson(url: string): Promise<any> {
 }
 
 type Fallback = { poster: string | null; banner: string | null; logo: string | null; logos: string[]; clean: string[] }
-/** A lookup's answer, and whether a source failed rather than answered (`answered`: how many did answer). */
-type Looked = Fallback & { failed: number; answered: number }
 const isPng = (l: any) => /\.png$/i.test(String(l?.file_path ?? ''))
 const isSvg = (l: any) => /\.svg$/i.test(String(l?.file_path ?? ''))
 const byVotes = (a: any, b: any) => (b.vote_average ?? 0) - (a.vote_average ?? 0) || (b.vote_count ?? 0) - (a.vote_count ?? 0)
@@ -201,23 +203,50 @@ async function wikidataLogos(t: { tvdb_id: number | null; imdb_id: string | null
   return files.map((f) => `${config.art.commonsUrl}/wiki/Special:FilePath/${encodeURIComponent(f.replace(/ /g, '_'))}?width=800`)
 }
 
+/** The kinds of picture the backup sources are asked for. */
+type FallbackKind = 'poster' | 'banner' | 'logo' | 'clean'
+const KINDS: FallbackKind[] = ['poster', 'banner', 'logo', 'clean']
 /**
- * Every backup source, asked once for all kinds of artwork. Each source that fails (rather than answering, even with
- * nothing) is counted in `failed`: an outage used to come back as "no artwork anywhere" and overwrite good addresses.
+ * A lookup's answer for the kinds it asked every source of (`covered`), and the kinds a source failed for rather than
+ * answering (even with nothing): an outage used to come back as "no artwork anywhere" and overwrite good addresses.
  */
-async function lookupFallback(seriesId: number): Promise<Looked> {
+type Looked = Fallback & { covered: Set<FallbackKind>; failed: Set<FallbackKind> }
+
+/**
+ * The backup sources that can supply `kind`, and only those. Every source used to be asked for every kind (TMDB's show and
+ * its image list, fanart.tv, Wikidata, TVmaze's show and its pictures: up to about nine requests a show), whichever one
+ * was wanted. Now:
+ *   poster   TMDB's show, then TVmaze's show only when TMDB had none;
+ *   banner   TMDB's show (its backdrop);
+ *   logo     TMDB's show and image list, fanart.tv, then Wikidata only when neither had one;
+ *   clean    TMDB's show and image list, fanart.tv, then TVmaze's pictures only when those had fewer than two.
+ * What a source answers for another kind on the way (TMDB's show gives a poster and a backdrop at once) is kept too,
+ * when every source that kind needs was asked: those kinds are `covered` as well.
+ */
+async function lookupFallback(seriesId: number, kind: FallbackKind): Promise<Looked> {
   const t = db.prepare('SELECT series, tvdb_id, imdb_id FROM releases WHERE series_id = ? ORDER BY tvdb_id IS NULL LIMIT 1').get(seriesId) as any
   let poster: string | null = null, banner: string | null = null
   const logos: string[] = [], clean: string[] = []
-  let failed = 0, answered = 0
-  if (!t) return { poster, banner, logo: null, logos, clean, failed, answered }
+  const covered = new Set<FallbackKind>(), failed = new Set<FallbackKind>()
+  if (!t) { KINDS.forEach((k) => covered.add(k)); return { poster, banner, logo: null, logos, clean, covered, failed } }
   const { apiKey, apiUrl } = config.tmdb
+  const fanartOk = !!config.art.fanartKey && !!t.tvdb_id, wikiOk = !!config.art.wikidataUrl, mazeOk = !!config.art.tvmazeUrl
+  const wantImages = kind === 'logo' || kind === 'clean'
+  // Each source: whether it was asked (or there is nothing to ask), and whether it failed.
+  let tmdbDone = !apiKey, tmdbFailed = false, imagesDone = !apiKey, imagesFailed = false
+  let fanartDone = !fanartOk, fanartFailed = false, wikiDone = !wikiOk, wikiFailed = false
+  let mazeShowDone = !mazeOk, mazeShowFailed = false, mazeImagesDone = !mazeOk, mazeImagesFailed = false
   if (apiKey) {
+    let hit: any = null
     try {
-      const hit = await tmdbShow(t)
+      hit = await tmdbShow(t)
       if (hit?.poster_path) poster = `${config.art.tmdbImages}/w780${hit.poster_path}`
       if (hit?.backdrop_path) banner = `${config.art.tmdbImages}/w1280${hit.backdrop_path}` // sharp enough for a hero at 1440px
-      if (hit?.id) {
+      if (!hit?.id) imagesDone = true // nothing more to ask TMDB
+    } catch (e: any) { tmdbFailed = imagesFailed = imagesDone = true; console.warn(`[art] TMDB lookup for series ${seriesId}: ${e.message}`) }
+    tmdbDone = true
+    if (hit?.id && wantImages) {
+      try {
         const im = await getJson(`${apiUrl}/tv/${hit.id}/images?include_image_language=en,null&api_key=${encodeURIComponent(apiKey)}`)
         // Title logos: English first, then ones with no language, most votes first; PNGs, then the SVGs, which TMDB's image
         // server also hands out drawn as a PNG (the same path ending .png) -- many shows' only logo is an SVG, and those
@@ -227,30 +256,31 @@ async function lookupFallback(seriesId: number): Promise<Looked> {
         for (const l of all.filter(isSvg)) logos.push(`${config.art.tmdbImages}/w500${String(l.file_path).replace(/\.svg$/i, '.png')}`)
         // Backdrops with no writing on them: TMDB marks those with no language.
         for (const b of ((im?.backdrops ?? []) as any[]).filter((b) => !b.iso_639_1 && (b.width ?? 1920) >= 1280).sort(byVotes).slice(0, 3)) clean.push(`${config.art.tmdbImages}/w1280${b.file_path}`)
-      }
-      answered++
-    } catch (e: any) { failed++; console.warn(`[art] TMDB lookup for series ${seriesId}: ${e.message}`) }
+      } catch (e: any) { imagesFailed = true; console.warn(`[art] TMDB images for series ${seriesId}: ${e.message}`) }
+      imagesDone = true
+    }
   }
   // fanart.tv, with a key: its HD logos and clear logos (English first), and its show backgrounds, which never carry text.
-  if (config.art.fanartKey && t.tvdb_id) {
+  if (fanartOk && wantImages) {
     try {
       const f = await getJson(`${config.art.fanartUrl}/tv/${t.tvdb_id}?api_key=${encodeURIComponent(config.art.fanartKey)}`)
       const pick = (xs: any[]) => (xs ?? []).filter((x) => !x.lang || x.lang === 'en' || x.lang === '00').sort((a, b) => (a.lang === 'en' ? 0 : 1) - (b.lang === 'en' ? 0 : 1) || Number(b.likes ?? 0) - Number(a.likes ?? 0))
       for (const l of [...pick(f?.hdtvlogo), ...pick(f?.clearlogo)]) if (typeof l.url === 'string') logos.push(l.url)
       for (const b of ((f?.showbackground ?? []) as any[]).slice(0, 2)) if (typeof b.url === 'string') clean.push(b.url)
-      answered++
     } catch (e: any) {
-      if (/HTTP 404/.test(e.message)) answered++ // fanart.tv has nothing for the show: an answer
-      else { failed++; console.warn(`[art] fanart.tv lookup for series ${seriesId}: ${e.message}`) }
+      // fanart.tv having nothing for the show (404) is an answer.
+      if (!/HTTP 404/.test(e.message)) { fanartFailed = true; console.warn(`[art] fanart.tv lookup for series ${seriesId}: ${e.message}`) }
     }
+    fanartDone = true
   }
-  // Wikidata's own logo for the show, needing no key: asked only when nothing above had one.
-  if (!logos.length && config.art.wikidataUrl) {
-    try { logos.push(...await wikidataLogos(t)); answered++ } catch (e: any) { failed++; console.warn(`[art] Wikidata lookup for series ${seriesId}: ${e.message}`) }
+  // Wikidata's own logo for the show, needing no key: asked only for a logo, and only when nothing above had one.
+  if (wikiOk && kind === 'logo' && !logos.length) {
+    try { logos.push(...await wikidataLogos(t)) } catch (e: any) { wikiFailed = true; console.warn(`[art] Wikidata lookup for series ${seriesId}: ${e.message}`) }
+    wikiDone = true
   }
-  // TVmaze, needing no key: a poster when nothing above had one, and its "background" pictures, which carry no writing --
-  // the screensaver's picture for a show that TMDB and fanart.tv had none for (or that Flix has no key for).
-  if ((!poster || !banner || clean.length < 2) && config.art.tvmazeUrl) {
+  // TVmaze, needing no key: a poster when TMDB had none, and its "background" pictures, which carry no writing -- the
+  // screensaver's picture for a show that TMDB and fanart.tv had too few for (or that Flix has no key for).
+  if (mazeOk && ((kind === 'poster' && !poster) || (kind === 'clean' && clean.length < 2))) {
     try {
       const get = (q: string) => tvmazeGet(q).catch((e) => { if (tvmazeNotFound(e)) return null; throw e })
       const q = t.tvdb_id ? `lookup/shows?thetvdb=${t.tvdb_id}` : /^tt\d+$/.test(t.imdb_id ?? '') ? `lookup/shows?imdb=${t.imdb_id}` : `singlesearch/shows?q=${encodeURIComponent(t.series)}`
@@ -259,18 +289,32 @@ async function lookupFallback(seriesId: number): Promise<Looked> {
       const img = show?.image?.original ?? show?.image?.medium
       const https = (u: string) => u.replace(/^http:\/\/static\.tvmaze\.com/, 'https://static.tvmaze.com')
       if (!poster && typeof img === 'string') poster = https(img)
-      if (clean.length < 2 && Number.isInteger(show?.id)) {
+      mazeShowDone = true
+      if (!Number.isInteger(show?.id)) mazeImagesDone = true
+      else if (kind === 'clean') {
+        mazeImagesDone = true
         const all = await get(`/shows/${show.id}/images`) as any[] | null
         const bg = (Array.isArray(all) ? all : []).filter((i) => i?.type === 'background' && typeof i?.resolutions?.original?.url === 'string' && (i.resolutions.original.width ?? 1920) >= 1280)
           .sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0))
         for (const i of bg.slice(0, 3 - clean.length)) clean.push(https(i.resolutions.original.url))
       }
-      answered++
-    } catch (e: any) { failed++; console.warn(`[art] TVmaze lookup for series ${seriesId}: ${e.message}`) }
+    } catch (e: any) {
+      if (!mazeShowDone) mazeShowFailed = true
+      mazeImagesFailed = true
+      mazeShowDone = mazeImagesDone = true
+      console.warn(`[art] TVmaze lookup for series ${seriesId}: ${e.message}`)
+    }
   }
-  return { poster, banner, logo: logos[0] ?? '', logos: logos.slice(0, 6), clean, failed, answered }
+  // A kind is settled by this lookup when every source it needs was asked; a source it needs that failed marks it failed.
+  const settle = (k: FallbackKind, done: boolean, bad: boolean) => { if (done) { covered.add(k); if (bad) failed.add(k) } }
+  settle('poster', tmdbDone && (!!poster || mazeShowDone), tmdbFailed || mazeShowFailed)
+  settle('banner', tmdbDone, tmdbFailed)
+  settle('logo', imagesDone && fanartDone && (logos.length > 0 || wikiDone), imagesFailed || fanartFailed || wikiFailed)
+  settle('clean', imagesDone && fanartDone && (clean.length >= 2 || mazeImagesDone), imagesFailed || fanartFailed || mazeImagesFailed)
+  return { poster, banner, logo: logos[0] ?? '', logos: logos.slice(0, 6), clean, covered, failed }
 }
 
+/** Running lookups, one chain per show: a second kind asked for meanwhile waits for it, and may find itself answered. */
 const lookups = new Map<number, Promise<Fallback>>()
 
 /** How long a found picture's address is kept before the sources are asked again: artwork rarely changes. */
@@ -280,43 +324,69 @@ const MISS_KEEP = 86400
 /** How soon a lookup some source failed during is tried again. */
 const FAILED_RETRY = 3600
 
-type FallbackKind = 'poster' | 'banner' | 'logo' | 'clean'
 const hasKind = (f: Fallback, kind: FallbackKind) => kind === 'logo' ? f.logos.length > 0 || !!f.logo : kind === 'clean' ? f.clean.length > 0 : !!f[kind]
+/** When each kind was last looked up (unix seconds), and when one a source failed for is to be tried again. */
+type KindTimes = Partial<Record<FallbackKind, { at: number; retry: number | null }>>
+
+/** The kept record for a show, and when each kind of it was looked up (a row from before kinds were kept: its one time). */
+function readFallback(seriesId: number): { kept: Fallback | null; times: KindTimes } {
+  const have = db.prepare('SELECT poster, banner, logo, logos, clean, fetched_at, retry_at, kinds FROM art_fallback WHERE series_id = ?').get(seriesId) as any
+  if (!have) return { kept: null, times: {} }
+  const list = (x: string | null) => { try { const v = JSON.parse(x ?? '[]'); return Array.isArray(v) ? v.filter((u) => typeof u === 'string') : [] } catch { return [] } }
+  const kept: Fallback = { poster: have.poster, banner: have.banner, logo: have.logo, logos: list(have.logos), clean: list(have.clean) }
+  let times: KindTimes = {}
+  try { if (have.kinds) times = JSON.parse(have.kinds) ?? {} } catch { /* read again */ }
+  if (!have.kinds) for (const k of KINDS) {
+    // A row from before every logo source was asked (logos is NULL) has its logo read again.
+    if (k === 'logo' && have.logos === null) continue
+    times[k] = { at: have.fetched_at, retry: have.retry_at ?? null }
+  }
+  return { kept, times }
+}
+
+function isFresh(kept: Fallback | null, times: KindTimes, kind: FallbackKind) {
+  const t = times[kind]
+  return !!kept && !!t && (t.retry == null || t.retry > now()) && t.at > now() - (hasKind(kept, kind) ? FOUND_KEEP : MISS_KEEP)
+}
 
 /**
- * The backup artwork for a show, looked up when what is kept is stale for the kind asked for: a kind that was found is kept
- * for a month, a kind that was not is asked again daily. Every source was asked daily for every show on Home or in the
- * screensaver, whatever kind was wanted. A lookup during an outage keeps what it could not re-check: a source that failed
- * leaves the old addresses in place, every source failing leaves the whole record as it was, and either way it is tried
- * again within the hour.
+ * Write what a lookup settled into the record, kind by kind, leaving the kinds it did not ask about as they were. A kind a
+ * source failed for keeps what it had where the lookup found nothing, and is tried again within the hour.
  */
-async function fallbackFor(seriesId: number, kind: FallbackKind) {
-  const have = db.prepare('SELECT poster, banner, logo, logos, clean, fetched_at, retry_at FROM art_fallback WHERE series_id = ?').get(seriesId) as any
-  const list = (x: string | null) => { try { const v = JSON.parse(x ?? '[]'); return Array.isArray(v) ? v.filter((u) => typeof u === 'string') : [] } catch { return [] } }
-  const kept: Fallback | null = have ? { poster: have.poster, banner: have.banner, logo: have.logo, logos: list(have.logos), clean: list(have.clean) } : null
-  // A row from before every logo source was asked (logos is NULL) is read again.
-  const fresh = kept && have.logos !== null && (have.retry_at == null || have.retry_at > now()) && have.fetched_at > now() - (hasKind(kept, kind) ? FOUND_KEEP : MISS_KEEP)
-  if (fresh) return kept
-  let p = lookups.get(seriesId)
-  if (!p) {
-    p = lookupFallback(seriesId).then((r) => {
-      const retry = r.failed ? now() + FAILED_RETRY : null
-      if (r.failed && !r.answered && kept) {
-        // Nothing answered: keep the record as it is, and ask again within the hour.
-        db.prepare('UPDATE art_fallback SET retry_at = ? WHERE series_id = ?').run(retry, seriesId)
-        return kept
-      }
-      // A source that failed may have had what is missing now: the kept address stands in for it.
-      const out: Fallback = r.failed && kept ? {
-        poster: r.poster || kept.poster, banner: r.banner || kept.banner, logo: r.logo || kept.logo,
-        logos: r.logos.length ? r.logos : kept.logos, clean: r.clean.length ? r.clean : kept.clean,
-      } : { poster: r.poster, banner: r.banner, logo: r.logo, logos: r.logos, clean: r.clean }
-      db.prepare('INSERT OR REPLACE INTO art_fallback (series_id, poster, banner, fetched_at, logo, logos, clean, retry_at) VALUES (?,?,?,?,?,?,?,?)')
-        .run(seriesId, out.poster, out.banner, now(), out.logo, JSON.stringify(out.logos), JSON.stringify(out.clean), retry)
-      return out
-    }).finally(() => lookups.delete(seriesId))
-    lookups.set(seriesId, p)
+function storeFallback(seriesId: number, r: Looked): Fallback {
+  const { kept, times } = readFallback(seriesId) // read again: another kind's lookup may have written meanwhile
+  const out: Fallback = kept ? { ...kept } : { poster: null, banner: null, logo: null, logos: [], clean: [] }
+  const t = now()
+  for (const k of r.covered) {
+    const keep = r.failed.has(k) && kept
+    if (k === 'poster') out.poster = r.poster || (keep ? kept.poster : null)
+    if (k === 'banner') out.banner = r.banner || (keep ? kept.banner : null)
+    if (k === 'logo') { out.logos = r.logos.length ? r.logos : keep ? kept.logos : []; out.logo = r.logo || (keep ? kept.logo : '') }
+    if (k === 'clean') out.clean = r.clean.length ? r.clean : keep ? kept.clean : []
+    times[k] = { at: t, retry: r.failed.has(k) ? t + FAILED_RETRY : null }
   }
+  const retries = KINDS.map((k) => times[k]?.retry).filter((x): x is number => x != null)
+  db.prepare('INSERT OR REPLACE INTO art_fallback (series_id, poster, banner, fetched_at, logo, logos, clean, retry_at, kinds) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(seriesId, out.poster, out.banner, t, out.logo, JSON.stringify(out.logos), JSON.stringify(out.clean), retries.length ? Math.min(...retries) : null, JSON.stringify(times))
+  return out
+}
+
+/**
+ * The backup artwork for a show, looked up when what is kept is stale for the kind asked for -- and then from only the
+ * sources that kind needs (see lookupFallback): a kind that was found is kept for a month, a kind that was not is asked
+ * again daily. A lookup during an outage keeps what it could not re-check, and is tried again within the hour.
+ */
+async function fallbackFor(seriesId: number, kind: FallbackKind): Promise<Fallback> {
+  const now0 = readFallback(seriesId)
+  if (isFresh(now0.kept, now0.times, kind)) return now0.kept!
+  const p: Promise<Fallback> = (lookups.get(seriesId) ?? Promise.resolve(null)).catch(() => null).then(async () => {
+    const { kept, times } = readFallback(seriesId)
+    if (isFresh(kept, times, kind)) return kept! // a lookup this one waited for answered it
+    return storeFallback(seriesId, await lookupFallback(seriesId, kind))
+  })
+  lookups.set(seriesId, p)
+  const clear = () => { if (lookups.get(seriesId) === p) lookups.delete(seriesId) }
+  p.then(clear, clear)
   return p
 }
 

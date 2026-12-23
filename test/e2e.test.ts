@@ -222,8 +222,16 @@ after(async () => {
 })
 
 test('catalog: search stores BTN data and never leaks the passkey', async () => {
-  const { series } = await jget('/api/series?q=Test')
+  // A search never waits on reading a show it turned up (I5): the show is read in the background and the answer says how
+  // many matches are still being read (`checking`); asked again, the show is there.
+  let answer = await jget('/api/series?q=Test')
+  for (let i = 0; i < 50 && !answer.series.length && answer.checking > 0; i++) {
+    await new Promise((r) => setTimeout(r, 200))
+    answer = await jget('/api/series?q=Test&local=1')
+  }
+  const { series } = answer
   assert.equal(series.length, 1)
+  assert.equal(answer.checking, 0)
   const s = await jget('/api/series/77')
   assert.equal(s.episodes.length, 2)
   assert.ok(s.episodes.every((e: any) => e.available && e.quality && !('torrent_link' in e)))

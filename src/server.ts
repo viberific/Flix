@@ -11,7 +11,7 @@ import { searchScore } from './search.ts'
 import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, checkOwnPassword, writeOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, setPrefs, isChild, hasPassword, checkName, checkAvatar, checkPrefs } from './auth.ts'
 import { RATINGS, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
-import { searchBtn, startCrawler, syncLatest, syncSeries, syncSome } from './catalog.ts'
+import { queueSync, searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
 import { btnKeyStatus, clearQb, omdbKeyStatus, openSubtitlesKeyStatus, qbStatus, setBtnApiKey, setOmdbApiKey, setOpenSubtitlesApiKey, setQb, setPace, setTmdbApiKey, setTranscodeHardware, setTranscodeMode, setTranscodeProfile, setTvmazeUrl, paceStatus, tmdbKeyStatus, transcodeStatus } from './settings.ts'
 import { tvmazeGet, tvmazeStatus } from './tvmaze.ts'
@@ -343,19 +343,27 @@ app.get('/api/series', auth, async (req) => {
     btnSearched.set(term, Date.now())
     if (btnSearched.size > 500) btnSearched.delete(btnSearched.keys().next().value!)
     await searchBtn(q!.trim()).catch((e) => { if (!(e instanceof RateLimitError)) app.log.warn(e.message) })
-    // A search only brings back some of a show's releases; read the rest of the top few matches (and their language and season
-    // lengths) so their seasons can be judged -- in the background, within what is left of the hour's budget (see syncSome).
+  }
+  // A search only brings back some of a show's releases. Every match not read in full yet (or whose language and season
+  // lengths are not known) is queued to be read in the background, best match first, within what is left of the hour's
+  // budget above the reserve (see queueSync); the answer never waits on one. It is drawn from what is stored -- BTN's
+  // search rows included -- and `checking` says how many of the matches are still being read, for the page to ask again.
+  const matched = query()
+  let checking = 0
+  if (term.length >= 3) {
     const read = db.prepare('SELECT EXISTS(SELECT 1 FROM series_sync WHERE series_id = ?1) AND EXISTS(SELECT 1 FROM series_net WHERE series_id = ?1) AS ok')
-    const unsynced = query().filter((r) => !(read.get(r.id) as any).ok).slice(0, 5)
-    await syncSome(unsynced.map((r) => r.id), ensureSynced)
+    const unsynced = matched.filter((r) => !(read.get(r.id) as any).ok).map((r) => [r.id, searchScore(r.name ?? '', q!) ?? 99] as const)
+      .sort((a, b) => a[1] - b[1]).map(([id]) => id)
+    checking = unsynced.length
+    if (!local && unsynced.length) queueSync(unsynced, (id) => ensureNet(id).catch((e) => { app.log.warn(`series details failed: ${e.message}`) }))
   }
   // Search is a browse surface like Discover: a show on Netflix, Disney+ or Prime Video does not come back here (see
   // isBrowsableService). It opens and plays if it is already in My List or being watched, which is the person's own doing.
   const net = netInfo()
-  const rows = query().filter((r) => isListed(r) && isBrowsableService(net.get(r.id)?.streamer))
+  const rows = matched.filter((r) => isListed(r) && isBrowsableService(net.get(r.id)?.streamer))
     .map((r, i) => [r, q ? searchScore(r.name ?? '', q) ?? 99 : 0, i] as const).sort((x, y) => x[1] - y[1] || x[2] - y[2]).map(([r]) => r).slice(0, 100)
   rows.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id))
-  return { series: rows }
+  return { series: rows, checking }
 })
 
 /**
@@ -526,6 +534,46 @@ const genreLists = new Map<string, string[]>()
  */
 /** How many shows from the top of the TV's home screen have their trailer saved on the box ahead of time (see /api/home). */
 const TV_TRAILERS_AHEAD = 24
+/** When /api/home last had each show's details looked up, and its trailer kept for a television (ms). */
+const homeWarmed = new Map<number, number>(), homeKept = new Map<number, number>()
+const HOME_WARM_EVERY = 3600_000
+/** Whether a show is due its look-ahead again (at most hourly), noting that it is being done now. */
+export function homeDue(seen: Map<number, number>, id: number, t: number): boolean {
+  if ((seen.get(id) ?? 0) > t - HOME_WARM_EVERY) return false
+  seen.set(id, t)
+  if (seen.size > 5000) for (const [k, at] of seen) if (at <= t - HOME_WARM_EVERY) seen.delete(k)
+  return true
+}
+
+/** "S1:E3", or the release's own label ("S01E05E06" as "S1:E5–6") when the episode has no number: as the app says it (epShort). */
+function epShort(e: { season: number | null; episode: number | null; label: string }) {
+  if (e.season != null && e.episode != null) return `S${e.season}:E${e.episode}`
+  return String(e.label ?? '').replace(/^S(\d+)E(\d+)(?:-?E(\d+))?$/i, (_, a, b, c) => `S${+a}:E${+b}${c ? '–' + +c : ''}`)
+}
+
+/**
+ * What the home screen's billboard shows under the show's name, so the page need not ask for the whole show (its every
+ * episode, with a pack read and lookups on the way) on each visit to Home: the summary, rating, score, year and genres,
+ * and the episode its Play button starts -- the same one the show page's Resume would (nextEpisode in app.js): the episode
+ * this person is on when it can be played, else the first available one they have not watched. `current` is that
+ * episode as the show page's answer gives it, for the page to put its own unsaved progress over. `filling`: the show's
+ * details are still being looked up (the summary and year may come with a later answer).
+ */
+function billboardDetail(row: any, userId: number) {
+  const d = getDetails(row.id)
+  const eps = buildEpisodes(row.id, userId)
+  const cur = currentEpisode(eps)
+  const resume = cur >= 0 && eps[cur].available ? eps[cur] : null
+  const ep = resume ?? eps.find((e) => !e.watched && e.available) ?? null
+  return {
+    overview: d?.overview ?? null, rating: row.rating ?? 'Unrated', score: row.score ?? null, year: d?.year ?? null, genres: (row.genres ?? []).slice(0, 3),
+    current: cur < 0 ? null : { season: eps[cur].season, label: eps[cur].label },
+    episode: ep && { season: ep.season, episode: ep.episode, label: ep.label },
+    playHref: ep ? `#/play/${row.id}/${ep.season ?? 'x'}/${encodeURIComponent(ep.label)}` : null,
+    label: ep ? `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` : null,
+    ...(d ? {} : { filling: true }),
+  }
+}
 app.get('/api/home', auth, async (req) => {
   const net = netInfo()
   const all = homeRows(req.user).filter(isListed).slice(0, 1500)
@@ -617,11 +665,18 @@ app.get('/api/home', auth, async (req) => {
   // The TV app plays trailers from the box's own copies, and fetching one from YouTube the first time takes a few seconds.
   // So when a television opens the home screen, the first trailer of each show near the top is saved on the box in the
   // background (one at a time, the billboard and top rows first); holding one of them then starts at once, from disk.
+  // Each at most once an hour per show (see homeDue): every /api/home -- a quiet redraw, each profile, each television --
+  // used to queue all of it again.
   const tv = /Android TV/i.test(String(req.headers['user-agent'] ?? ''))
-  const ahead = new Set(drawn.slice(0, TV_TRAILERS_AHEAD))
-  warmDetails(drawn, tv ? (id) => { if (!ahead.has(id)) return; const v = getDetails(id)?.trailers?.[0]; if (v) void keepTrailer(v).catch(() => null) } : undefined)
+  const t = Date.now()
+  const lookUp = new Set(drawn.filter((id) => homeDue(homeWarmed, id, t)))
+  const ahead = new Set(tv ? drawn.slice(0, TV_TRAILERS_AHEAD).filter((id) => homeDue(homeKept, id, t)) : [])
+  const due = drawn.filter((id) => lookUp.has(id) || ahead.has(id))
+  if (due.length) warmDetails(due, ahead.size ? (id) => { if (!ahead.has(id)) return; const v = getDetails(id)?.trailers?.[0]; if (v) void keepTrailer(v).catch(() => null) } : undefined)
+  // The billboard's episodes come from its season packs' file lists: read ahead, so the next answer names the episode.
+  if (hero && lookUp.has(hero.id)) void ensurePackFiles(hero.id, undefined, 10 * 60_000).catch(() => null)
   prioritizeRatings(drawn)
-  return { hero: hero && clean(hero), listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), continue: resuming, myList, ready, because, picked, grab, returning }
+  return { hero: hero && { ...clean(hero), detail: billboardDetail(hero, uid) }, listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), continue: resuming, myList, ready, because, picked, grab, returning }
 })
 
 /** Thumbs up (1), thumbs down (-1) or clear (0) for a show. Feeds the home screen's picks. */
