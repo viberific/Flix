@@ -42,7 +42,7 @@ import android.widget.Toast;
  * brings that screen back. On a TV the web app is told it is on a TV, so it switches to its remote-friendly layout.
  */
 public class MainActivity extends Activity {
-    private static final String PREFS = "flix", KEY_URL = "server";
+    private static final String PREFS = "flix", KEY_URL = "server", KEY_ASKING = "update_asking";
     /** The family's own Flix, filled in on the setup screen so the first launch is one press of Connect. */
     private static final String DEFAULT_URL = "http://10.0.0.247:8096";
     private static final int BG = 0xFF090B0F;
@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        UpdateAsk.created(state == null ? UpdateAsk.NOTHING : state.getInt(KEY_ASKING, UpdateAsk.NOTHING));
         // The screen is kept on only while an episode plays (FlixMedia), not whenever the app is open: a TV left on the
         // home screen must still reach its screensaver and standby, and a phone must still sleep.
         root = new FrameLayout(this);
@@ -80,6 +81,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
+        UpdateAsk.launched();
         setIntent(intent);
         handleVoice(intent);
     }
@@ -486,6 +488,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        out.putInt(KEY_ASKING, UpdateAsk.asking());
         if (web != null) web.saveState(out);
     }
 
@@ -512,6 +515,7 @@ public class MainActivity extends Activity {
                 + "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})})()",
                 done -> { if (web != null && !isStarted && !com.viberific.flix.car.FlixCarService.carScreenOpen()) web.pauseTimers(); });
         isStarted = false;
+        UpdateAsk.stopped();
         super.onStop();
     }
 
@@ -522,6 +526,7 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         isStarted = true;
+        UpdateAsk.started(); // the app was opened: a waiting update is asked about again (onResume)
         if (web != null) web.resumeTimers();
         if (media != null) media.setVisible(true);
         if (nativeVideo != null) nativeVideo.onStart();

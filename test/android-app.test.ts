@@ -1,12 +1,16 @@
 // The Android app (android/) cannot be built or run here: there is no Android SDK, TV or car. These hold the shape of
 // its fixes, so a later edit cannot quietly undo one: the car screen stays covered until the car says it is parked; only
-// the server's own pages stay in the WebView and reach its bridges; the self-update neither loops through Settings nor
-// closes an episode; the native player takes audio focus, survives an overlay and lets go in the background; the media
+// the server's own pages stay in the WebView and reach its bridges; the self-update asks once every time the app is opened, never
+// in a loop, and never closes an episode; the native player takes audio focus, survives an overlay and lets go in the background; the media
 // session is off while the app is out of sight; the sign-in is not carried by backups; the bridges reach only the
 // server's main frame; and the release build is shrunk, with its own version that only grows.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 const src = 'android/app/src/main/java/com/viberific/flix/'
@@ -14,6 +18,8 @@ const main = read(src + 'MainActivity.java')
 const native = read(src + 'NativeVideo.java')
 const media = read(src + 'FlixMedia.java')
 const updater = read(src + 'Updater.java')
+const updateAsk = read(src + 'UpdateAsk.java')
+const playUpdates = read('android/app/src/play/java/com/viberific/flix/PlayUpdates.java')
 const trust = read(src + 'PageTrust.java')
 const screen = read(src + 'car/FlixScreen.java')
 const service = read(src + 'car/FlixCarService.java')
@@ -70,13 +76,100 @@ test('the car screen keeps its page across another app on the car screen, and re
   assert.doesNotMatch(destroyed.slice(0, destroyed.indexOf('\n    }')), /teardown\(\)/)
 })
 
-test('the self-update asks for the install permission once per version and never installs over an open episode', () => {
-  assert.doesNotMatch(updater, /lastCheck = 0; \} \/\/ look again as soon as the user is back/)
-  assert.match(updater, /if \(prefs\(a\)\.getLong\(KEY_ASKED_CODE, 0\) == remote\) return;/)
-  assert.match(updater, /public static void check\(Activity a\) \{\s*if \(watching\) return;/)
-  assert.match(updater, /if \(watching\) \{\s*pi\.abandonSession\(id\);/)
+test('the self-update never installs, or asks, over an open episode', () => {
+  assert.match(updater, /UpdateAsk\.again\(\);\s*if \(watching\) return;\s*long now/)
+  assert.match(updater, /if \(watching\) \{ UpdateAsk\.again\(\); return; \} \/\/ an episode was opened while this looked/)
+  assert.match(updater, /if \(watching\) \{\s*pi\.abandonSession\(id\);\s*UpdateAsk\.again\(\);/)
+  assert.match(updater, /if \(confirm == null \|\| watching \|\| !UpdateAsk\.onScreen\(\)\) \{\s*abandon\(/)
+  assert.match(playUpdates, /if \(!resume && \(!opened \|\| Updater\.watching\)\) return;/)
   assert.match(media, /Updater\.watching = true;/)
   assert.match(media, /private void idle\(\) \{\s*Updater\.watching = false;/)
+})
+
+test('a no to an update holds nothing back; Android refusing it does', () => {
+  // A waiting update is looked at on every opening, whatever the time since the last look.
+  assert.match(updater, /if \(busy \|\| !UpdateAsk\.take\(\)\) return;\s*if \(!waiting && now - lastCheck < EVERY_MS\) return;/)
+  // The user's no leaves before anything is recorded; a failed verification has the same status and does not.
+  const verdict = updater.slice(updater.indexOf('public static class Result'))
+  const no = verdict.indexOf('if (status == PackageInstaller.STATUS_FAILURE_ABORTED && !said.contains("INSTALL_FAILED_VERIFICATION")) return;')
+  assert.ok(no > 0 && no < verdict.indexOf('failed(c, code, said);'))
+  assert.match(updater, /if \(recentlyFailed\(a, remote\)\) return;/)
+  assert.match(updater, /RETRY_MS = 6 \* 60 \* 60 \* 1000;/)
+  // Neither the permission screen (once per version) nor Play's update (once in half an hour) rations the question any more.
+  assert.doesNotMatch(updater, /KEY_ASKED_CODE/)
+  assert.doesNotMatch(playUpdates, /EVERY_MS/)
+  // An unanswered prompt left behind makes way for the new one.
+  assert.match(updater, /for \(PackageInstaller\.SessionInfo old : pi\.getMySessions\(\)\) abandon\(pi, old\.getSessionId\(\)\);/)
+  assert.match(updater, /FLAG_ACTIVITY_NEW_TASK \| Intent\.FLAG_ACTIVITY_CLEAR_TASK/)
+})
+
+test('every screen that asks is marked as one before it opens, and the activity reports its openings', () => {
+  assert.match(updater, /UpdateAsk\.asked\(UpdateAsk\.PERMISSION\);\s*try \{\s*a\.startActivity\(new Intent\(Settings\.ACTION_MANAGE_UNKNOWN_APP_SOURCES/)
+  assert.match(updater, /UpdateAsk\.asked\(UpdateAsk\.INSTALL\);\s*try \{[^}]*c\.startActivity\(confirm/)
+  assert.match(playUpdates, /UpdateAsk\.asked\(UpdateAsk\.INSTALL\);\s*try \{\s*m\.startUpdateFlowForResult/)
+  assert.match(updater, /if \(UpdateAsk\.resumed\(\) == UpdateAsk\.PERMISSION && canInstall\(a\)\) UpdateAsk\.again\(\);/)
+  assert.match(main, /UpdateAsk\.created\(state == null \? UpdateAsk\.NOTHING : state\.getInt\(KEY_ASKING, UpdateAsk\.NOTHING\)\);/)
+  assert.match(main, /out\.putInt\(KEY_ASKING, UpdateAsk\.asking\(\)\);/)
+  assert.match(main, /super\.onNewIntent\(intent\);\s*UpdateAsk\.launched\(\);/)
+  assert.match(main, /isStarted = true;\s*UpdateAsk\.started\(\);/)
+  assert.match(main, /UpdateAsk\.stopped\(\);\s*super\.onStop\(\);/)
+})
+
+// UpdateAsk has no Android in it, so it can really be run where there is a JDK (GitHub's runners have one).
+const javac = spawnSync('javac', ['-version']).status === 0
+test('an update is asked about once every time the app is opened, and a no never brings it straight back', { skip: !javac && 'no JDK here' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'flix-ask-'))
+  try {
+    // Plays one line of lifecycle events, with an update waiting all along and Updater's part in "resume": look if this
+    // opening has not been used yet, and put up the prompt.
+    writeFileSync(join(dir, 'Play.java'), `package com.viberific.flix;
+public class Play {
+  public static void main(String[] lines) {
+    for (String line : lines) {
+      StringBuilder out = new StringBuilder();
+      UpdateAsk.stopped(); UpdateAsk.take(); UpdateAsk.resumed(); UpdateAsk.stopped();
+      for (String e : line.split(" ")) switch (e) {
+        case "create": UpdateAsk.created(UpdateAsk.NOTHING); break;
+        case "recreate": UpdateAsk.created(UpdateAsk.asking()); break;
+        case "start": UpdateAsk.started(); break;
+        case "intent": UpdateAsk.launched(); break;
+        case "stop": UpdateAsk.stopped(); break;
+        case "allowed": if (UpdateAsk.resumed() == UpdateAsk.PERMISSION) UpdateAsk.again(); // and on as a resume
+        case "resume": case "resume-permission":
+          UpdateAsk.resumed();
+          if (UpdateAsk.take()) { out.append("ask "); UpdateAsk.asked(e.equals("resume-permission") ? UpdateAsk.PERMISSION : UpdateAsk.INSTALL); }
+          else out.append("- ");
+          break;
+        default: throw new IllegalArgumentException(e);
+      }
+      System.out.println(out.toString().trim());
+    }
+  }
+}
+`)
+    const built = spawnSync('javac', ['-d', dir, fileURLToPath(new URL(`../${src}UpdateAsk.java`, import.meta.url)), join(dir, 'Play.java')], { encoding: 'utf8' })
+    assert.equal(built.status, 0, built.stderr)
+    const cases: [string, string, string][] = [
+      ['first start', 'create start resume', 'ask'],
+      ['no to a prompt drawn over the app: only a resume follows', 'create start resume resume resume', 'ask - -'],
+      ['no to a full-screen prompt: the app was out of sight behind it', 'create start resume stop start resume', 'ask -'],
+      ['no, then Home and back, three times over', 'create start resume resume stop start resume resume stop start resume resume', 'ask - ask - ask -'],
+      ['the same from the launcher (Android 10 and later)', 'create start resume resume stop start intent resume resume', 'ask - ask -'],
+      ['the same from the launcher (up to Android 9)', 'create start resume resume stop intent start resume resume', 'ask - ask -'],
+      ['Home pressed on the prompt, then opened from the launcher', 'create start resume stop start intent resume resume', 'ask ask -'],
+      ['and up to Android 9', 'create start resume stop intent start resume resume', 'ask ask -'],
+      ['a voice request while the app is in front is not an opening', 'create start resume resume intent resume', 'ask - -'],
+      ['Back out of the permission screen without allowing it', 'create start resume-permission stop start resume-permission resume', 'ask - -'],
+      ['allowed there: the update goes on at once', 'create start resume-permission stop start allowed resume', 'ask ask -'],
+      ['the system closed the app behind the question', 'create start resume-permission stop recreate start resume', 'ask -'],
+      ['and it was opened from the launcher again', 'create start resume stop recreate start intent resume', 'ask ask'],
+      ['closed for good, then started again', 'create start resume resume stop create start resume', 'ask - ask'],
+    ]
+    const ran = spawnSync('java', ['-cp', dir, 'com.viberific.flix.Play', ...cases.map((c) => c[1])], { encoding: 'utf8' })
+    assert.equal(ran.status, 0, ran.stderr)
+    const got = ran.stdout.trimEnd().split('\n')
+    cases.forEach(([name, , want], i) => assert.equal(got[i], want, name))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('the native player: audio focus, no pause on an overlay, quiet in the background, nothing after destroy', () => {
