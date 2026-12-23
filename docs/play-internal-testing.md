@@ -26,8 +26,9 @@ is the private way to install from Play: there is no public listing and no wait 
     `PLAY_SERVICE_ACCOUNT_JSON` is also set, it uploads that bundle to the **internal** track with status `completed`, after the APK is on the GitHub release.
     A Play refusal is a warning on the run.
   - The Play build checks Play each time it is opened and installs a newer release at once (`PlayUpdates.java`).
-- `versionCode` is the GitHub Actions run number. Play only accepts a versionCode higher than any it has seen, so
-  re-running an old workflow run (which keeps its old run number) fails to upload. Start a new run instead.
+- `versionCode` is the app's own (`android/version.properties`), raised by `release.yml` whenever `android/` changed
+  (see [releasing.md](releasing.md)). Play only accepts a versionCode higher than any it has seen, so re-running the
+  build of an older release fails to upload; it is meant to.
 
 ## Facts to collect from the owner first
 

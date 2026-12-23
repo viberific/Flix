@@ -102,6 +102,8 @@ final class FlixScreen extends Screen implements SurfaceCallback {
     /** The size and density the virtual display was made with: a surface of the same shape takes over the display as it is. */
     private int shownW, shownH, shownDpi;
     private final com.viberific.flix.PageTrust trust = new com.viberific.flix.PageTrust();
+    /** The page's FlixCar bridge, for the server's main frame only. Made with each WebView. */
+    private com.viberific.flix.PageBridge bridge;
     /** An episode is open (see Bridge): the strip is the Flix mark alone, which goes home; the player has its own controls. */
     private boolean immersive;
 
@@ -301,19 +303,32 @@ final class FlixScreen extends Screen implements SurfaceCallback {
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-        web.addJavascriptInterface(new Bridge(), "FlixCar");
+        // FlixCar reaches the server's main frame and nothing else -- not the trailer frames inside it (see PageBridge).
+        Bridge car = new Bridge();
+        bridge = new com.viberific.flix.PageBridge(c, web, trust);
+        bridge.add("FlixCar", car.calls, car);
+        bridge.sync();
         web.setWebViewClient(new WebViewClient() {
             // Only the server's own pages: an outside link (a trailer's "Find it on YouTube") would replace Flix on the
             // car screen and be handed the bridge, and the car has no browser to send it to, so it is not followed.
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                return !trust.keeps(req);
+                if (!trust.keeps(req)) return true;
+                if (bridge != null) bridge.syncDuringNavigation();
+                return false;
             }
 
             @SuppressWarnings("deprecation")
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return !trust.keeps(url, false);
+                if (!trust.keeps(url, false)) return true;
+                if (bridge != null) bridge.syncDuringNavigation();
+                return false;
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                if (bridge != null) bridge.pageCommitted(url);
             }
 
             @Override
@@ -325,6 +340,7 @@ final class FlixScreen extends Screen implements SurfaceCallback {
             @Override
             public void onPageFinished(WebView view, String url) {
                 trust.loaded();
+                if (bridge != null) bridge.pageFinished(url);
                 applyCover();
                 applyVisibleArea();
             }
@@ -384,6 +400,7 @@ final class FlixScreen extends Screen implements SurfaceCallback {
             lastUrl = web.getUrl();
             web.destroy();
             web = null;
+            bridge = null;
             FlixCarService.openScreens--;
         }
         fullscreenView = null;
@@ -422,6 +439,9 @@ final class FlixScreen extends Screen implements SurfaceCallback {
 
     /** What the page can ask of the car screen. Called on the WebView's own thread, so it is passed over to the main one. */
     private final class Bridge {
+        /** The same call as a PageBridge message (see there). */
+        final com.viberific.flix.PageBridge.Calls calls = (m, a, answer) -> { if ("immersive".equals(m)) immersive(a.optBoolean(0, false)); };
+
         @JavascriptInterface
         public void immersive(boolean on) {
             main.post(() -> { if (web != null && trust.owns(web.getUrl())) setImmersive(on); });

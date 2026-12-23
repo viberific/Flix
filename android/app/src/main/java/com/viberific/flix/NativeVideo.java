@@ -49,7 +49,9 @@ import java.util.Map;
  * Only on a television: caps() reports nothing anywhere else, so a phone's page never asks the box for a native play.
  *
  * Every call from the page is followed only while the page is the server's own (PageTrust), and only until the activity
- * is destroyed: a call still queued then is dropped, or it would open a player and a timer nothing ever released.
+ * is destroyed: a call still queued then is dropped, or it would open a player and a timer nothing ever released. The
+ * calls arrive through PageBridge (calls, below), which gives the bridge to the server's main frame alone; the
+ * @JavascriptInterface methods are the same calls for a WebView that cannot do that.
  */
 final class NativeVideo {
     private final Activity act;
@@ -110,6 +112,24 @@ final class NativeVideo {
     }
 
     // ---- what the page calls --------------------------------------------------------------------------------------------
+
+    /** The page's calls as PageBridge messages: the same methods as below. caps is worked out off the main thread. */
+    final PageBridge.Calls calls = (m, a, answer) -> {
+        switch (m) {
+            case "caps": {
+                Thread t = new Thread(() -> answer.send(caps()), "FlixCaps");
+                t.setDaemon(true);
+                t.start();
+                break;
+            }
+            case "load": load(a.optString(0, ""), a.optDouble(1, 0), a.optBoolean(2, false)); break;
+            case "play": play(); break;
+            case "pause": pause(); break;
+            case "seek": seek(a.optDouble(0, 0), a.optInt(1, 0)); break;
+            case "stop": stop(); break;
+            default: break;
+        }
+    };
 
     /** The sound codecs this device plays as they are: passed through to the television, or a Dolby decoder of its own. */
     @JavascriptInterface

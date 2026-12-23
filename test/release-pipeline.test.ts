@@ -45,7 +45,7 @@ test('a refused release push fails unless main really moved', () => {
 })
 
 test('the Android app is built only when android/ changed since the last Android release', () => {
-  assert.match(release, /git diff --quiet "refs\/tags\/\$last" "\$TAG" -- android\//)
+  assert.match(release, /git diff --quiet "refs\/tags\/\$last" HEAD -- android\//)
   assert.match(release, /gh workflow run docker\.yml --ref "\$TAG"/)
 })
 

@@ -56,6 +56,8 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback fullscreenCallback;
     /** The server's own pages: the only ones kept in the WebView and given the bridges (see PageTrust). */
     private final PageTrust trust = new PageTrust();
+    /** FlixNative and FlixMedia, for the server's main frame only (see PageBridge). */
+    private PageBridge bridge;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -186,7 +188,7 @@ public class MainActivity extends Activity {
                 // instead of replacing the app in its own WebView, where it would also have been given the bridges.
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                    if (trust.keeps(req)) return false;
+                    if (trust.keeps(req)) { bridge.syncDuringNavigation(); return false; }
                     openOutside(req.getUrl());
                     return true;
                 }
@@ -195,7 +197,7 @@ public class MainActivity extends Activity {
                 @SuppressWarnings("deprecation")
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                    if (trust.keeps(url, false)) return false;
+                    if (trust.keeps(url, false)) { bridge.syncDuringNavigation(); return false; }
                     openOutside(Uri.parse(url));
                     return true;
                 }
@@ -207,7 +209,13 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
-                public void onPageFinished(WebView view, String url) { trust.loaded(); }
+                public void onPageCommitVisible(WebView view, String url) { bridge.pageCommitted(url); }
+
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    trust.loaded();
+                    bridge.pageFinished(url);
+                }
 
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
@@ -239,12 +247,16 @@ public class MainActivity extends Activity {
             stage.requestApplyInsets(); // the padding above is set the moment the window reports its insets
             // The TV's own player, for the files a WebView cannot play the sound of (AC-3 / E-AC-3): see NativeVideo.
             nativeVideo = new NativeVideo(this, root, stage, web, BG, isTv(), trust);
-            web.addJavascriptInterface(nativeVideo, "FlixNative");
             // The media session: Google Assistant and the system's media controls (see FlixMedia).
             media = new FlixMedia(this, web, trust);
-            web.addJavascriptInterface(media, "FlixMedia");
+            // Both reach the server's main frame and nothing else -- not the trailer frames inside it (see PageBridge).
+            bridge = new PageBridge(this, web, trust);
+            bridge.add("FlixNative", nativeVideo.calls, nativeVideo);
+            bridge.add("FlixMedia", media.calls, media);
             web.requestFocus();
         }
+        // The bridges' origin rules follow the server this is pointed at, before anything of it loads.
+        bridge.sync();
         // A page restored from before the app was closed is kept only if it is the server's own; anything else (an old
         // outside page, or a server the app has since been pointed away from) starts again from the server.
         android.webkit.WebBackForwardList restored = state == null ? null : web.restoreState(state);
