@@ -87,84 +87,170 @@ export async function searchBtn(q: string) {
   searchCache.set(key, { at: Date.now(), complete: total <= torrents.length })
 }
 
+/** Pages of 1,000 one sync reads at a time. A show with more than that is read over several turns (see syncSeries). */
+const SYNC_PAGES = 6
+/** Rows each turn after the first steps back over, so a release BTN deleted meanwhile cannot make the next page skip one. */
+const OVERLAP = 100
+/** How long a show page or a search waits before asking for more of a show that is part read (s). */
+const PASS_GAP_ASKED = 3600
+/** How long the crawler leaves a part-read show before reading its next pages, so other shows get their turn (s). */
+const PASS_GAP_CRAWL = 120
 /**
- * Read a few shows a search turned up, so their seasons can be judged: one at a time, in the background, and only while
- * the hour's budget is above the crawl's reserve. Waits at most `waitMs` for them, so the search can answer with what is
- * read by then; the rest carries on behind it. A search used to wait on up to five syncs of up to six calls each, every
- * time, which on a remote typing a name letter by letter was the whole hour's budget.
+ * Whether BTN honours a search by TVDB id: false once it answered one with other shows' rows, so it is not asked again
+ * for a day (then once more, in case BTN has learnt the filter since).
  */
-export function syncSome(ids: number[], sync: (id: number) => Promise<unknown>, waitMs = 4000): Promise<void> {
-  const all = (async () => {
-    for (const id of ids) {
-      if (btnBudgetLeft() <= RESERVE) break
-      await sync(id).catch(() => {})
-    }
-  })()
-  let timer: NodeJS.Timeout | undefined
-  return Promise.race([all, new Promise<void>((r) => { timer = setTimeout(r, waitMs); timer.unref?.() })]).finally(() => clearTimeout(timer))
+let tvdbFilterWorks: boolean | undefined
+let tvdbFilterFailedAt = 0
+/** For tests: forget what BTN's answers said about the TVDB filter. */
+export function forgetTvdbProbe() { tvdbFilterWorks = undefined; tvdbFilterFailedAt = 0 }
+
+/**
+ * Where a read of a show too big for one turn has got to: the search it is reading (`query`, as sent), the row to go on
+ * from, and the oldest release the last page held (`last_id`, `last_time`) so a page that moved under it can be noticed.
+ * Kept in the database, so a restart goes on where it left off rather than starting the show again.
+ */
+db.exec(`CREATE TABLE IF NOT EXISTS sync_pass (series_id INTEGER PRIMARY KEY, query TEXT NOT NULL, next_row INTEGER NOT NULL,
+  last_id INTEGER, last_time INTEGER, chunk_at INTEGER NOT NULL)`)
+type Pass = { query: string; next_row: number; last_id: number | null; last_time: number | null; chunk_at: number }
+const passOf = (seriesId: number) => db.prepare('SELECT query, next_row, last_id, last_time, chunk_at FROM sync_pass WHERE series_id = ?').get(seriesId) as Pass | undefined
+const savePass = (seriesId: number, p: Pass) =>
+  db.prepare('INSERT OR REPLACE INTO sync_pass (series_id, query, next_row, last_id, last_time, chunk_at) VALUES (?,?,?,?,?,?)').run(seriesId, p.query, p.next_row, p.last_id, p.last_time, p.chunk_at)
+
+/** The oldest row of a page (BTN lists newest first; a page's own key order is the torrent id's, not BTN's). */
+function oldest(list: BtnTorrent[]): { id: number; time: number } | null {
+  let o: { id: number; time: number } | null = null
+  for (const t of list) {
+    const x = { id: Number(t.TorrentID), time: Number(t.Time) }
+    if (!o || x.time < o.time || (x.time === o.time && x.id < o.id)) o = x
+  }
+  return o
 }
 
-/** Pages of 1,000 one sync may read: a cap, so a name matching half of BTN cannot spend the hour on one show. */
-const SYNC_PAGES = 6
-/** Shows whose last read stopped at the page cap (ms): see syncSeries. */
-const partialAt = new Map<number, number>()
-/** Whether BTN honours a search by TVDB id: false once it answered one with other shows' rows, so it is not asked again. */
-let tvdbFilterWorks: boolean | undefined
-
 /**
- * Pull every release BTN has for one series, at most once per hour. A show is only listed once this has run
- * (until then we may have seen a few recent uploads but not its first season).
+ * Pull every release BTN has for one series. A show is only listed once this has run to the end (until then we may have
+ * seen a few recent uploads but not its first season), and a read that has not reached the end never marks it as read.
  *
- * By the show's TVDB id when it has one: asking by name matched every series whose name contains it, and for a show
- * called "House" (House Hunters, House of Cards ...) the 6,000 rows read could all be other shows', so its own season 1
- * was never stored though it was marked as read. BTN's answer is checked to be that show's before it is trusted; the
- * name is the fallback, using the series' newest name (a show BTN renamed matched nothing under the old one). Every row
- * paid for is kept, other series' too. When the name read stopped at the page cap with rows left over, the show is not
- * marked read (it would only ever be listed short) and `complete` comes back false.
+ * By the show's TVDB id first: asking by name matched every series whose name contains it, and for a show called "House"
+ * (House Hunters, House of Cards ...) the 6,000 rows one read could afford could all be other shows'. BTN's answer is
+ * checked to be that show's before it is trusted (BTN may not know the filter, and then answers with everything); the
+ * name is the fallback, using the series' newest name. Every row paid for is kept, other series' too.
+ *
+ * Either way a show with more rows than one turn reads (SYNC_PAGES) is read over several: where the read got to is kept
+ * (sync_pass) and the next turn goes on from there -- the crawler's a couple of minutes later, budget allowing, or a show
+ * page's or a search's after an hour -- until BTN's rows run out, and only then is the show marked as read. Each turn
+ * steps back OVERLAP rows and checks that the oldest release it last read is still where it was (or that the page is all
+ * newer than it): a page that moved up because BTN deleted releases meanwhile is read again a page earlier rather than
+ * leaving the rows that moved past it unread.
+ *
+ * `floor`: stop between pages once the hour's budget is down to this (the crawl's and a search's reserve; 0 for a show
+ * page). Answers `complete: false` while the show is still part read.
  */
-export async function syncSeries(seriesId: number, force = false): Promise<{ complete: boolean } | undefined> {
+export function syncSeries(seriesId: number, force = false, opts: { floor?: number } = {}): Promise<{ complete: boolean } | undefined> {
+  // One read of a show at a time: a show page, a search's queue and the crawler asking at once would read the same pages twice.
+  const on = syncing.get(seriesId)
+  if (on) return on
+  const p = readSeries(seriesId, force, opts).finally(() => syncing.delete(seriesId))
+  syncing.set(seriesId, p)
+  return p
+}
+const syncing = new Map<number, Promise<{ complete: boolean } | undefined>>()
+
+async function readSeries(seriesId: number, force: boolean, { floor = 0 }: { floor?: number }): Promise<{ complete: boolean } | undefined> {
   const row = db.prepare('SELECT series, tvdb_id FROM releases WHERE series_id = ? ORDER BY tvdb_id IS NULL, time DESC LIMIT 1').get(seriesId) as { series: string; tvdb_id: number | null } | undefined
   if (!row) return
   const last = db.prepare('SELECT synced_at FROM series_sync WHERE series_id = ?').get(seriesId) as { synced_at: number } | undefined
-  if (!force && last && last.synced_at > now() - 3600) return { complete: true }
-  // A show too big to read whole is not asked about again on every visit to its page: the crawler retries it.
-  if (!force && (partialAt.get(seriesId) ?? 0) > Date.now() - 12 * 3600_000) return { complete: false }
+  let pass = passOf(seriesId)
+  if (!force && !pass && last && last.synced_at > now() - 3600) return { complete: true }
+  // A show part read is not asked about again on every visit to its page: the crawler carries the read on.
+  if (!force && pass && pass.chunk_at > now() - PASS_GAP_ASKED) return { complete: false }
   const named = (db.prepare('SELECT series FROM releases WHERE series_id = ? ORDER BY time DESC LIMIT 1').get(seriesId) as { series: string }).series
+  const byName = JSON.stringify({ series: like(named) })
+  // A read by name under a name BTN has since changed would match nothing from here on: start again under the new one.
+  if (pass && pass.query !== byName && 'series' in JSON.parse(pass.query)) { db.prepare('DELETE FROM sync_pass WHERE series_id = ?').run(seriesId); pass = undefined }
   const tvdb = row.tvdb_id
-  const byTvdb = tvdb && tvdbFilterWorks !== false ? await readPages({ tvdb }, (t) => Number(t.TvdbID) === tvdb) : null
-  const { complete } = byTvdb ?? (await readPages({ series: like(named) }, () => true))!
-  if (!complete) {
-    partialAt.set(seriesId, Date.now())
-    console.warn(`[catalog] series ${seriesId} (${named}) has more releases than one sync reads; it is not marked as read`)
-    return { complete }
+  if (tvdbFilterWorks === false && tvdbFilterFailedAt < Date.now() - 86400_000) tvdbFilterWorks = undefined
+  let search: Record<string, unknown> = pass ? JSON.parse(pass.query) : tvdb && tvdbFilterWorks !== false ? { tvdb } : { series: like(named) }
+  let start = pass ? Math.max(0, pass.next_row - OVERLAP) : 0
+  let lastId = pass?.last_id ?? null, lastTime = pass?.last_time ?? null
+  // Whether the first page of this turn still has to show that nothing moved past the place the last turn stopped.
+  let verify = !!pass && pass.next_row > 0 && lastId != null
+  let done = false
+  const keep = () => savePass(seriesId, { query: JSON.stringify(search), next_row: start, last_id: lastId, last_time: lastTime, chunk_at: now() })
+  try {
+    for (let page = 0; page < SYNC_PAGES; page++) {
+      if (page > 0 && btnBudgetLeft() <= floor) break
+      const { torrents, total } = await getTorrents(search, 1000, start)
+      storeTorrents(torrents) // paid for either way, and every row is a real release
+      if (start === 0 && 'tvdb' in search && !pass) {
+        // The fast path, checked: a filter BTN does not know is ignored and the newest uploads of every show come back.
+        const honoured = torrents.length > 0 && torrents.every((t) => Number(t.TvdbID) === tvdb)
+        if (!honoured) {
+          if (torrents.length) { tvdbFilterWorks = false; tvdbFilterFailedAt = Date.now() }
+          search = { series: like(named) }; lastId = lastTime = null
+          continue // this page is spent; the next one asks by name from the start
+        }
+        tvdbFilterWorks = true
+      }
+      if (verify) {
+        const o = oldest(torrents)
+        const held = torrents.some((t) => Number(t.TorrentID) === lastId) || (o != null && lastTime != null && o.time >= lastTime)
+        if (!held && start > 0) {
+          // Rows moved up past where this turn started (BTN deleted some): a page earlier, and check again there.
+          start = Math.max(0, start - (1000 - OVERLAP))
+          continue
+        }
+        verify = false
+      }
+      const o = oldest(torrents)
+      if (o) { lastId = o.id; lastTime = o.time }
+      start += torrents.length
+      if (torrents.length < 1000 || start >= total) { done = true; break }
+    }
+  } catch (e) {
+    if (start > 0 || pass) keep() // what was read stays read; the next turn goes on from here
+    throw e
   }
-  partialAt.delete(seriesId)
+  if (!done) {
+    keep()
+    console.warn(`[catalog] series ${seriesId} (${named}) is being read in turns: ${start} rows so far; it is listed once all are read`)
+    return { complete: false }
+  }
+  db.prepare('DELETE FROM sync_pass WHERE series_id = ?').run(seriesId)
   db.prepare('INSERT OR REPLACE INTO series_sync VALUES (?,?)').run(seriesId, now())
   catalogChanged([seriesId])
-  return { complete }
+  return { complete: true }
 }
+
+/** API calls the background reads leave free for show pages (and BTN searches): neither the crawl nor a search's syncs dip into it. */
+export const RESERVE = 30
+let crawling = false
+/** Shows the crawler leaves alone until the time given (ms): one whose read just failed. */
+const crawlWaitUntil = new Map<number, number>()
 
 /**
- * Read every page BTN has for `search`, storing every row. `fits` is what each row has to be for BTN to have honoured the
- * filter: a filter BTN does not know is ignored and the newest uploads of every show come back instead, so a first page
- * holding anything else answers null for the caller to ask another way (BTN is then not asked by TVDB id again).
+ * Shows a search turned up that have not been read yet, best match first, with what to do once each is read (its
+ * language and season lengths). Read in the background, one at a time, ahead of the crawl's own picks and only while
+ * the hour's budget is above the reserve: a search used to wait on up to five syncs of up to six calls each, which on
+ * a remote typing a name letter by letter was the whole hour's budget, and the matches past the fifth waited for the crawl.
  */
-async function readPages(search: Record<string, unknown>, fits: (t: BtnTorrent) => boolean): Promise<{ complete: boolean } | null> {
-  for (let page = 0; page < SYNC_PAGES; page++) {
-    const { torrents, total } = await getTorrents(search, 1000, page * 1000)
-    storeTorrents(torrents) // paid for either way, and every row is a real release
-    if (page === 0 && torrents.some((t) => !fits(t))) { tvdbFilterWorks = search.tvdb !== undefined ? false : tvdbFilterWorks; return null }
-    if (page === 0 && !torrents.length && search.tvdb !== undefined) return null // nothing under that id: ask by name
-    if ((page + 1) * 1000 >= total || torrents.length < 1000) return { complete: true }
-  }
-  return { complete: false }
-}
+const wanted = new Map<number, ((id: number) => Promise<unknown>) | undefined>()
+const WANTED_MAX = 500
+let draining = false
 
-/** API calls the background crawl leaves free for searches and show pages. */
-const RESERVE = 30
-let crawling = false
-/** Shows the crawler leaves alone until the time given (ms): one that just failed, or one too big to read whole. */
-const crawlWaitUntil = new Map<number, number>()
+/** Queue shows to be read in the background (see `wanted`); answers at once. */
+export function queueSync(ids: number[], after?: (id: number) => Promise<unknown>) {
+  for (const id of ids) if (Number.isInteger(id) && id > 0 && !wanted.has(id)) wanted.set(id, after)
+  while (wanted.size > WANTED_MAX) wanted.delete(wanted.keys().next().value!)
+  void drain()
+}
+/** How many shows a search queued are still to be read. */
+export const queuedSyncs = () => wanted.size
+
+async function drain() {
+  if (draining) return
+  draining = true
+  try { while (wanted.size && (await crawlOnce(true))) { /* one show per turn, until the queue is empty or the budget is at the reserve */ } } finally { draining = false }
+}
 
 /**
  * The shows that are refreshed often: the ones listed, in someone's My List, or that someone has played. Everything else
@@ -178,14 +264,30 @@ function keptShows(): Set<number> {
   return ids
 }
 
-/** Read the next show we have not fully fetched yet (newest first), or refresh the stalest one. Never dips into the reserve. */
-export async function crawlOnce(): Promise<boolean> {
+/**
+ * Read one show in the background: one a search queued, else the next turn of a show part read, else the next show not
+ * read yet (newest first), else the stalest one due a refresh. Never dips into the reserve. False when there was nothing
+ * to do or no budget for it. `queuedOnly`: only a show a search queued (the queue's own drain; the crawl keeps its pace).
+ */
+export async function crawlOnce(queuedOnly = false): Promise<boolean> {
   if (crawling || btnBudgetLeft() <= RESERVE) return false
   crawling = true
   try {
-    const skip = (id: number) => (crawlWaitUntil.get(id) ?? 0) > Date.now()
-    let next = (db.prepare(`SELECT r.series_id AS id FROM releases r LEFT JOIN series_sync s ON s.series_id = r.series_id
-        WHERE s.series_id IS NULL GROUP BY r.series_id ORDER BY MAX(r.time) DESC LIMIT 25`).all() as { id: number }[]).find((r) => !skip(r.id))
+    const waiting = new Set((db.prepare('SELECT series_id AS id FROM sync_pass WHERE chunk_at > ?').all(now() - PASS_GAP_CRAWL) as { id: number }[]).map((r) => r.id))
+    const skip = (id: number) => (crawlWaitUntil.get(id) ?? 0) > Date.now() || waiting.has(id)
+    let next: { id: number } | undefined
+    let after: ((id: number) => Promise<unknown>) | undefined
+    let queued = false
+    for (const [id, fn] of wanted) {
+      if (skip(id)) continue
+      wanted.delete(id)
+      next = { id }; after = fn; queued = true
+      break
+    }
+    if (!next && queuedOnly) return false
+    next ??= (db.prepare('SELECT series_id AS id FROM sync_pass ORDER BY chunk_at').all() as { id: number }[]).find((r) => !skip(r.id))
+    next ??= (db.prepare(`SELECT r.series_id AS id FROM releases r LEFT JOIN series_sync s ON s.series_id = r.series_id
+        WHERE s.series_id IS NULL AND r.series_id IS NOT NULL GROUP BY r.series_id ORDER BY MAX(r.time) DESC LIMIT 25`).all() as { id: number }[]).find((r) => !skip(r.id))
     if (!next) {
       const stale = db.prepare(`SELECT series_id AS id, synced_at AS at FROM series_sync WHERE synced_at < ? ORDER BY synced_at`).all(now() - 12 * 3600) as { id: number; at: number }[]
       if (stale.length) {
@@ -195,10 +297,13 @@ export async function crawlOnce(): Promise<boolean> {
     }
     if (!next) return false
     const id = next.id
-    try {
-      const r = await syncSeries(id, true)
-      if (r && !r.complete) crawlWaitUntil.set(id, Date.now() + 12 * 3600_000)
-    } catch (e: any) { crawlWaitUntil.set(id, Date.now() + 30 * 60_000); throw e }
+    // A queued show read within the hour needs nothing asked (not forced); the crawl's own picks are due by its rules.
+    try { await syncSeries(id, !queued, { floor: RESERVE }) } catch (e: any) {
+      // Turned away for the budget, a queued show goes back in the queue; any other failure waits half an hour.
+      if (e instanceof RateLimitError) { if (queued) wanted.set(id, after) } else crawlWaitUntil.set(id, Date.now() + 30 * 60_000)
+      throw e
+    }
+    if (after) void after(id).catch(() => {})
     return true
   } catch (e: any) {
     if (!(e instanceof RateLimitError)) console.warn(`[crawl] ${e.message}`)

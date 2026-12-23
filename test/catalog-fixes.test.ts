@@ -233,18 +233,63 @@ test('an artwork lookup during an outage keeps the addresses it had (B52), and f
     assert.ok(await getArt(150, 'poster'))
     const row = () => db.prepare('SELECT poster, banner, fetched_at, retry_at FROM art_fallback WHERE series_id = 150').get() as any
     assert.match(row().poster, /\/p\.jpg$/)
+    // When each kind was looked up, moved back in time.
+    const age = (s: number) => {
+      const k = JSON.parse((db.prepare('SELECT kinds FROM art_fallback WHERE series_id = 150').get() as any).kinds)
+      for (const x of Object.values(k) as any[]) x.at = now() - s
+      db.prepare('UPDATE art_fallback SET kinds = ? WHERE series_id = 150').run(JSON.stringify(k))
+    }
     // Two days on, the poster is still fresh: found art is not looked up again daily.
-    db.prepare('UPDATE art_fallback SET fetched_at = ? WHERE series_id = 150').run(now() - 2 * 86400)
+    age(2 * 86400)
     const before = asked.length
     await getArt(150, 'poster')
     assert.ok(!asked.slice(before).some((a) => a.startsWith('/tmdb/')), 'no lookup for a poster that was found')
     // A month on, during an outage: the lookup fails, and the record stays as it was.
-    db.prepare('UPDATE art_fallback SET fetched_at = ? WHERE series_id = 150').run(now() - 40 * 86400)
+    age(40 * 86400)
     down = true
     await getArt(150, 'poster')
     assert.match(row().poster, /\/p\.jpg$/, 'the poster address survived the outage')
     assert.ok(row().retry_at > now(), 'and it is tried again soon')
   } finally { config.tmdb.apiKey = '' }
+})
+
+test('an artwork lookup asks only the sources that can supply the kind asked for (I22)', async () => {
+  addRelease(155, { tvdb: 1550 })
+  config.tmdb.apiKey = 'k'
+  const fanart = { key: config.art.fanartKey, url: config.art.fanartUrl }
+  Object.assign(config.art, { fanartKey: 'f', fanartUrl: `${base}/fanart` })
+  try {
+    route = (u, res) => {
+      if (u.pathname === '/tmdb/find/1550') return json(res, { tv_results: [{ id: 55, poster_path: '/p55.jpg', backdrop_path: '/b55.jpg' }] })
+      if (u.pathname === '/tmdb/tv/55/images') return json(res, { logos: [{ file_path: '/l55.png', iso_639_1: 'en' }], backdrops: [{ file_path: '/c55.jpg', iso_639_1: null, width: 1920 }] })
+      if (u.pathname.startsWith('/img/')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(JPEG) }
+      json(res, {}, 404)
+    }
+    const since = (n: number) => asked.slice(n).filter((a) => !a.startsWith('/img/'))
+    let n = asked.length
+    await getArt(155, 'poster')
+    assert.deepEqual(since(n), ['/tmdb/find/1550?external_source=tvdb_id&api_key=k'], 'a poster: TMDB\'s show alone (it had one), not its images, fanart.tv or TVmaze')
+    // The backdrop came with it: a banner asks nothing more.
+    n = asked.length
+    await getArt(155, 'banner')
+    assert.deepEqual(since(n), [], 'the banner was settled by the same answer')
+    // A logo: TMDB's images and fanart.tv; not TVmaze, which has none.
+    n = asked.length
+    await getArt(155, 'logo')
+    const logoAsked = since(n)
+    assert.ok(logoAsked.some((a) => a.startsWith('/tmdb/tv/55/images')) && logoAsked.some((a) => a.startsWith('/fanart/tv/1550')), logoAsked.join(' '))
+    assert.ok(!asked.slice(0, n).some((a) => a.startsWith('/fanart/')), 'fanart.tv was not asked for the poster or banner')
+    assert.ok(!logoAsked.some((a) => a.startsWith('/tvmaze/')), 'TVmaze is not asked for a logo')
+    // The clean backdrops came with the logo's image list... but only one, so TVmaze's pictures are still to be asked.
+    n = asked.length
+    await getArt(155, 'clean')
+    const cleanAsked = since(n)
+    assert.ok(cleanAsked.some((a) => a.startsWith('/tvmaze/')), 'fewer than two clean backdrops: TVmaze is asked for more')
+    const row = db.prepare('SELECT poster, banner, logos, clean, kinds FROM art_fallback WHERE series_id = 155').get() as any
+    assert.match(row.poster, /p55\.jpg$/); assert.match(row.banner, /b55\.jpg$/)
+    assert.match(JSON.parse(row.logos)[0], /l55\.png$/)
+    assert.deepEqual(Object.keys(JSON.parse(row.kinds)).sort(), ['banner', 'clean', 'logo', 'poster'])
+  } finally { config.tmdb.apiKey = ''; Object.assign(config.art, { fanartKey: fanart.key, fanartUrl: fanart.url }) }
 })
 
 test('cached artwork nothing has asked for in 60 days is removed, with its cut copies and strays (I21)', () => {
