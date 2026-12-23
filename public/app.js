@@ -370,8 +370,16 @@ function renderTop() {
       if (quick && mine === liveN) show(quick, v)
     }, 120)
     if (v.length >= 3) fullT = setTimeout(async () => {
-      const full = await homeView(v, false, stop).catch(() => null)
+      let full = await homeView(v, false, stop).catch(() => null)
       if (full && mine === liveN) show(full, v)
+      // The server answers from what it has and reads the shows it has not seen yet in the background (`checking`): ask what
+      // it has again every few seconds until those are in, as long as nobody has typed since.
+      for (let i = 0; full?.checking > 0 && i < SEARCH_RECHECKS && mine === liveN; i++) {
+        await new Promise((r) => { fullT = setTimeout(r, SEARCH_RECHECK_MS) })
+        if (mine !== liveN) return
+        full = await homeView(v, true, stop).catch(() => null)
+        if (full && mine === liveN) show(full, v)
+      }
     }, 650)
   }
   sf.onsubmit = (e) => { e.preventDefault(); const t = q.value.trim(); go(t ? '#/?q=' + encodeURIComponent(t) : '#/'); q.blur(); if (isTv) setTimeout(() => $('#app .tile')?.focus({ preventScroll: true }), 500) }
@@ -1126,7 +1134,7 @@ async function homeView(q, local = false, signal) {
         api('/api/series/' + hs.id).then((d) => { mine.d = d; if (heroKept === mine) fillHero(d) }).catch(() => { $('#hov')?.classList.remove('wait') })
       }
     }
-  }, { key })
+  }, { key, checking: q ? list.checking ?? 0 : 0 })
 }
 /** The last Discover answer, as its text and as read, for the profile that asked (see homeView). */
 let discKept = null
@@ -1145,7 +1153,8 @@ let heroKept = null
 const HERO_DETAIL = 'detail'
 function heroDetailOf(hero) {
   const d = hero?.[HERO_DETAIL]
-  if (!d || typeof d !== 'object') return null
+  // `filling`: the server has not looked the show's details up yet, so the block has no summary; the show's own answer does.
+  if (!d || typeof d !== 'object' || d.filling) return null
   const e = d.episode && typeof d.episode === 'object' ? d.episode : null
   const ep = e && e.label != null ? { season: e.season ?? null, episode: e.episode ?? null, label: String(e.label) } : null
   const resume = typeof d.resume === 'boolean' ? d.resume : /^resume\b/i.test(String(d.label ?? ''))
@@ -3040,7 +3049,17 @@ function searchTvView() {
       // letter is a few presses apart, so that pause is a long one, and BTN is asked only from the third letter: before
       // this nearly every prefix was a BTN search of its own.
       t1 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1', null, 'GET', 0, stop).catch(() => null); if (r && mine === n) paint(r.series, q) }, 150)
-      if (q.length >= 3) t2 = setTimeout(async () => { const r = await api('/api/series?q=' + encodeURIComponent(q), null, 'GET', 0, stop).catch(() => null); if (r && mine === n) paint(r.series, q) }, TV_BTN_PAUSE_MS)
+      if (q.length >= 3) t2 = setTimeout(async () => {
+        let r = await api('/api/series?q=' + encodeURIComponent(q), null, 'GET', 0, stop).catch(() => null)
+        if (r && mine === n) paint(r.series, q)
+        // Shows BTN named that the server is still reading (`checking`): asked again until they are in, or more is typed.
+        for (let i = 0; r?.checking > 0 && i < SEARCH_RECHECKS && mine === n; i++) {
+          await new Promise((res) => { t2 = setTimeout(res, SEARCH_RECHECK_MS) })
+          if (mine !== n) return
+          r = await api('/api/series?q=' + encodeURIComponent(q) + '&local=1', null, 'GET', 0, stop).catch(() => null)
+          if (r && mine === n) paint(r.series, q)
+        }
+      }, TV_BTN_PAUSE_MS)
     }
     const set = (x) => { v = x.slice(0, 40); run() }
     app.querySelectorAll('.key').forEach((b) => b.onclick = () => {
@@ -3068,6 +3087,8 @@ let tvRecent = null
 const TV_RECENT_MS = 5 * 60_000
 /** How long the TV search waits after the last letter before asking BTN (letters on a remote are seconds apart). */
 const TV_BTN_PAUSE_MS = 1800
+/** A search the server is still filling in (`checking`) is asked again this often, this many times at most. */
+const SEARCH_RECHECK_MS = 2500, SEARCH_RECHECKS = 8
 
 async function settingsView(section = 'torrents') {
   const [downloads, health, reports, family, conns] = await Promise.all([
