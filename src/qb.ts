@@ -10,6 +10,19 @@ export interface QbFile { index: number; name: string; size: number; progress: n
 let cookie = ''
 
 /**
+ * qBittorrent 4 starts and stops a torrent with /resume and /pause, 5 with /start and /stop; the other pair answers 404.
+ * Which one this engine took last is remembered, so each call is one request instead of a 404 and a second try.
+ */
+const verbs = { start: ['resume', 'start'], stop: ['stop', 'pause'] }
+async function either(kind: keyof typeof verbs, hash: string) {
+  const [a, b] = verbs[kind]
+  try { await post(`/api/v2/torrents/${a}`, { hashes: hash }) } catch {
+    await post(`/api/v2/torrents/${b}`, { hashes: hash })
+    verbs[kind] = [b, a] // the other one worked: ask for it first from now on
+  }
+}
+
+/**
  * fetch() itself, with a failure to reach the engine said in words. Node's own text ("fetch failed", "The operation was
  * aborted due to timeout") reached the player's error screen as it was, which told a viewer nothing.
  */
@@ -117,6 +130,12 @@ export const qb = {
   async infoAll(): Promise<QbTorrent[]> { return json('/api/v2/torrents/info?tag=flix') },
   /** Every torrent in the engine, whoever added it. */
   async listAll(): Promise<QbTorrent[]> { return json('/api/v2/torrents/info') },
+  /** Just these torrents, in one request: for a page that needs a handful, not every torrent in the engine. */
+  async infoMany(hashes: string[]): Promise<QbTorrent[]> {
+    const out: QbTorrent[] = []
+    for (let i = 0; i < hashes.length; i += 100) out.push(...await json<QbTorrent[]>(`/api/v2/torrents/info?hashes=${hashes.slice(i, i + 100).join('|')}`)) // a short address however long the page
+    return out
+  },
   async addTags(hash: string, tags: string) { await post('/api/v2/torrents/addTags', { hashes: hash, tags }) },
   async setLocation(hash: string, location: string) { await post('/api/v2/torrents/setLocation', { hashes: hash, location }) },
   /**
@@ -153,8 +172,8 @@ export const qb = {
   },
   /** Ask the trackers for peers again right away instead of waiting out the announce interval. */
   async reannounce(hash: string) { await post('/api/v2/torrents/reannounce', { hashes: hash }).catch(() => {}) },
-  async resume(hash: string) { await post('/api/v2/torrents/resume', { hashes: hash }).catch(() => post('/api/v2/torrents/start', { hashes: hash })) },
+  async resume(hash: string) { await either('start', hash) },
   /** Stop the torrent (and so its seeding) without removing it. qBittorrent 4 calls it pause, 5 calls it stop. */
-  async pause(hash: string) { await post('/api/v2/torrents/stop', { hashes: hash }).catch(() => post('/api/v2/torrents/pause', { hashes: hash })) },
+  async pause(hash: string) { await either('stop', hash) },
   async remove(hash: string, deleteFiles: boolean) { await post('/api/v2/torrents/delete', { hashes: hash, deleteFiles: String(deleteFiles) }) },
 }

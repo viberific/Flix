@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- YouTube plays an embedded trailer only when it is told which site it is on (error 153 otherwise): send our origin, never the full address. -->
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- A television reports its viewport in density-independent pixels, which says nothing about its real size: a 1080p
      set reports about 960x540 and a 4K one about 1920x1080, so the app's own breakpoints pick the phone layout and
      stretch it across a 65-inch panel, making every control an enormous slab. Laying the page out at a fixed 1280 CSS
@@ -36,14 +36,26 @@
 <div id="ambient" aria-hidden="true"><i></i><i></i><i></i></div>
 <header id="top"></header>
 <main id="app"><div class="boot" id="boot"><div class="boot-mark"></div></div></main>
-<script type="module" src="/app.js"></script>
 <script>
-// If the app script never starts (old browser, blocked or broken download), say so instead of showing a blank page.
-setTimeout(function () {
-  if (window.__flixBooted) return
-  var b = document.getElementById('boot')
-  if (b) b.innerHTML = '<div class="boot-mark"></div><p>Flix didn\u2019t start.</p><p class="dim">Check that the Flix server is running, then reload. If it keeps happening, try another browser.</p><button class="btn primary" onclick="location.reload()">Reload</button>'
-}, 10000)
+// If the app never starts (an old browser, a blocked or broken download, a script that fails), say so instead of showing a
+// blank page. Only on a real failure: a flat ten seconds told a television on a cold box or slow Wi-Fi that Flix "didn't
+// start" while it was still loading, and Reload started the slow load over. The long wait is for a load that simply never
+// finishes, and the app replaces this message if it does start after all.
+(function () {
+  function fail() {
+    if (window.__flixBooted) return
+    var b = document.getElementById('boot')
+    if (b && !b.querySelector('button')) b.innerHTML = '<div class="boot-mark"></div><p>Flix didn\u2019t start.</p><p class="dim">Check that the Flix server is running, then reload. If it keeps happening, try another browser.</p><button class="btn primary" onclick="location.reload()">Reload</button>'
+  }
+  window.__flixFail = fail
+  // A browser with no module scripts never runs the app at all, and nothing else would say so.
+  if (!('noModule' in HTMLScriptElement.prototype)) return fail()
+  // A script error before the app has started (one of its modules failing as it loads): it is not going to.
+  addEventListener('error', function (e) { if (!window.__flixBooted && !(e.target && e.target !== window)) fail() })
+  setTimeout(fail, 45000)
+})()
 </script>
+<!-- onerror: the app's script, or a module it imports, could not be fetched. -->
+<script type="module" src="/app.js" onerror="window.__flixFail && window.__flixFail()"></script>
 </body>
 </html>

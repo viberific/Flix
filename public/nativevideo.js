@@ -15,17 +15,68 @@
  * and the player's ordinary error path asks /info again, which this time answers with the converted playlist.
  */
 
+/* The app's bridges as message ports: the same code as android/app/src/main/assets/flix-bridge.js (a test holds the two
+   equal). The app injects it itself where its WebView can; this runs it for one that cannot, and leaves alone a bridge
+   that is already there (an object from an older app, or the app's own injection). */
+/* bridge-shim */
+;(function (w) {
+  // The Android app's bridges, where its WebView hands them only to the main frame of the Flix server
+  // (WebViewCompat.addWebMessageListener, see android/.../PageBridge.java): there the app gives the page a message port
+  // per bridge (__FlixNativePort, ...) instead of an object, and this turns each port back into the object the page
+  // calls (window.FlixNative.load(...), ...). The app injects it before the page's own scripts, and nativevideo.js runs
+  // the same code again for an app that cannot inject it; either way a bridge that is already there is left alone. Only
+  // caps() answers: the app sends its answer once, and caps() is null until it has come.
+  var api = { FlixNative: ['load', 'play', 'pause', 'seek', 'stop'], FlixMedia: ['ready', 'state', 'end'], FlixCar: ['immersive'] }
+  Object.keys(api).forEach(function (name) {
+    var port = w['__' + name + 'Port']
+    if (!port || w[name]) return
+    var send = function (m, a) { try { port.postMessage(JSON.stringify({ m: m, a: a })) } catch (e) { /* the app is going */ } }
+    var o = {}
+    api[name].forEach(function (m) { o[m] = function () { send(m, Array.prototype.slice.call(arguments)) } })
+    if (name === 'FlixNative') {
+      var waiting = []
+      o.caps = function () { return typeof w.__flixCaps === 'string' ? w.__flixCaps : null }
+      o.whenCaps = function (f) { if (o.caps() !== null) f(); else waiting.push(f) }
+      port.addEventListener('message', function (e) {
+        var r
+        try { r = JSON.parse(e.data) } catch (x) { return }
+        if (!r || r.m !== 'caps' || typeof r.r !== 'string') return
+        w.__flixCaps = r.r
+        waiting.splice(0).forEach(function (f) { try { f() } catch (x) { /* one waiter must not stop the rest */ } })
+      })
+      if (o.caps() === null) send('caps', [])
+    }
+    w[name] = o
+  })
+})(window)
+/* end-bridge-shim */
+
 const bridge = () => (typeof window !== 'undefined' && window.FlixNative) || null
 let broken = false
 let codecs = null
 
-/** The sound codecs this device's own player takes as they are, for /info's `cv`. Empty in a browser and after a failure. */
+/**
+ * The sound codecs this device's own player takes as they are, for /info's `cv`. Empty in a browser and after a failure.
+ * Through a message port the app answers a moment after the page starts (caps() is null until then): that is not taken as
+ * "none", so a later call asks again. nativeReady() waits for the answer.
+ */
 export function nativeAudio() {
   if (broken) return []
   if (codecs) return codecs
   const b = bridge()
-  try { codecs = b ? (JSON.parse(b.caps()).audio || []).filter((c) => typeof c === 'string') : [] } catch { codecs = [] }
+  if (!b) return (codecs = [])
+  let raw
+  try { raw = b.caps() } catch { return (codecs = []) }
+  if (raw == null) return []
+  try { codecs = (JSON.parse(raw).audio || []).filter((c) => typeof c === 'string') } catch { codecs = [] }
   return codecs
+}
+
+/** Resolves once the app has said which codecs it plays: at once in a browser or with the older bridge, else within 2 s. */
+export function nativeReady() {
+  const b = bridge()
+  if (broken || codecs || !b?.whenCaps) return Promise.resolve()
+  return new Promise((done) => { const t = setTimeout(done, 2000); b.whenCaps(() => { clearTimeout(t); done() }) })
 }
 
 /** Whether a play the box marked `native` can go to the device's player now. */
@@ -33,6 +84,23 @@ export const nativeOk = () => nativeAudio().length > 0
 
 let current = null
 window.__flixNative = (snap) => { try { current?.onSnap(snap) } catch { /* a bad message must not take the page down */ } }
+
+/* vtt-text */
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' }
+/**
+ * A cue's text as it reads: its tags (<i>, <c.yellow>, <00:01.000>) taken out and its character references turned back
+ * into the characters. ffmpeg writes "&" as "&amp;" and "<" as "&lt;" in WebVTT, and those used to reach the screen as
+ * written -- then escaped once more by the painter, so "Tom & Jerry" read "Tom &amp; Jerry".
+ */
+export function vttText(raw) {
+  return String(raw ?? '').replace(/<[^>]*>/g, '').replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
+      return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m
+    }
+    return ENTITY[e.toLowerCase()] ?? m
+  }).trim()
+}
 
 /** WebVTT as [{ start, end, text }], seconds. Only what the player shows: the timing line and the text under it. */
 export function parseVtt(text) {
@@ -45,9 +113,16 @@ export function parseVtt(text) {
     const [a, b] = lines[i].split('-->')
     const start = t(a), end = t(b.trim().split(/\s+/)[0])
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue
-    out.push({ start, end, text: lines.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').trim() })
+    out.push({ start, end, text: vttText(lines.slice(i + 1).join('\n')) })
   }
   return out
+}
+/* end-vtt-text */
+
+/** A browser cue's text as it reads (see vttText): the browser's own reading where it offers one. */
+export function cueText(c) {
+  try { const f = c.getCueAsHTML?.(); if (f) return (f.textContent ?? '').trim() } catch { /* not a VTTCue */ }
+  return vttText(c?.text)
 }
 
 /**
@@ -121,25 +196,48 @@ export function makeNative(el) {
   val('removeAttribute', (n) => { if (n === 'src') { s.src = ''; reset(); b.stop(); document.documentElement.classList.remove('native-video') } else rmAttr.call(el, n) })
   el.classList.add('n-native')
 
-  // Subtitles: the player's own <track> elements, read here and drawn in a layer over the picture.
+  // Subtitles: the player's own <track> elements, read here and drawn in a layer over the picture. The browser loads a
+  // track itself as soon as it is switched on, so its cues are taken from there rather than fetched a second time; only a
+  // track the browser could not load, or has not loaded five seconds after it was switched on, is fetched here.
   const layer = document.createElement('div')
   layer.className = 'n-cues'
   el.parentElement?.appendChild(layer)
+  const fetchCues = (t) => {
+    if (t.__fetched || !t.src) return
+    t.__fetched = true
+    fetch(t.src, { cache: 'no-store' }).then((r) => r.text()).then((x) => { if (!t.__cues?.length) { t.__cues = parseVtt(x); paintCues() } }).catch(() => {})
+  }
   const read = (t) => {
-    if (t.__cues || !t.src) return
-    t.__cues = []
-    fetch(t.src, { cache: 'no-store' }).then((r) => r.text()).then((x) => { t.__cues = parseVtt(x); paintCues() }).catch(() => {})
+    if (t.__wired || !t.src) return
+    t.__wired = true
+    const take = () => {
+      const list = t.track?.cues
+      if (!list) return
+      t.__cues = [...list].map((c) => ({ start: c.startTime, end: c.endTime, text: cueText(c) }))
+      paintCues()
+    }
+    t.addEventListener('load', take)
+    t.addEventListener('error', () => fetchCues(t))
+    if (t.readyState === 2) take() // HTMLTrackElement.LOADED: it came in before this looked
   }
   let painted = ''
   const paintCues = () => {
     const now = clock()
     const lines = []
     for (const t of el.querySelectorAll('track')) {
-      if (t.track?.mode !== 'showing' || !t.__cues) continue
+      if (t.track?.mode !== 'showing') continue
+      if (!t.__cues) {
+        t.__shownAt ??= performance.now()
+        if (performance.now() - t.__shownAt > 5000) fetchCues(t)
+        continue
+      }
       for (const c of t.__cues) if (c.start <= now && now < c.end) lines.push(c.text)
     }
-    const html = lines.map((l) => l.split('\n').map((x) => `<span>${x.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch])}</span>`).join('<br>')).join('<br>')
-    if (html !== painted) { painted = html; layer.innerHTML = html }
+    const text = lines.join('\n')
+    if (text === painted) return
+    painted = text
+    // Written as text, never as markup: the cue's characters are shown as they are.
+    layer.replaceChildren(...(text ? text.split('\n') : []).flatMap((x, i) => { const sp = document.createElement('span'); sp.textContent = x; return i ? [document.createElement('br'), sp] : [sp] }))
   }
   const watch = new MutationObserver(() => { for (const t of el.querySelectorAll('track')) read(t) })
   watch.observe(el, { childList: true })

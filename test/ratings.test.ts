@@ -63,7 +63,8 @@ function addSeries(seriesId: number, title: string, imdb: string | null = null, 
 }
 const meta = (id: number) => db.prepare('SELECT rating, source, imdb_score FROM series_meta WHERE series_id = ?').get(id) as any
 const DAY = 86_400
-const t0 = now()
+// An hour into today's UTC day: t0 + 3600 must still be the same day, or the cap test fails in the last hour before midnight UTC.
+const t0 = Math.floor(now() / DAY) * DAY + 3600
 
 test('the day\'s lookups are a hard cap: the sweep stops at it and does not ask twice the same day', async () => {
   for (const n of [1, 2, 3]) addSeries(n, `Show ${n}`, `tt100000${n}`)

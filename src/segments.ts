@@ -48,21 +48,30 @@ const TIMEOUT_MS = 4 * 60_000
 /** A stretch of an episode, in seconds. */
 export type Span = { start: number; end: number }
 
-/** The chromaprint values of `dur` seconds of the file's first audio track from `from`, or null when ffmpeg could not. */
-export function printOf(source: string, from: number, dur: number): Promise<Uint32Array | null> {
-  if (!existsSync(source)) return Promise.resolve(null)
+/** What ffmpeg says when the file has no sound track to fingerprint: a real answer, kept, unlike a failure. */
+const NO_SOUND = /matches no streams|does not contain any stream|no audio/i
+
+/**
+ * The chromaprint values of `dur` seconds of the file's first audio track from `from`. null: the file has no usable sound
+ * (no track, or one that comes out empty). undefined: it could not be read this time -- a timeout on a busy box, a file
+ * not there, an ffmpeg that failed -- which says nothing about the file and must not be remembered as "no sound" (B98).
+ */
+export function printOf(source: string, from: number, dur: number): Promise<Uint32Array | null | undefined> {
+  if (!existsSync(source)) return Promise.resolve(undefined)
   const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-threads', '1', '-ss', String(Math.max(0, Math.floor(from))), '-t', String(Math.ceil(dur)),
     '-i', source, '-map', '0:a:0', '-vn', '-ac', '1', '-f', 'chromaprint', '-fp_format', 'raw', '-']
   return new Promise((resolve) => {
-    const proc = spawn(...lowPriority(args), { stdio: ['ignore', 'pipe', 'ignore'] })
+    const proc = spawn(...lowPriority(args), { stdio: ['ignore', 'pipe', 'pipe'] })
     const chunks: Buffer[] = []
+    let said = ''
     let done = false
-    const finish = (v: Uint32Array | null) => { if (done) return; done = true; clearTimeout(timer); try { proc.kill('SIGKILL') } catch { /* gone */ } resolve(v) }
-    const timer = setTimeout(() => finish(null), TIMEOUT_MS)
+    const finish = (v: Uint32Array | null | undefined) => { if (done) return; done = true; clearTimeout(timer); try { proc.kill('SIGKILL') } catch { /* gone */ } resolve(v) }
+    const timer = setTimeout(() => finish(undefined), TIMEOUT_MS)
     proc.stdout!.on('data', (d: Buffer) => chunks.push(d))
-    proc.on('error', () => finish(null))
+    proc.stderr!.on('data', (d: Buffer) => { said = (said + String(d)).slice(-2000) })
+    proc.on('error', () => finish(undefined))
     proc.on('close', (code) => {
-      if (code !== 0) return finish(null)
+      if (code !== 0) return finish(NO_SOUND.test(said) ? null : undefined)
       const buf = Buffer.concat(chunks)
       const out = new Uint32Array(Math.floor(buf.length / 4))
       for (let i = 0; i < out.length; i++) out[i] = buf.readUInt32LE(i * 4)
@@ -151,9 +160,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS segment_marker (
   PRIMARY KEY (torrent_id, file_index)
 )`)
 try { db.exec('ALTER TABLE segment_marker ADD COLUMN algo INTEGER NOT NULL DEFAULT 1') } catch { /* already there */ }
+// Before B98 a print that timed out was kept as "no sound" for good. The first start with this column forgets those rows
+// once, so each such file is fingerprinted again; a file that really has no sound is found to have none again, and kept.
+try { db.exec('ALTER TABLE audio_print ADD COLUMN v2 INTEGER NOT NULL DEFAULT 0'); db.exec('DELETE FROM audio_print WHERE data IS NULL') } catch { /* done already */ }
 
-/** A file's kept print for one part ('head' or 'tail'), made now if it never was. Null when the file has no usable sound. */
-export async function storedPrint(t: number, f: number, part: 'head' | 'tail', source: string, duration: number): Promise<Uint32Array | null> {
+/** A file's kept print for one part ('head' or 'tail'), made now if it never was. Null when the file has no usable sound,
+    undefined when it could not be read just now: nothing is kept then, and a later pass asks again. */
+export async function storedPrint(t: number, f: number, part: 'head' | 'tail', source: string, duration: number): Promise<Uint32Array | null | undefined> {
   const row = db.prepare('SELECT data, duration FROM audio_print WHERE torrent_id = ? AND file_index = ? AND part = ?').get(t, f, part) as any
   if (row && Math.abs(Number(row.duration) - duration) <= Math.max(3, duration * 0.02)) {
     if (!row.data) return null
@@ -162,6 +175,7 @@ export async function storedPrint(t: number, f: number, part: 'head' | 'tail', s
   }
   const w = part === 'head' ? headWindow(duration) : tailWindow(duration)
   const p = await printOf(source, w.from, w.dur)
+  if (p === undefined) return undefined
   db.prepare('INSERT OR REPLACE INTO audio_print (torrent_id, file_index, part, start, duration, data, made_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(t, f, part, w.from, duration, p ? Buffer.from(p.buffer, p.byteOffset, p.byteLength) : null, now())
   return p
@@ -216,6 +230,11 @@ export async function measureSegments(self: { t: number; f: number; source: stri
   partners: Array<{ t: number; f: number; source: string; duration: number }>): Promise<Segments> {
   const head = await storedPrint(self.t, self.f, 'head', self.source, self.duration)
   const tail = await storedPrint(self.t, self.f, 'tail', self.source, self.duration)
+  // This file could not be read just now: nothing is saved, so the try is not used up and the next pass asks again (B98).
+  if (head === undefined || tail === undefined) {
+    const was = segmentsRow(self.t, self.f)
+    return { intro: was?.intro ?? null, creditsAt: was?.creditsAt ?? null, partners: was?.partners ?? 0, tries: was?.tries ?? 0, duration: self.duration, algo: was?.algo ?? SEG_ALGO }
+  }
   const intros: Span[] = [], credits: number[] = []
   let compared = 0
   for (const p of partners) {

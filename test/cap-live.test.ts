@@ -84,3 +84,19 @@ test('a swap whose /stop never arrived ends on one encoder a few seconds later',
   await new Promise((r) => setTimeout(r, 6_000))
   assert.equal(encoders().length, 1, `cap 1 was exceeded: ${JSON.stringify(tc.hlsSummary())}`)
 })
+
+// B42: the answer of the re-check was thrown away, so a second screen that started below the first stayed niced (and on
+// fewer threads) for the rest of its episode, even once the first screen had stopped.
+test('a conversion started below another play is raised once that play has gone', { skip: !hasFfmpeg }, async () => {
+  fresh(); tc.stopJobsFor(43)
+  const p = await tc.probe(42, 0)
+  await tc.ensureHls(42, 0, p, 0, false, { complete: true, source: src, encode: true, maxHeight: 720 })
+  tc.touchHls(42, 0, 0, false, true, 720) // somebody is watching it
+  await tc.ensureHls(43, 0, p, 0, false, { complete: true, source: src, encode: true, maxHeight: 720 })
+  const second = () => tc.hlsSummary().find((j: any) => j.job.startsWith('43:0:'))!
+  assert.equal(second().low, true, 'over the cap of one while the first is watched: it runs below it')
+  tc.dropHls(42, 0, 0, false, true, 720) // the first screen stops
+  await new Promise((r) => setTimeout(r, 6_500))
+  assert.equal(second().low, false, 'the cap no longer calls for it: full priority')
+  tc.stopJobsFor(43)
+})

@@ -56,6 +56,27 @@ const BRIDGE = `(() => {
   setInterval(() => { if (st && st.pwr && st.st === 3) { st.pos += 0.5; push() } }, 500)
 })()`
 
+/**
+ * The same fake, reached the way the app hands it over where its WebView can (android/.../PageBridge.java): a message port
+ * per bridge that only the server's main frame is given, turned back into window.FlixNative / window.FlixMedia by the
+ * shim in nativevideo.js. Like the app's, the codecs answer comes a moment after the page asks for it.
+ */
+const PORTS = BRIDGE + `;(() => {
+  const impl = window.FlixNative
+  delete window.FlixNative
+  window.__media = []
+  const port = (on) => {
+    const ls = []
+    return {
+      postMessage(s) { on(JSON.parse(s), (r) => setTimeout(() => ls.forEach((f) => f({ data: JSON.stringify(r) })), 400)) },
+      addEventListener(t, f) { if (t === 'message') ls.push(f) },
+      removeEventListener() {},
+    }
+  }
+  window.__FlixNativePort = port((o, reply) => { if (o.m === 'caps') reply({ m: 'caps', r: impl.caps() }); else impl[o.m](...o.a) })
+  window.__FlixMediaPort = port((o) => window.__media.push(o))
+})()`
+
 const WATCH = { torrentId: 9001, fileIndex: 1, seriesName: 'Test Show', episodeTitle: 'Pilot', label: 'S01E01', quality: '1080p', position: 0, next: null }
 const SUB = { n: 0, lang: 'eng', label: 'English', forced: false, default: true, url: '/api/stream/9001/1/subs/0.vtt', sync: 'embedded:0', offset: 0 }
 const NATIVE = { url: '/api/stream/9001/1/raw', tvUrl: '/api/tv/tok/9001/1/raw', mode: 'direct', native: true, duration: 1400, seekable: true,
@@ -109,10 +130,10 @@ before(async () => {
 })
 after(async () => { await browser?.close(); await new Promise<void>((r) => (server ? server.close(() => r()) : r())) })
 
-async function open(fail = false): Promise<Page> {
+async function open(fail = false, bridge = BRIDGE): Promise<Page> {
   const page = await browser!.newPage({ viewport: { width: 1280, height: 720 } })
   await page.addInitScript({ content: MEDIA })
-  await page.addInitScript({ content: BRIDGE + (fail ? ';window.__failNative = true' : '') })
+  await page.addInitScript({ content: bridge + (fail ? ';window.__failNative = true' : '') })
   await page.goto(`${base}/`)
   await page.waitForFunction(() => !!document.getElementById('av'), null, { timeout: 15_000 })
   await page.evaluate(() => { location.hash = '#/play/5/1/Pilot' })
@@ -221,5 +242,27 @@ test('the app going to the background pauses the episode, and nothing the player
     // Back in the app, the viewer's play carries on.
     await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).play())
     await page.waitForFunction(() => !(document.querySelector('#pl video') as HTMLVideoElement).paused, null, { timeout: 5000 })
+  } finally { await page.close() }
+})
+
+test('through message ports (only the server\'s main frame gets them), the page calls the same bridges and waits for the codecs', { skip }, async () => {
+  asked.length = 0
+  const page = await open(false, PORTS)
+  try {
+    await page.waitForFunction(() => (window as any).__calls.some((c: any[]) => c[0] === 'load'), null, { timeout: 15_000 })
+    // The first ask already says the device takes the sound: the player waited for the app's late answer.
+    assert.ok(asked[0].split(',').includes('eac3'), `the box is told the device takes the sound (cv=${asked[0]})`)
+    assert.equal(await page.evaluate(() => typeof (window as any).FlixNative.whenCaps), 'function', 'FlixNative is the shim over the port')
+    const load = (await calls(page)).find((c) => c[0] === 'load')!
+    assert.equal(load[1], `${base}/api/tv/tok/9001/1/raw`)
+    await page.waitForFunction(() => { const v = document.querySelector('#pl video') as HTMLVideoElement; return !v.paused && v.readyState >= 2 && v.currentTime > 0.4 }, null, { timeout: 15_000 })
+    await page.evaluate(() => (document.querySelector('#pl video') as HTMLVideoElement).pause())
+    await page.waitForFunction(() => (window as any).__calls.some((c: any[]) => c[0] === 'pause'), null, { timeout: 5000 })
+    // The media session's half goes through its own port: ready at start, then the state of the episode.
+    await page.waitForFunction(() => (window as any).__media.some((o: any) => o.m === 'state'), null, { timeout: 5000 })
+    const media = await page.evaluate(() => (window as any).__media as { m: string, a: unknown[] }[])
+    assert.ok(media.some((o) => o.m === 'ready'), 'FlixMedia.ready() reached the app')
+    const state = JSON.parse(String(media.find((o) => o.m === 'state')!.a[0]))
+    assert.equal(state.title, 'Test Show')
   } finally { await page.close() }
 })

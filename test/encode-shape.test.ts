@@ -95,3 +95,149 @@ test('a hardware conversion never walks away from the caps without saying so', a
   assert.equal(/hwupload/.test(chainOf(plan.filterArgs)), false)
   assert.equal(plan.codecArgs.includes('-low_power'), false)
 })
+
+// I3: the GPU decodes a source only where the startup probe proved that codec, and never under a software filter.
+test('a source the probe proved is decoded on the GPU, straight into the resize; anything else keeps the CPU decoder', async () => {
+  for (const encoder of ['h264_qsv', 'h264_vaapi'] as const) {
+    resetEncoder()
+    useCapsForTest(encoder, { encoder, lowPower: encoder === 'h264_qsv', gpuScale: true, rated: encoder === 'h264_vaapi', decode: ['h264'] })
+    const gpu = await videoEncode(720, 24, { scale: { w: 1280, h: 720 }, scaleExpr: 'scale=1280:720', codec: 'h264', pixFmt: 'yuv420p' }, 4)
+    assert.equal(gpu.hwDecode, true)
+    assert.ok(gpu.inputArgs.includes('-hwaccel') && gpu.inputArgs.includes('-hwaccel_output_format'), `${encoder}: decoded on the GPU`)
+    assert.match(chainOf(gpu.filterArgs), encoder === 'h264_qsv' ? /^vpp_qsv=w=1280:h=720:format=nv12$/ : /^scale_vaapi=w=1280:h=720:format=nv12$/)
+    assert.equal(/hwupload/.test(chainOf(gpu.filterArgs)), false, 'nothing is uploaded: the frames never left the GPU')
+    const cases: [string, { codec: string; pixFmt: string; filters?: string[] }][] = [
+      ['a codec the probe did not prove', { codec: 'hevc', pixFmt: 'yuv420p' }],
+      ['a 10-bit source', { codec: 'h264', pixFmt: 'yuv420p10le' }],
+      ['a software filter in the chain', { codec: 'h264', pixFmt: 'yuv420p', filters: ['tonemap'] }],
+    ]
+    for (const [why, opts] of cases) {
+      const cpu = await videoEncode(720, 24, { scale: { w: 1280, h: 720 }, scaleExpr: 'scale=1280:720', ...opts }, 4)
+      assert.equal(cpu.inputArgs.includes('-hwaccel'), false, `${encoder}: ${why} is decoded on the CPU`)
+    }
+  }
+  resetEncoder()
+})
+
+test('the decoder probe runs the same chain a conversion builds', async () => {
+  const { decodeProbeArgs } = await import('../src/encode.ts')
+  const args = decodeProbeArgs({ encoder: 'h264_qsv', lowPower: true, gpuScale: true, rated: false }, '/tmp/sample.mkv')
+  assert.deepEqual(args.slice(args.indexOf('-i') - 6, args.indexOf('-i')), ['-hwaccel', 'qsv', '-hwaccel_device', 'qsv', '-hwaccel_output_format', 'qsv'])
+  assert.ok(args.includes('-low_power'), 'the session the encode probe proved')
+})
+
+// B45: the profile is stepped down only on timings that measure the encoder.
+test('a slow run steps the CPU profile down, but not a short run, and never a hardware encode', async () => {
+  const { notePace, encoderStatus } = await import('../src/encode.ts')
+  const { config } = await import('../src/config.ts')
+  config.transcode.profile = 'balanced'
+  resetEncoder()
+  useCapsForTest('h264_qsv', { encoder: 'h264_qsv', lowPower: true, gpuScale: true, rated: false })
+  notePace('segment', 60_000, 40_000, 'h264_qsv') // slower than real time, on the GPU: the bitrate would only drop
+  assert.equal((await encoderStatus()).profile, 'balanced')
+  notePace('segment', 8_000, 4_000, 'libx264') // one piece: mostly ffmpeg starting up
+  assert.equal((await encoderStatus()).profile, 'balanced')
+  notePace('segment', 60_000, 40_000, 'libx264')
+  assert.equal((await encoderStatus()).profile, 'economy', 'a real run that fell behind on the CPU')
+  await (await import('../src/encode.ts')).encoderInfo().then((i) => i.retest()).catch(() => {})
+  resetEncoder()
+})
+
+// B94: one odd file, or a run stopped on purpose, no longer sends every later conversion to the CPU.
+test('a hardware failure on one file sends that file to the CPU, and only several files take the GPU away', async () => {
+  const { hardwareFailedOn, pickEncoder } = await import('../src/encode.ts')
+  resetEncoder()
+  useCapsForTest('h264_qsv', { encoder: 'h264_qsv', lowPower: true, gpuScale: true, rated: false })
+  const cpu = await videoEncode(720, 24, { cpu: true }, 4)
+  assert.equal(cpu.encoder, 'libx264', 'the file that failed is converted on the CPU')
+  hardwareFailedOn('1:0', 'Error while opening encoder for output stream')
+  hardwareFailedOn('2:0', 'Error while opening encoder for output stream')
+  assert.equal(await pickEncoder(), 'h264_qsv', 'two files are two odd files')
+  hardwareFailedOn('3:0', 'Error while opening encoder for output stream')
+  assert.equal(await pickEncoder(), 'libx264', 'three files are the hardware')
+  resetEncoder()
+})
+
+// I3: HDR is tone-mapped on the GPU only where the startup probe proved it, for the source the probe used; anywhere else the
+// CPU chain is exactly what it was.
+const TONEMAP_CPU = 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=2,zscale=t=bt709:m=bt709:r=tv,format=yuv420p'
+const hdr10 = { scale: { w: 1920, h: 1080 }, scaleExpr: 'scale=-2:1080', codec: 'hevc', pixFmt: 'yuv420p10le', toneMap: { kind: 'pq' as const, cpu: TONEMAP_CPU } }
+
+test('an HDR10 source is decoded, resized, tone-mapped and encoded on the GPU where the probe proved it', async () => {
+  for (const encoder of ['h264_qsv', 'h264_vaapi'] as const) {
+    resetEncoder()
+    useCapsForTest(encoder, { encoder, lowPower: encoder === 'h264_qsv', gpuScale: true, rated: encoder === 'h264_vaapi', decode: [], tonemap: true })
+    const gpu = await videoEncode(1080, 24, hdr10, 4)
+    assert.equal(gpu.gpuToneMap, true)
+    assert.equal(gpu.hwDecode, true, 'the tone-map probe decoded the 10-bit HEVC itself, whatever the 8-bit decode probe said')
+    assert.ok(gpu.inputArgs.includes('-hwaccel') && gpu.inputArgs.includes('-hwaccel_output_format'), `${encoder}: decoded on the GPU`)
+    const chain = chainOf(gpu.filterArgs)
+    assert.equal(chain, encoder === 'h264_qsv'
+      ? 'vpp_qsv=w=1920:h=1080:format=nv12:tonemap=1'
+      : 'scale_vaapi=w=1920:h=1080,tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709')
+    assert.doesNotMatch(chain, /zscale|gbrpf32le|hwupload/, 'no float tone-map, and nothing goes back to the CPU')
+    for (const [flag, v] of [['-color_primaries', 'bt709'], ['-color_trc', 'bt709'], ['-colorspace', 'bt709']]) {
+      assert.equal(gpu.codecArgs[gpu.codecArgs.indexOf(flag) + 1], v, `${encoder}: the output is named SDR BT.709`)
+    }
+  }
+  resetEncoder()
+})
+
+test('the tone-map probe runs exactly the chain an HDR conversion builds, on an HDR10 sample made for it', async () => {
+  const { toneMapProbeArgs, hdrSampleArgs } = await import('../src/encode.ts')
+  for (const rung of probePlan()) {
+    const args = toneMapProbeArgs(rung, '/tmp/hdr.mkv')
+    useCapsForTest(rung.encoder, { encoder: rung.encoder, lowPower: rung.lowPower, gpuScale: rung.gpuScale, rated: rung.rated, tonemap: true })
+    const real = await videoEncode(720, 24, { ...hdr10, scale: { w: 320, h: 180 }, scaleExpr: 'scale=320:180' }, 0)
+    // Same input flags, same filter chain, same codec flags: what passed at startup is what a conversion opens.
+    assert.deepEqual(args.slice(4, args.indexOf('-i')), real.inputArgs)
+    assert.deepEqual(args.slice(args.indexOf('-i') + 2, args.indexOf('-i') + 4), real.filterArgs, `${rung.encoder}: the probe's filter chain is the conversion's`)
+    // The codec flags are the same flags; only the rate and quality values (the probe's tiny picture) differ.
+    const flags = (xs: string[]) => xs.filter((x) => x.startsWith('-'))
+    assert.deepEqual(flags(args.slice(args.indexOf('-i') + 4, args.indexOf('-f'))), flags(real.codecArgs), `${rung.encoder}: the probe opens the session the conversion opens`)
+    assert.match(args.join(' '), /tonemap/)
+  }
+  resetEncoder()
+  const sample = hdrSampleArgs('/tmp/s.mkv').join(' ')
+  // HEVC Main 10, BT.2020, PQ, with the mastering display and light level metadata a real HDR10 file carries.
+  for (const want of [/-c:v libx265/, /-pix_fmt yuv420p10le/, /transfer=smpte2084/, /colorprim=bt2020/, /master-display=/, /max-cll=/, /-color_trc smpte2084/]) assert.match(sample, want)
+})
+
+test('without the probe, or for a source the probe did not cover, HDR keeps the CPU chain exactly as before', async () => {
+  // The old call: the CPU tone-map passed as a software filter after the resize. Every case below must build exactly that.
+  const old = async () => videoEncode(1080, 24, { scale: hdr10.scale, scaleExpr: hdr10.scaleExpr, codec: 'hevc', pixFmt: 'yuv420p10le', filters: [TONEMAP_CPU] }, 4)
+  for (const encoder of ['h264_qsv', 'h264_vaapi'] as const) {
+    const caps = { encoder, lowPower: encoder === 'h264_qsv', gpuScale: true, rated: encoder === 'h264_vaapi', decode: ['h264', 'hevc'] }
+    const cases: [string, boolean, object][] = [
+      ['the probe failed', false, {}],
+      ['an HLG source', true, { toneMap: { kind: 'hlg', cpu: TONEMAP_CPU } }],
+      ['an 8-bit source', true, { pixFmt: 'yuv420p' }],
+      ['an AV1 source', true, { codec: 'av1' }],
+      ['another software filter in the chain', true, { filters: ['eq=gamma=1.1'] }],
+    ]
+    for (const [why, tonemap, change] of cases) {
+      resetEncoder()
+      useCapsForTest(encoder, { ...caps, tonemap })
+      const got = await videoEncode(1080, 24, { ...hdr10, ...change }, 4)
+      assert.ok(!got.gpuToneMap && !got.hwDecode, `${encoder}: ${why} stays on the CPU`)
+      assert.equal(got.inputArgs.includes('-hwaccel'), false)
+      assert.match(chainOf(got.filterArgs), /zscale=t=linear/, `${encoder}: ${why} gets the CPU tone-map`)
+      if (!Object.keys(change).length || 'pixFmt' in change || 'codec' in change) {
+        const was = await old()
+        assert.deepEqual(got.filterArgs, was.filterArgs, `${encoder}: ${why}: the same chain as before`)
+        assert.deepEqual(got.codecArgs, was.codecArgs); assert.deepEqual(got.inputArgs, was.inputArgs)
+      }
+    }
+  }
+  // The file that failed on the GPU goes to x264 with the CPU tone-map, as before.
+  resetEncoder()
+  useCapsForTest('h264_qsv', { encoder: 'h264_qsv', lowPower: true, gpuScale: true, rated: false, tonemap: true })
+  const cpu = await videoEncode(1080, 24, { ...hdr10, cpu: true }, 4)
+  assert.equal(cpu.encoder, 'libx264')
+  assert.equal(chainOf(cpu.filterArgs), `scale=-2:1080,${TONEMAP_CPU}`)
+  // No zscale in this ffmpeg and no GPU tone-map: passed through, as before.
+  resetEncoder()
+  useCapsForTest('libx264', null)
+  assert.equal(chainOf((await videoEncode(1080, 24, { ...hdr10, toneMap: { kind: 'pq', cpu: null } }, 4)).filterArgs), 'scale=-2:1080')
+  resetEncoder()
+})

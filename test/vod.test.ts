@@ -162,10 +162,8 @@ test('the opening of the next episode is cut ahead, and no further; the play car
     const seg = await tc.vodSegment(12, 0, `seg${String(k).padStart(5, '0')}.ts`, ac.signal)
     assert.ok(Date.now() - t0 < 200, `piece ${k} was already on disk`)
     const vs = streams(seg!).find(([type]) => type === 'video')!
-    // The first piece of a run begins exactly where the playlist says; the ones after it in the same run are cut one
-    // keyframe interval on (copyPieceLen), so the last of the opening is only held to being inside its own span.
-    if (k === 0) assert.ok(Math.abs(Number(vs[2]) - starts[0]) < 0.06, `piece 0 starts at ${vs[2]}, the playlist says ${starts[0]}`)
-    else assert.ok(Number(vs[2]) >= starts[k] - 0.06 && Number(vs[2]) < starts[k] + lens[k], `piece ${k} starts at ${vs[2]}, inside its own span from ${starts[k]}`)
+    // Every piece of the run begins exactly where the playlist says, the later ones too (see copySeekAt).
+    assert.ok(Math.abs(Number(vs[2]) - starts[k]) < 0.06, `piece ${k} starts at ${vs[2]}, the playlist says ${starts[k]}`)
   }
   // ...and the piece after it is cut on request, as any piece is, and joins on.
   const next = await tc.vodSegment(12, 0, `seg${String(want).padStart(5, '0')}.ts`, ac.signal)

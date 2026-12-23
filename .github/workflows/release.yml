@@ -1,21 +1,32 @@
 name: Release
 
-# Every push to main becomes a release that Umbrel and Google Play can offer:
+# Every push to main that passes its tests becomes a release that Umbrel and Google Play can offer. This runs when the
+# Tests workflow (test.yml) finishes for a push to main, and only if it succeeded, so a merge that breaks a test is
+# never tagged or shipped. It releases exactly the commit that was tested.
 #
 #   1. It gets a version nobody has had before. Umbrel only offers an update when the version string changes, so a
 #      merge that left package.json alone used to be rebuilt under the number already installed and was never
 #      offered (0.3.154 was published twice). When package.json's version is already taken -- a git tag v<version>
 #      or an image of that name on ghcr -- the patch number is bumped here and committed to main.
+#      The Android app has a version of its own (android/version.properties). When something under android/ changed
+#      since the last Android release, it is raised in the same commit: versionCode above the newest released one
+#      (Play refuses a code it has seen, and a sideloaded TV installs only a higher one) and versionName's last number.
+#      A server-only release leaves the app's version alone, so no TV or phone is offered an identical app.
 #   2. That commit is tagged v<version>.
-#   3. The container build (docker.yml: image, then the Umbrel app-store bump) and the Android build (android.yml:
-#      GitHub release APK, then the Google Play upload) are started on that tag, so both build exactly it.
+#   3. The container build (docker.yml: image, then the Umbrel app-store bump) is started on that tag, so it builds
+#      exactly it. The Android build (android.yml: GitHub release APK, then the Google Play upload) is started too, but
+#      only when android/ changed since the last Android release: the app is a shell around the server's web app, so a
+#      server-only merge would otherwise send every TV and phone a full reinstall of an identical app.
 #
 # Runs one at a time, so two quick merges never claim the same version.
 # Pushes made here with GITHUB_TOKEN do not trigger workflows themselves, so the bump commit does not loop.
 
 on:
-  push:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
     branches: [main]
+  # By hand: releases main as it is now, tested or not (Actions -> Release -> Run workflow).
   workflow_dispatch:
 
 concurrency:
@@ -24,19 +35,29 @@ concurrency:
 
 jobs:
   release:
+    # Only a passing run of the tests, for a push to main of this repository itself (not a pull request whose branch
+    # happens to be called main).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write   # the version bump commit and the tag
       actions: write    # starting docker.yml and android.yml
     steps:
+      # The commit the tests passed on, not whatever main is by now: a newer push has its own test run and release.
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event.workflow_run.head_sha || 'main' }}
           fetch-depth: 0
 
       - name: Pick a version nobody has had, and tag it
         id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -62,17 +83,52 @@ jobs:
             npm version patch --no-git-tag-version --allow-same-version >/dev/null
             version="$(node -p "require('./package.json').version")"
           done
+          why=""
           if [ "$version" != "$was" ]; then
             echo "::notice::$was is already published; releasing this merge as $version"
-            git commit -qam "Release $version" -m "package.json said $was, which is already published: Umbrel and Play only offer a version they have not seen."
+            why="package.json said $was, which is already published: Umbrel and Play only offer a version they have not seen."
           fi
+          # The Android app: only android.yml makes GitHub releases, so the newest one is the last Android build that went
+          # out. When nothing under android/ changed since it, the installed apps are already this code: no new APK, no
+          # Play upload, no reinstall on every TV, and the app's version stays. Anything uncertain (no release yet, its
+          # tag not here) builds. A build gets the app's own next version: its versionCode above both the file's and the
+          # newest released one (update.json), so it only ever grows whatever the file said.
+          android=true
+          last="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+          if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null && git diff --quiet "refs/tags/$last" HEAD -- android/; then
+            android=false
+            echo "::notice::android/ has not changed since $last, so no new Android app is built."
+          else
+            released=0
+            if [ -n "$last" ]; then
+              released="$(gh release download "$last" --repo "$GITHUB_REPOSITORY" -p update.json -O - 2>/dev/null \
+                | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("versionCode") or 0))' 2>/dev/null || echo 0)"
+            fi
+            props=android/version.properties
+            code="$(sed -n 's/^versionCode=//p' "$props")"
+            name="$(sed -n 's/^versionName=//p' "$props")"
+            next=$(( (code > released ? code : released) + 1 ))
+            app="${name%.*}.$(( ${name##*.} + 1 ))"
+            sed -i -e "s/^versionCode=.*/versionCode=$next/" -e "s/^versionName=.*/versionName=$app/" "$props"
+            echo "::notice::android/ changed since ${last:-the last release}: the app becomes $app (versionCode $next, the newest released was $released)."
+            why="${why:+$why }The Android app changed, so it is now $app (versionCode $next)."
+          fi
+          if [ -n "$why" ]; then git commit -qam "Release $version" -m "$why"; fi
+          echo "android=$android" >> "$GITHUB_OUTPUT"
           git tag "v$version"
-          # main can only move under this run through another merge, and that merge has its own release run queued
-          # behind this one (they run one at a time), which will release both. So a refused push just steps aside.
+          # main can only move on from the tested commit through another merge, and that merge has its own test run
+          # and release run (they run one at a time), which releases both once its tests pass. So a push refused
+          # because main moved just steps aside. Any other refusal -- branch protection on main, a token without
+          # rights -- is a failure, and says so, instead of quietly skipping every release.
           if ! git push --atomic origin HEAD:refs/heads/main "refs/tags/v$version"; then
-            echo "::notice::main moved while this ran; the release run for the newer push publishes it instead."
-            echo "new=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            git fetch -q origin main
+            if [ "$(git rev-parse FETCH_HEAD)" != "$head" ]; then
+              echo "::notice::main moved on from $head while this ran; the newer commit is released once its own tests pass."
+              echo "new=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::GitHub refused the release push although main is still at $head. If main is protected, let github-actions push to it (or bump the version in the pull request itself), or no merge is ever released."
+            exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "new=true" >> "$GITHUB_OUTPUT"
@@ -82,7 +138,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.v.outputs.version }}
+          ANDROID: ${{ steps.v.outputs.android }}
         run: |
+          set -euo pipefail
           gh workflow run docker.yml --ref "$TAG"
-          gh workflow run android.yml --ref "$TAG"
-          echo "Started the container and Android builds for $TAG."
+          echo "Started the container build for $TAG."
+          # Decided (and the app's version raised) in the step above: only when android/ changed since the last Android release.
+          if [ "$ANDROID" = true ]; then
+            gh workflow run android.yml --ref "$TAG"
+            echo "Started the Android build for $TAG."
+          else
+            echo "No new Android app for $TAG: android/ has not changed since the last Android release."
+          fi

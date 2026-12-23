@@ -1,6 +1,6 @@
 import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
-import { serveShellCompressed, shellFiles } from './shellzip.ts'
+import { serveShellCompressed, shellFiles, SHELL_URLS } from './shellzip.ts'
 import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,10 +8,10 @@ import { cpus, freemem, loadavg, totalmem, uptime } from 'node:os'
 import { config } from './config.ts'
 import { db, now } from './db.ts'
 import { searchScore } from './search.ts'
-import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, setOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, setPrefs, isChild, hasPassword } from './auth.ts'
-import { RATINGS, META_JOIN, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingClause, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
+import { createInvite, createUser, pinOk, setPin, hashPassword, login, logout, newSession, redeemInvite, requireAdmin, requireUser, sessionUser, checkOwnPassword, writeOwnPassword, setSessionCookie, tvToken, userCount, userFor, userForTvToken, renameUser, setAvatar, setPrefs, isChild, hasPassword, checkName, checkAvatar, checkPrefs } from './auth.ts'
+import { RATINGS, canView, canViewSeries, cleanAllowed, getRating, parseAllowed, queueRating, prioritizeRatings, ratingsStatus, refreshRatings, startRatingSweeper } from './ratings.ts'
 import { qb } from './qb.ts'
-import { searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
+import { queueSync, searchBtn, startCrawler, syncLatest, syncSeries } from './catalog.ts'
 import { IpNotAuthorizedError, RateLimitError, btnCall } from './btn/client.ts'
 import { btnKeyStatus, clearQb, omdbKeyStatus, openSubtitlesKeyStatus, qbStatus, setBtnApiKey, setOmdbApiKey, setOpenSubtitlesApiKey, setQb, setPace, setTmdbApiKey, setTranscodeHardware, setTranscodeMode, setTranscodeProfile, setTvmazeUrl, paceStatus, tmdbKeyStatus, transcodeStatus } from './settings.ts'
 import { tvmazeGet, tvmazeStatus } from './tvmaze.ts'
@@ -48,7 +48,7 @@ import { autoFetch, autoNext, fetchNextNow, nextEpisodeNoRoom, NEXT_EPISODE_AT, 
 import { ensureNet, isBrowsableService, isHiddenService, netInfo, startNetworkCrawler } from './networks.ts'
 import { tasteOf, tasteSort } from './taste.ts'
 import { diag, diagAll, diagCounts, diagFiles, diagTail, errInfo, redact } from './diag.ts'
-import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMissingFiles, relocateDownloads, removeDownload, seedStatus, startSweeper, unsettled, whyKept } from './retention.ts'
+import { holdersOf, keepFor, leavingSoonFor, letGoFor, pendingViewers, recheckMissingFiles, relocateDownloads, removalBlocked, removeDownload, seedingDone, startSweeper, unsettled, whyKept } from './retention.ts'
 import { trimPlan, trimPack } from './packtrim.ts'
 import { episodeLabel, groupDeletePlan, groupFinished, seedNote, type GroupRow } from './seeding-groups.ts'
 import { qb as engine } from './qb.ts'
@@ -60,7 +60,12 @@ import { factsFor } from './facts.ts'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** This build's version, from package.json, so every log line from a run can be tied to the code that wrote it. */
 const APP_VERSION = (() => { try { return String(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version) } catch { return 'unknown' } })()
-export const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } })
+/**
+ * A request as Fastify's own log writes it: the same fields as its default, with the address passed through redact(). The
+ * default wrote every address whole, so the internal ffmpeg key (?k=) and a TV's signed token ended up in the Umbrel app log.
+ */
+export const logReq = (req: any) => ({ method: req.method, url: redact(req.url), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort })
+export const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info', serializers: { req: logReq } } })
 
 app.setErrorHandler((err: any, req: any, reply) => {
   const status = err instanceof RateLimitError ? 429 : err instanceof IpNotAuthorizedError ? 403 : err.statusCode ?? 500
@@ -157,7 +162,7 @@ if (config.publicUrl) {
 }
 
 // The app's own files go out brotli/gzip-compressed when the device takes it (see shellzip.ts); anything else, as before.
-serveShellCompressed(app, shellFiles(root))
+serveShellCompressed(app, shellFiles(root), SHELL_URLS)
 await app.register(fastifyStatic, { root: join(root, 'public') })
 await app.register(fastifyStatic, { root: join(root, 'node_modules/hls.js/dist'), prefix: '/vendor/', decorateReply: false })
 
@@ -173,10 +178,17 @@ app.get('/api/me', async (req) => {
 /** A person changing their own account: the name shown, their picture, their password. */
 app.patch('/api/me', { preHandler: requireUser }, async (req, reply) => {
   const me = req.user!
-  const b = req.body as any
+  const b = (req.body ?? {}) as any
   let out = me
-  if (b.newPassword !== undefined) setOwnPassword(me.id, String(b.currentPassword ?? ''), String(b.newPassword))
-  if (b.prefs !== undefined) out = setPrefs(me.id, b.prefs && typeof b.prefs === 'object' ? b.prefs : {})
+  // Every field is checked before anything is written. A new password signs every session out, so changing it together with a
+  // name that was then refused used to leave this browser signed out with nothing changed but the password.
+  const prefs = b.prefs && typeof b.prefs === 'object' ? b.prefs : {}
+  if (b.newPassword !== undefined) await checkOwnPassword(me.id, String(b.currentPassword ?? ''), String(b.newPassword))
+  if (b.prefs !== undefined) checkPrefs(prefs)
+  if (b.avatar !== undefined) checkAvatar(b.avatar === null || b.avatar === '' ? null : String(b.avatar))
+  if (b.name !== undefined) checkName(me.id, String(b.name))
+  if (b.newPassword !== undefined) writeOwnPassword(me.id, String(b.newPassword))
+  if (b.prefs !== undefined) out = setPrefs(me.id, prefs)
   if (b.avatar !== undefined) out = setAvatar(me.id, b.avatar === null || b.avatar === '' ? null : String(b.avatar))
   if (b.name !== undefined) out = renameUser(me.id, String(b.name))
   // A new password signs every device out, this one included -- so give this browser a fresh session and keep them here.
@@ -185,11 +197,17 @@ app.patch('/api/me', { preHandler: requireUser }, async (req, reply) => {
 })
 
 app.post('/api/login', async (req, reply) => {
-  const { name, password } = (req.body ?? {}) as any
-  const token = login(String(name ?? ''), String(password ?? ''))
-  if (!token) return reply.code(401).send({ error: 'Wrong username or password' })
-  setSessionCookie(reply, token)
-  return { user: userFor({ headers: { cookie: `flix_session=${token}` } } as any) }
+  const { name, password, pin } = (req.body ?? {}) as any
+  // The socket's address, not a forwarded one (see fromLoopback): behind Umbrel's proxy every attempt shares that address,
+  // which is why the per-address limit is the looser one and the per-name limit does most of the work.
+  const r = await login(String(name ?? ''), String(password || pin || ''), String(req.socket.remoteAddress ?? ''))
+  if ('refused' in r) {
+    if (r.refused === 'locked') return reply.code(429).send({ error: 'Too many wrong tries. Wait a few minutes.' })
+    if (r.refused === 'pin') return reply.code(401).send({ error: 'This profile has a PIN. Type it in the password box.', pin: true })
+    return reply.code(401).send({ error: 'Wrong username or password' })
+  }
+  setSessionCookie(reply, r.token)
+  return { user: userFor({ headers: { cookie: `flix_session=${r.token}` } } as any) }
 })
 /** A second session for this person, kept by the browser so "Who's watching?" can switch back to them without a password. */
 app.post('/api/device-token', { preHandler: requireUser }, async (req) => ({ token: newSession(req.user!.id) }))
@@ -198,7 +216,7 @@ app.post('/api/switch', async (req, reply) => {
   const uid = sessionUser(token)
   if (!uid) return reply.code(401).send({ error: 'That profile needs to sign in again' })
   if (userFor(req)?.id !== uid) { // moving between profiles; a PIN guards the one being opened
-    const ok = pinOk(uid, (req.body as any)?.pin)
+    const ok = await pinOk(uid, (req.body as any)?.pin)
     if (ok === 'locked') return reply.code(429).send({ error: 'Too many wrong tries. Wait a few minutes.', pin: true })
     if (!ok) return reply.code(403).send({ error: (req.body as any)?.pin ? 'Wrong PIN' : 'PIN needed', pin: true })
   }
@@ -219,9 +237,7 @@ app.post('/api/signup', async (req, reply) => {
   if (userCount() > 0) return reply.code(403).send({ error: 'Accounts are created by the admin. Ask them to add you.' })
   const b = (req.body ?? {}) as any
   const name = String(b.name ?? ''), password = String(b.password ?? '')
-  createUser(name, password, true)
-  const token = login(name, password)!
-  setSessionCookie(reply, token)
+  setSessionCookie(reply, newSession(createUser(name, password, true).id))
   return { ok: true }
 })
 
@@ -309,32 +325,45 @@ function searchIds(q: string) {
 
 app.get('/api/series', auth, async (req) => {
   const { q, local } = req.query as { q?: string; local?: string }
-  const f = ratingClause(req.user)
+  // From the cached, rating-filtered home rows (homeRows), like Discover: the grouped SQL this used to run read every release
+  // row of every match on each keystroke, and with nothing typed (the TV's search screen opening) the whole table.
   const query = () => {
     const ids = q ? searchIds(q) : null
     if (ids && !ids.length) return []
-    return db.prepare(`SELECT ${seriesCols}, MAX(COALESCE(m.m_rating, 'Unrated')) AS rating, MAX(m.m_score) AS score FROM releases ${META_JOIN}releases.series_id
-      WHERE ${f.sql}${ids ? ` AND series_id IN (${ids.map(() => '?').join(',')})` : ''} GROUP BY series_id ORDER BY latest DESC LIMIT 400`).all(...f.params, ...(ids ?? [])) as any[]
+    const rows = homeRows(req.user)
+    if (!ids) return rows
+    const want = new Set(ids)
+    return rows.filter((r) => want.has(r.id))
   }
   // `local` answers from what Flix already knows, instantly; the page follows up without it to bring in BTN's results.
   // A term searched on BTN in the last few minutes is not asked again.
   const term = q?.trim().toLowerCase() ?? ''
-  if (!local && term.length >= 2 && (btnSearched.get(term) ?? 0) < Date.now() - 300_000) {
+  // Three letters at least: each shorter prefix typed on a remote was its own BTN search.
+  if (!local && term.length >= 3 && (btnSearched.get(term) ?? 0) < Date.now() - 300_000) {
     btnSearched.set(term, Date.now())
     if (btnSearched.size > 500) btnSearched.delete(btnSearched.keys().next().value!)
     await searchBtn(q!.trim()).catch((e) => { if (!(e instanceof RateLimitError)) app.log.warn(e.message) })
-    // A search only brings back some of a show's releases; read the rest of the top few matches (and their language and season lengths) so their seasons can be judged.
+  }
+  // A search only brings back some of a show's releases. Every match not read in full yet (or whose language and season
+  // lengths are not known) is queued to be read in the background, best match first, within what is left of the hour's
+  // budget above the reserve (see queueSync); the answer never waits on one. It is drawn from what is stored -- BTN's
+  // search rows included -- and `checking` says how many of the matches are still being read, for the page to ask again.
+  const matched = query()
+  let checking = 0
+  if (term.length >= 3) {
     const read = db.prepare('SELECT EXISTS(SELECT 1 FROM series_sync WHERE series_id = ?1) AND EXISTS(SELECT 1 FROM series_net WHERE series_id = ?1) AS ok')
-    const unsynced = query().filter((r) => !(read.get(r.id) as any).ok).slice(0, 5)
-    await Promise.all(unsynced.map((r) => ensureSynced(r.id)))
+    const unsynced = matched.filter((r) => !(read.get(r.id) as any).ok).map((r) => [r.id, searchScore(r.name ?? '', q!) ?? 99] as const)
+      .sort((a, b) => a[1] - b[1]).map(([id]) => id)
+    checking = unsynced.length
+    if (!local && unsynced.length) queueSync(unsynced, (id) => ensureNet(id).catch((e) => { app.log.warn(`series details failed: ${e.message}`) }))
   }
   // Search is a browse surface like Discover: a show on Netflix, Disney+ or Prime Video does not come back here (see
   // isBrowsableService). It opens and plays if it is already in My List or being watched, which is the person's own doing.
   const net = netInfo()
-  const rows = query().filter(isListed).filter((r) => isBrowsableService(net.get(r.id)?.streamer))
+  const rows = matched.filter((r) => isListed(r) && isBrowsableService(net.get(r.id)?.streamer))
     .map((r, i) => [r, q ? searchScore(r.name ?? '', q) ?? 99 : 0, i] as const).sort((x, y) => x[1] - y[1] || x[2] - y[2]).map(([r]) => r).slice(0, 100)
   rows.filter((r) => r.rating === 'Unrated' || r.score == null).forEach((r) => queueRating(r.id))
-  return { series: rows }
+  return { series: rows, checking }
 })
 
 /**
@@ -444,6 +473,25 @@ app.get('/api/series/:id', auth, async (req) => {
   }
 })
 
+// ---- A show's download progress on its own (I11) --------------------------------------------------------------------
+// The show page reads this every few seconds while episodes are arriving, in place of the whole show: no BTN sync, no pack
+// listing, no lookups, no rating, cast or summary -- only how far each episode's own file has got. `files` lists the
+// episodes whose file is arriving (some of it here, not all); `done` counts those whose file is here in full and `episodes`
+// all of them, so the page can tell when something changed in kind (one finished or stopped, the list itself changed) and
+// only then read the whole show again. Seen by the same people as the show itself.
+app.get('/api/series/:id/progress', auth, async (req) => {
+  const id = Number((req.params as any).id)
+  if (!canViewSeries(req.user, id)) throw notFound()
+  const eps = await withFileProgress(buildEpisodes(id, req.user!.id))
+  return {
+    episodes: eps.length,
+    done: eps.filter((e) => e.onServer).length,
+    files: eps.filter((e) => !e.onServer && (e.fileProgress ?? 0) > 0)
+      .map((e) => ({ season: e.season, label: e.label, torrentId: e.torrentId, fileIndex: e.fileIndex, progress: e.fileProgress, state: 'downloading' })),
+  }
+})
+// ---- end of the show's progress ----------------------------------------------------------------------------------------
+
 /** Add each episode's title, summary, length and still image when we know them. */
 function withInfo<T extends { season: number | null; episode: number | null; watched: boolean; position: number; label: string }>(seriesId: number, eps: T[]) {
   const info = episodeInfoFor(seriesId)
@@ -505,6 +553,46 @@ const genreLists = new Map<string, string[]>()
  */
 /** How many shows from the top of the TV's home screen have their trailer saved on the box ahead of time (see /api/home). */
 const TV_TRAILERS_AHEAD = 24
+/** When /api/home last had each show's details looked up, and its trailer kept for a television (ms). */
+const homeWarmed = new Map<number, number>(), homeKept = new Map<number, number>()
+const HOME_WARM_EVERY = 3600_000
+/** Whether a show is due its look-ahead again (at most hourly), noting that it is being done now. */
+export function homeDue(seen: Map<number, number>, id: number, t: number): boolean {
+  if ((seen.get(id) ?? 0) > t - HOME_WARM_EVERY) return false
+  seen.set(id, t)
+  if (seen.size > 5000) for (const [k, at] of seen) if (at <= t - HOME_WARM_EVERY) seen.delete(k)
+  return true
+}
+
+/** "S1:E3", or the release's own label ("S01E05E06" as "S1:E5–6") when the episode has no number: as the app says it (epShort). */
+function epShort(e: { season: number | null; episode: number | null; label: string }) {
+  if (e.season != null && e.episode != null) return `S${e.season}:E${e.episode}`
+  return String(e.label ?? '').replace(/^S(\d+)E(\d+)(?:-?E(\d+))?$/i, (_, a, b, c) => `S${+a}:E${+b}${c ? '–' + +c : ''}`)
+}
+
+/**
+ * What the home screen's billboard shows under the show's name, so the page need not ask for the whole show (its every
+ * episode, with a pack read and lookups on the way) on each visit to Home: the summary, rating, score, year and genres,
+ * and the episode its Play button starts -- the same one the show page's Resume would (nextEpisode in app.js): the episode
+ * this person is on when it can be played, else the first available one they have not watched. `current` is that
+ * episode as the show page's answer gives it, for the page to put its own unsaved progress over. `filling`: the show's
+ * details are still being looked up (the summary and year may come with a later answer).
+ */
+function billboardDetail(row: any, userId: number) {
+  const d = getDetails(row.id)
+  const eps = buildEpisodes(row.id, userId)
+  const cur = currentEpisode(eps)
+  const resume = cur >= 0 && eps[cur].available ? eps[cur] : null
+  const ep = resume ?? eps.find((e) => !e.watched && e.available) ?? null
+  return {
+    overview: d?.overview ?? null, rating: row.rating ?? 'Unrated', score: row.score ?? null, year: d?.year ?? null, genres: (row.genres ?? []).slice(0, 3),
+    current: cur < 0 ? null : { season: eps[cur].season, label: eps[cur].label },
+    episode: ep && { season: ep.season, episode: ep.episode, label: ep.label },
+    playHref: ep ? `#/play/${row.id}/${ep.season ?? 'x'}/${encodeURIComponent(ep.label)}` : null,
+    label: ep ? `${resume ? 'Resume' : 'Play'} ${epShort(ep)}` : null,
+    ...(d ? {} : { filling: true }),
+  }
+}
 app.get('/api/home', auth, async (req) => {
   const net = netInfo()
   const all = homeRows(req.user).filter(isListed).slice(0, 1500)
@@ -596,11 +684,18 @@ app.get('/api/home', auth, async (req) => {
   // The TV app plays trailers from the box's own copies, and fetching one from YouTube the first time takes a few seconds.
   // So when a television opens the home screen, the first trailer of each show near the top is saved on the box in the
   // background (one at a time, the billboard and top rows first); holding one of them then starts at once, from disk.
+  // Each at most once an hour per show (see homeDue): every /api/home -- a quiet redraw, each profile, each television --
+  // used to queue all of it again.
   const tv = /Android TV/i.test(String(req.headers['user-agent'] ?? ''))
-  const ahead = new Set(drawn.slice(0, TV_TRAILERS_AHEAD))
-  warmDetails(drawn, tv ? (id) => { if (!ahead.has(id)) return; const v = getDetails(id)?.trailers?.[0]; if (v) void keepTrailer(v).catch(() => null) } : undefined)
+  const t = Date.now()
+  const lookUp = new Set(drawn.filter((id) => homeDue(homeWarmed, id, t)))
+  const ahead = new Set(tv ? drawn.slice(0, TV_TRAILERS_AHEAD).filter((id) => homeDue(homeKept, id, t)) : [])
+  const due = drawn.filter((id) => lookUp.has(id) || ahead.has(id))
+  if (due.length) warmDetails(due, ahead.size ? (id) => { if (!ahead.has(id)) return; const v = getDetails(id)?.trailers?.[0]; if (v) void keepTrailer(v).catch(() => null) } : undefined)
+  // The billboard's episodes come from its season packs' file lists: read ahead, so the next answer names the episode.
+  if (hero && lookUp.has(hero.id)) void ensurePackFiles(hero.id, undefined, 10 * 60_000).catch(() => null)
   prioritizeRatings(drawn)
-  return { hero: hero && clean(hero), listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), continue: resuming, myList, ready, because, picked, grab, returning }
+  return { hero: hero && { ...clean(hero), detail: billboardDetail(hero, uid) }, listIds, sections: sections.map((s) => ({ title: s.title, series: s.series.map(clean) })), checking: unsyncedCount(), continue: resuming, myList, ready, because, picked, grab, returning }
 })
 
 /** Thumbs up (1), thumbs down (-1) or clear (0) for a show. Feeds the home screen's picks. */
@@ -868,6 +963,17 @@ async function headOfNext(userId: number, seriesId: number, season: number | nul
   await prebuildHead(next.torrentId, f)
 }
 
+/**
+ * The file the player names, only when its torrent is one of this show's: the show is what was rating-checked, and a torrent
+ * id from another show (one this person may not see, say) would switch on that pack's next file and skip the real next episode.
+ */
+function showFileRef(body: unknown, seriesId: number) {
+  const ref = fileRef(body)
+  if (ref.torrentId <= 0) return ref
+  const r = db.prepare('SELECT series_id FROM releases WHERE torrent_id = ?').get(ref.torrentId) as { series_id: number | null } | undefined
+  return r?.series_id === seriesId ? ref : { torrentId: -1, fileIndex: -1 }
+}
+
 /** Partway through an episode: line up the next one (see autodl.ts for the limits). Quiet by design: it never fails the player. */
 app.post('/api/prefetch', auth, async (req) => {
   const { seriesId, season, label } = req.body as any
@@ -876,7 +982,7 @@ app.post('/api/prefetch', auth, async (req) => {
   void autoNext(uid, Number(seriesId), season ?? null, String(label ?? '')).then(() => headOfNext(uid, Number(seriesId), season ?? null, String(label ?? ''))).catch(() => {})
   // No room for it: said back, so the player can stop and ask ("Sorry for the interruption") rather than leave the next
   // episode quietly not coming. The file after this one in a pack, else the next single episode.
-  const { torrentId, fileIndex } = fileRef(req.body)
+  const { torrentId, fileIndex } = showFileRef(req.body, Number(seriesId))
   const noRoom = (torrentId > 0 ? await nextFileNoRoom(torrentId, fileIndex).catch(() => null) : null)
     ?? nextEpisodeNoRoom(uid, Number(seriesId), season ?? null, String(label ?? ''))
   return { ok: true, ...(noRoom ? { noRoom } : {}) }
@@ -885,7 +991,7 @@ app.post('/api/prefetch', auth, async (req) => {
 app.post('/api/space/next', auth, async (req) => {
   const { seriesId, season, label } = req.body as any
   if (!canViewSeries(req.user, Number(seriesId))) throw notFound()
-  const { torrentId, fileIndex } = fileRef(req.body)
+  const { torrentId, fileIndex } = showFileRef(req.body, Number(seriesId))
   const ok = (torrentId > 0 && await forceNextFile(torrentId, fileIndex)) || await fetchNextNow(req.user!.id, Number(seriesId), season ?? null, String(label ?? ''))
   return { ok }
 })
@@ -940,7 +1046,7 @@ async function spaceAdvice(): Promise<SpaceItem[]> {
     const t = all.get(r.info_hash.toLowerCase())
     if (!t || unsettled(t) || ((t.amount_left ?? 0) > 0 && !trimmedPackWhole(r.torrent_id))) continue
     const k = whyKept(t, r.torrent_id)
-    if (t.downloaded > 0 && !k.seed.met) continue // the seeding goal holds here as everywhere
+    if (removalBlocked(t, r.torrent_id)) continue // the seeding goal holds here as everywhere (and "downloaded 0" is not "owes nothing")
     if (pendingViewers(r.torrent_id).length) continue // somebody is partway through it
     const tier = k.notWatched.length ? 'seeded' : 'watched'
     const key = `${r.series_id}:${tier}`
@@ -955,13 +1061,16 @@ const mayFree = (u: any) => !!u?.is_admin || (Array.isArray(u?.allowed) ? u.allo
 
 app.get('/api/space/advice', auth, async (req) => {
   const need = Math.max(0, Number((req.query as any).need) || 0)
-  const list = await spaceAdvice()
-  return { space: spaceNow(), need, canFree: mayFree(req.user), shows: list.slice(0, 6).map(({ ids, ...x }) => x) }
+  // Only shows this person may see (a child was shown the titles of shows its rating keeps from it), and who is still to
+  // watch them only for someone who could act on it: everyone else is told to ask a grown-up, and needs no names for that.
+  const canFree = mayFree(req.user)
+  const list = (await spaceAdvice()).filter((x) => canViewSeries(req.user, x.seriesId))
+  return { space: spaceNow(), need, canFree, shows: list.slice(0, 6).map(({ ids, waiting, ...x }) => ({ ...x, waiting: canFree ? waiting : [] })) }
 })
 app.post('/api/space/free', auth, async (req) => {
   if (!mayFree(req.user)) throw Object.assign(new Error('Ask a grown-up to free up some space.'), { statusCode: 403 })
   const { seriesId, tier } = (req.body ?? {}) as { seriesId?: number; tier?: string }
-  const it = (await spaceAdvice()).find((x) => x.seriesId === Number(seriesId) && x.tier === tier)
+  const it = (await spaceAdvice()).find((x) => x.seriesId === Number(seriesId) && x.tier === tier && canViewSeries(req.user, x.seriesId))
   if (!it) throw Object.assign(new Error('That can’t be removed right now.'), { statusCode: 409 })
   let removed = 0, freed = 0
   for (const { id, hash } of it.ids) {
@@ -1092,6 +1201,17 @@ app.get('/api/stream/:t/:f/late', guarded, async (req) => {
 })
 
 const audioIdx = (v: unknown) => { const n = Number(v ?? 0); return Number.isInteger(n) && n >= 0 && n < 32 ? n : 0 }
+/** The track for the sound language the player prefers ("al" on /info when it names no track), by the player's own rule
+    (pickAudio in public/player.js): 0 when the first track is that language or none is, never a commentary. Without it the
+    player threw the first answer away, and any conversion it started, for every file whose first track is another language. */
+const AUDIO_LANG: Record<string, string> = { en: 'eng', english: 'eng', ja: 'jpn', japanese: 'jpn', jp: 'jpn', es: 'spa', spanish: 'spa', fr: 'fre', fra: 'fre', french: 'fre', de: 'ger', deu: 'ger', german: 'ger', it: 'ita', ko: 'kor', kr: 'kor', zh: 'chi', zho: 'chi', pt: 'por', ru: 'rus' }
+const audioLang = (l: unknown) => { const k = String(l ?? '').toLowerCase(); return AUDIO_LANG[k] || k }
+export function preferredAudio(tracks: { lang: string; label: string; default: boolean }[] | undefined, want: unknown): number {
+  if (!tracks?.length || !want || audioLang(tracks[0].lang) === audioLang(want)) return 0
+  const ok = tracks.filter((t) => audioLang(t.lang) === audioLang(want) && !/commentary/i.test(t.label || ''))
+  const t = ok.find((x) => x.default) || ok[0]
+  return t ? tracks.indexOf(t) : 0
+}
 
 /**
  * Said instead of starting an encoder. Flix plays files as they are, and a box the family is watching must never have ffmpeg
@@ -1125,7 +1245,7 @@ export function nominalHeight(w?: number, h?: number): number | null {
 app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const t0 = Date.now()
   const { t, f } = req.params as any
-  const a = audioIdx((req.query as any).a)
+  let a = audioIdx((req.query as any).a)
   // What the player says it can decode ("cv", from canPlayType in the browser) and no guess from the box: only the device
   // knows whether the screen behind it has an HEVC or AV1 decoder. Absent, the box's own list decides.
   const can = new Set(String((req.query as any).cv ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
@@ -1133,6 +1253,7 @@ app.get('/api/stream/:t/:f/info', guarded, async (req, reply) => {
   const complete = (fi?.file.progress ?? 0) >= 1
   const source = fi ? join(fi.layout.savePath, fi.file.name) : undefined
   const p = await probe(+t, +f, { complete, source, savePath: fi?.layout.savePath })
+  if ((req.query as any).a == null) a = preferredAudio(p.audio, (req.query as any).al)
   // TheIntroDB is asked now (once per file, then kept), while the rest of this answer is put together; markers() below
   // reads what it said. A slow answer never holds the play for more than a couple of seconds.
   const introDb = lookupIntroDb(+t, +f, fi?.file.name ?? null, p.duration ?? 0).catch(() => {})
@@ -1585,7 +1706,8 @@ app.get('/api/admin/downloads', admin, async () => {
     // 6.25 GB episode selected reads as 6.25 GB, which is the disk and the wait the person actually has.
     const w = await wantedBytes(d.torrent_id).catch(() => null)
     return { ...d, progress: w ? w.progress : t.progress, size: w ? w.wanted : t.total_size, held: w ? w.held : t.size * t.progress, total: t.total_size, uploaded: t.uploaded, dlspeed: t.dlspeed, upspeed: t.upspeed, seeds: t.num_seeds, peers: t.num_leechs,
-      engineState: t.state, eta: t.eta ?? null, left: w ? w.left : t.amount_left,
+      // A pack with watched episodes taken out is whole (trimmedPackWhole), though the engine counts the edges they took as left.
+      engineState: t.state, eta: t.eta ?? null, left: trimmedPackWhole(d.torrent_id) ? 0 : w ? w.left : t.amount_left,
       ratio: k.seed.ratio, seedHours: k.seed.hours, seedMet: k.seed.met, seedNote: seedNote(k.seed), deletable: k.deletable, reasons: k.reasons, waitingFor: k.pending, holders: holdersOf(d.torrent_id), windowPassed: k.windowPassed, notWatched: k.notWatched, watching: pendingViewers(d.torrent_id), ...(await packState(d, t)) }
   }
   // A season pack: which of its watched episodes can go now, which cannot and why, and which already went (packtrim.ts).
@@ -1722,8 +1844,8 @@ app.delete('/api/admin/downloads/:id', admin, async (req) => {
   })
   if (!t)
     throw Object.assign(new Error('Could not read the torrent from the engine, so the BTN seeding requirement cannot be confirmed; refusing to remove'), { statusCode: 409 })
-  if (t.downloaded > 0 && !seedStatus(t).met)
-    throw Object.assign(new Error('BTN seeding requirement (130 h or 1:1) not met yet; refusing to remove'), { statusCode: 409 })
+  const blocked = removalBlocked(t, id)
+  if (blocked) throw Object.assign(new Error(blocked), { statusCode: 409 })
   // Nor while somebody is still partway through it: that would take the file out from under them.
   const watching = pendingViewers(id)
   if (watching.length)
@@ -1740,7 +1862,7 @@ app.delete('/api/admin/downloads/:id', admin, async (req) => {
  * it reaches it, because that goal is never broken. The engine must be readable for every member before anything is
  * touched (fail closed), and the removal itself is removeDownload(), the same call the single delete makes.
  */
-async function groupDelete(seriesId: number, season: number | null, mode: 'all' | 'watched', why: string, userId?: number) {
+async function groupDelete(seriesId: number, season: number | null, mode: 'all' | 'watched', why: string, userId?: number, listed?: Map<string, any>) {
   if (!Number.isInteger(seriesId)) throw Object.assign(new Error('Which show? No show was given'), { statusCode: 400 })
   if (season !== null && !Number.isInteger(season)) throw Object.assign(new Error('Which season? That season is not a number'), { statusCode: 400 })
   const rows = db.prepare(`SELECT d.torrent_id, d.info_hash, r.series, r.series_id, r.season, r.episode, r.episode_end, r.label, r.is_pack
@@ -1748,10 +1870,13 @@ async function groupDelete(seriesId: number, season: number | null, mode: 'all' 
     WHERE d.state = 'active' AND r.series_id = ?${season == null ? '' : ' AND r.season = ?'}`).all(seriesId, ...(season == null ? [] : [season])) as any[]
   if (!rows.length) throw Object.assign(new Error('Flix is not holding anything for this show any more'), { statusCode: 404 })
   // Read every member from the engine first. Fail closed: a member Flix cannot see cannot be proved to have met the goal.
+  // The engine's list is read once for all of them (or handed in, for a pass over every show), not one round trip each;
+  // only a member missing from it is asked about on its own.
   const live: GroupRow[] = []
   const engineOf = new Map<number, any>()
+  const all = listed ?? await engineByHash()
   for (const r of rows) {
-    const t = await engine.info(r.info_hash).catch((e: any) => {
+    const t = all.get(String(r.info_hash).toLowerCase()) ?? await engine.info(r.info_hash).catch((e: any) => {
       console.warn(`[admin] could not read engine state for ${r.info_hash} (${e?.message ?? e}); refusing group removal`)
       return null
     })
@@ -1759,7 +1884,7 @@ async function groupDelete(seriesId: number, season: number | null, mode: 'all' 
     engineOf.set(r.torrent_id, t)
     const k = whyKept(t, r.torrent_id)
     live.push({ torrent_id: r.torrent_id, series_id: r.series_id, series: r.series, season: r.season, episode: r.episode, episode_end: r.episode_end, is_pack: r.is_pack,
-      label: r.label, state: 'active', left: t.amount_left, size: t.size, seedMet: t.downloaded > 0 ? k.seed.met : true, ratio: k.seed.ratio, seedHours: k.seed.hours,
+      label: r.label, state: 'active', left: trimmedPackWhole(r.torrent_id) ? 0 : t.amount_left, size: t.size, seedMet: seedingDone(t, r.torrent_id), ratio: k.seed.ratio, seedHours: k.seed.hours,
       notWatched: k.notWatched, watching: pendingViewers(r.torrent_id) })
   }
   const plan = groupDeletePlan(live, { seriesId, season }, mode)
@@ -1833,8 +1958,9 @@ app.post('/api/admin/downloads/remove-watched-seeded', admin, async () => {
   if (!ids.length) throw Object.assign(new Error('Flix is not holding anything any more'), { statusCode: 404 })
   let removed = 0, trimmed = 0, freed = 0
   const failed: string[] = []
+  const listed = await engineByHash() // one read of the engine for every show, not one request per torrent
   for (const seriesId of ids) {
-    const r = await groupDelete(seriesId, null, 'watched', 'removed by admin from the low-space strip').catch((e: any) => {
+    const r = await groupDelete(seriesId, null, 'watched', 'removed by admin from the low-space strip', undefined, listed).catch((e: any) => {
       const m = String(e?.message ?? e)
       // "Nothing was removed" for one show is normal: it just has nothing finished yet. Anything else is worth saying.
       if (!/^Nothing was removed/.test(m)) failed.push(m)

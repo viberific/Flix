@@ -1,7 +1,7 @@
 import { db, dbStamp, now } from './db.ts'
 import { config } from './config.ts'
-import { NET_VER, catalogChanged, releasesVersion } from './seasons.ts'
-import { tvmazeGet } from './tvmaze.ts'
+import { NET_VER, catalogChanged, catalogVersion, releasesVersion } from './seasons.ts'
+import { tvmazeGet, tvmazeNotFound } from './tvmaze.ts'
 
 /**
  * What the home screen and the library rules are built from: which streaming service a show belongs to (Disney+, HBO, Crave,
@@ -75,12 +75,23 @@ async function getJson(url: string): Promise<any> {
   return res.json()
 }
 
-interface Net { lang: string | null; counts: Record<number, number>; tmdb_id: number | null; streamer: string | null; network: string | null; first_air: string | null; popularity: number | null; notable: boolean }
+interface Net { lang: string | null; counts: Record<number, number>; tmdb_id: number | null; streamer: string | null; network: string | null; first_air: string | null; popularity: number | null; notable: boolean
+  /** A source failed rather than answered: what is known is kept, and read again soon instead of in two weeks. */
+  partial?: boolean }
 
-export async function tvmazeLookup(t: { series: string; tvdb_id: number | null; imdb_id: string | null }): Promise<any | null> {
+/**
+ * The show on TVmaze: by its TVDB id, then its IMDb id, then (unless `byName` is false) by its name. Null only when TVmaze
+ * answered that it knows none of those; any other failure (a refusal, a timeout) is thrown, so a caller does not take an
+ * outage for "TVmaze has no such show". A name match can be a different show of the same name, so a caller that stores
+ * what it learns as the show's own (ratings) asks by id only.
+ */
+export async function tvmazeLookup(t: { series: string; tvdb_id: number | null; imdb_id: string | null }, opts: { byName?: boolean } = {}): Promise<any | null> {
   if (!config.art.tvmazeUrl) return null
-  const q = t.tvdb_id ? `lookup/shows?thetvdb=${t.tvdb_id}` : /^tt\d+$/.test(t.imdb_id ?? '') ? `lookup/shows?imdb=${t.imdb_id}` : null
-  return (q ? await tvmazeGet(`/${q}`).catch(() => null) : null) ?? (await tvmazeGet(`/singlesearch/shows?q=${encodeURIComponent(t.series)}`).catch(() => null))
+  const ask = (q: string) => tvmazeGet(`/${q}`).catch((e) => { if (tvmazeNotFound(e)) return null; throw e })
+  if (t.tvdb_id) { const s = await ask(`lookup/shows?thetvdb=${t.tvdb_id}`); if (s) return s }
+  if (/^tt\d+$/.test(t.imdb_id ?? '')) { const s = await ask(`lookup/shows?imdb=${t.imdb_id}`); if (s) return s }
+  if (opts.byName === false || !t.series) return null
+  return ask(`singlesearch/shows?q=${encodeURIComponent(t.series)}`)
 }
 
 async function lookup(seriesId: number): Promise<Net> {
@@ -88,7 +99,9 @@ async function lookup(seriesId: number): Promise<Net> {
   const out: Net = { lang: null, counts: {}, tmdb_id: null, streamer: null, network: null, first_air: null, popularity: null, notable: false }
   if (!t) return out
   const { apiKey, apiUrl } = config.tmdb
-  if (apiKey && t.tvdb_id) {
+  // A TMDB error (a mistyped or expired key, its rate limit, an outage) used to throw out of here before TVmaze was asked,
+  // so no language or season lengths were written and no new show could be listed while it lasted. It now falls through.
+  if (apiKey && t.tvdb_id) try {
     const key = `api_key=${encodeURIComponent(apiKey)}`
     const id = (await getJson(`${apiUrl}/find/${t.tvdb_id}?external_source=tvdb_id&${key}`)).tv_results?.[0]?.id
     if (id) {
@@ -111,15 +124,30 @@ async function lookup(seriesId: number): Promise<Net> {
       const aired = d.last_episode_to_air
       if (aired?.season_number >= 1 && aired.episode_number > 0) out.counts[aired.season_number] = Math.min(out.counts[aired.season_number] ?? Infinity, aired.episode_number)
     }
+  } catch (e: any) {
+    out.partial = true
+    console.warn(`[networks] TMDB for series ${seriesId}: ${e.message}`)
   }
   // TVmaze answers without a key, and knows web channels ("Netflix") that TMDB sometimes files under a production company.
   if (!out.streamer || out.popularity === null || !out.lang || !Object.keys(out.counts).length) {
-    const show = await tvmazeLookup(t)
+    // A TVmaze that failed (a 429, a timeout) is not "no language, no season lengths": that was stored for two weeks, and
+    // an unknown language counts as English and unknown lengths let a lone E01 pass as a season.
+    let show: any = null
+    try { show = await tvmazeLookup(t) } catch (e: any) { out.partial = true; console.warn(`[networks] TVmaze for series ${seriesId}: ${e.message}`) }
     if (show) {
       out.lang ??= show.language ? String(show.language).toLowerCase() : null
       if (!Object.keys(out.counts).length && show.id) {
-        const seasons = await tvmazeGet(`/shows/${show.id}/seasons`).catch(() => [])
-        for (const x of Array.isArray(seasons) ? seasons : []) if (x.number >= 1 && x.episodeOrder > 0) out.counts[x.number] = x.episodeOrder
+        try {
+          const seasons = await tvmazeGet(`/shows/${show.id}/seasons`)
+          for (const x of Array.isArray(seasons) ? seasons : []) if (x.number >= 1 && x.episodeOrder > 0) out.counts[x.number] = x.episodeOrder
+          // As on TMDB: the season on the air is whole when everything that has aired so far is there. episodeOrder is the
+          // planned length, and a new show part-way through its first season was hidden until the finale.
+          const prev = /\/episodes\/(\d+)/.exec(String(show._links?.previousepisode?.href ?? ''))?.[1]
+          if (prev && show.status !== 'Ended') {
+            const e = await tvmazeGet(`/episodes/${prev}`)
+            if (e?.season >= 1 && e.number > 0) out.counts[e.season] = Math.min(out.counts[e.season] ?? Infinity, e.number)
+          }
+        } catch (e: any) { if (!tvmazeNotFound(e)) { out.partial = true; console.warn(`[networks] TVmaze seasons for series ${seriesId}: ${e.message}`) } }
       }
       const net = show.webChannel?.name ?? show.network?.name ?? null
       out.network ??= net
@@ -128,6 +156,9 @@ async function lookup(seriesId: number): Promise<Net> {
       if (out.popularity === null && typeof show.weight === 'number') { out.popularity = show.weight; out.notable = show.weight >= 70 }
     }
   }
+  // Nothing worth keeping: a failure left the language or the season lengths unknown. Writing that down would let the show
+  // be judged on it for two weeks; throwing leaves the show unread, to be tried again in an hour.
+  if (out.partial && (!out.lang || !Object.keys(out.counts).length)) throw new Error('TMDB or TVmaze did not answer; the show is read again later')
   return out
 }
 
@@ -151,8 +182,10 @@ export function latestBySeries(): Map<number, number> {
 /** Read one show's service/language/season lengths and keep them. */
 async function readNet(seriesId: number) {
   const n = await lookup(seriesId)
+  // A reading some source failed during is kept, but dated so it goes stale within the hour and is read again then.
+  const at = n.partial ? now() - NET_FRESH + 3600 : now()
   db.prepare(`INSERT OR REPLACE INTO series_net (series_id, tmdb_id, streamer, network, first_air, popularity, notable, fetched_at, lang, season_counts, ver)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(seriesId, n.tmdb_id, n.streamer, n.network, n.first_air, n.popularity, n.notable ? 1 : 0, now(), n.lang, JSON.stringify(n.counts), NET_VER)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(seriesId, n.tmdb_id, n.streamer, n.network, n.first_air, n.popularity, n.notable ? 1 : 0, at, n.lang, JSON.stringify(n.counts), NET_VER)
   catalogChanged([seriesId]) // the show's language and season lengths decide whether, and how much of it, is listed
 }
 
@@ -162,13 +195,18 @@ export async function ensureNet(seriesId: number): Promise<void> {
   await readNet(seriesId).catch((e) => console.warn(`[networks] series ${seriesId}: ${e.message}`))
 }
 
+/** How long a show's reading is kept before it is read again (seconds). */
+const NET_FRESH = 14 * 86400
+
 let nothingAt: { stamp: number; at: number } | null = null
 /** Read one more show's service/premiere/popularity (newest first; a show not yet read, else the stalest). True when it did something. */
 export async function crawlNetworksOnce(): Promise<boolean> {
   if (busy) return false
-  // Nothing to read, and nothing written since: the same answer, until a minute has passed (a show going stale, or a failed
-  // one's wait running out). This is asked every two seconds, and sorting through every show that often was for nothing.
-  if (nothingAt?.stamp === dbStamp() && Date.now() - nothingAt.at < 60_000) return false
+  // Nothing to read, and the catalog unchanged since: the same answer, until a minute has passed (a show going stale, or a
+  // failed one's wait running out). This is asked every two seconds, and sorting through every show that often was for
+  // nothing. Keyed on the catalog's version, which moves when a show is read from BTN, not on every database write: a
+  // playing episode writes its progress every few seconds, which made the crawler sort every series 30 times a minute.
+  if (nothingAt?.stamp === catalogVersion() && Date.now() - nothingAt.at < 60_000) return false
   busy = true
   try {
     const skip = (id: number) => (failedAt.get(id) ?? 0) > Date.now() - 3600_000
@@ -179,8 +217,8 @@ export async function crawlNetworksOnce(): Promise<boolean> {
     const latest = latestBySeries()
     const byNew = (a: number, b: number) => (latest.get(b) ?? 0) - (latest.get(a) ?? 0)
     const next = ids.filter((id) => !have.has(id) && !skip(id)).sort(byNew)[0]
-      ?? ids.filter((id) => (have.get(id) ?? 0) < now() - 14 * 86400 && !skip(id)).sort((a, b) => (have.get(a) ?? 0) - (have.get(b) ?? 0))[0]
-    if (next === undefined) { nothingAt = { stamp: dbStamp(), at: Date.now() }; return false }
+      ?? ids.filter((id) => (have.get(id) ?? 0) < now() - NET_FRESH && !skip(id)).sort((a, b) => (have.get(a) ?? 0) - (have.get(b) ?? 0))[0]
+    if (next === undefined) { nothingAt = { stamp: catalogVersion(), at: Date.now() }; return false }
     try { await readNet(next) } catch (e: any) { failedAt.set(next, Date.now()); console.warn(`[networks] series ${next}: ${e.message}`); return false }
     return true
   } finally { busy = false }

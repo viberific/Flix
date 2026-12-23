@@ -24,8 +24,9 @@
  * rather than failing the transcode.
  */
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { cpus } from 'node:os'
+import { existsSync, rmSync } from 'node:fs'
+import { cpus, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { config } from './config.ts'
 import { diag, hitch } from './diag.ts'
 
@@ -63,6 +64,13 @@ export interface HwCaps {
   gpuScale: boolean
   /** VAAPI: the firmware takes a bitrate target (VBR) instead of a fixed quantiser. */
   rated: boolean
+  /** The source codecs the GPU was proved to decode straight into this encode (I3): nothing is decoded there unproved. */
+  decode?: string[]
+  /**
+   * The GPU was proved to decode a 10-bit PQ (HDR10, BT.2020) HEVC sample, tone-map it to SDR BT.709 and encode it, all on
+   * the device (I3). Without this an HDR source keeps the CPU chain: CPU decode, the float zscale tone-map, upload.
+   */
+  tonemap?: boolean
 }
 
 /** One rung worth trying at startup, and what it proves when it works. */
@@ -138,13 +146,13 @@ export function probePlan(): ProbeStep[] {
  * Run one probe with ffmpeg. An encoder that is advertised but cannot open a session is worse than none, and so is one
  * that opens a session and then rejects the rate control -- which is exactly what happened here.
  */
-function runProbe(args: string[]): Promise<boolean> {
+function runProbe(args: string[], what = 'encoder probe failed'): Promise<boolean> {
   return new Promise((resolve) => {
     let done = false
     const finish = (ok: boolean, why?: string) => {
       if (done) return
       done = true
-      if (!ok && why) diag('encode', 'encoder probe failed', { why, encoder: args.includes('h264_qsv') ? 'h264_qsv' : 'h264_vaapi' })
+      if (!ok && why) diag('encode', what, { why, encoder: args.includes('h264_qsv') ? 'h264_qsv' : args.includes('h264_vaapi') ? 'h264_vaapi' : 'libx264' })
       resolve(ok)
     }
     try {
@@ -186,14 +194,80 @@ async function findEncoder(): Promise<HwCaps | null> {
   if (config.transcode.hardware && gpuPresent()) {
     for (const step of probePlan()) {
       if (!(await runProbe(step.args))) continue
-      diag('encode', `using hardware encoder ${step.encoder}`, { device: GPU_DEVICE, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated })
-      return { encoder: step.encoder, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated }
+      const decode = await probeDecode(step)
+      const tonemap = await probeToneMap(step)
+      diag('encode', `using hardware encoder ${step.encoder}`, { device: GPU_DEVICE, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated, decode, tonemap })
+      return { encoder: step.encoder, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated, decode, tonemap }
     }
     hitch('encode', 'GPU is present but no hardware encoder opened a session; using the CPU', { device: GPU_DEVICE })
   } else if (config.transcode.hardware) {
     hitch('encode', 'no /dev/dri in this container, so transcoding is on the CPU', { hint: 'the app needs the GPU permission for /dev/dri' })
   }
   return null
+}
+
+/**
+ * The ffmpeg args that prove the GPU decodes `sample` straight into the encode `step` chose, resize included: the same
+ * builder a real conversion uses, with the decode turned on. Exported so a test can hold the shape still without a GPU.
+ */
+export function decodeProbeArgs(step: HwCaps, sample: string): string[] {
+  const parts = hwEncodeParts(step.encoder, encodeShape(step.encoder, step), { capped: false, rate: '1000k', buf: '2000k', quality: 26, scale: { w: 320, h: 180 }, scaleExpr: 'scale=320:180', seg: 0, decode: true })
+  return ['-hide_banner', '-loglevel', 'error', '-nostdin', ...parts.inputArgs, '-i', sample, ...parts.filterArgs, ...parts.codecArgs, '-f', 'null', '-']
+}
+
+/**
+ * Which source codecs the GPU decodes into the chosen encode (I3). Every conversion used to decode on the CPU, which on four
+ * slow cores is most of the cost of a 1080p or 4K source. Nothing is assumed: a few frames of each codec are made on the CPU
+ * (x264 is always here; x265 when ffmpeg has it), and each is decoded and encoded by exactly the chain a conversion would
+ * use. A codec that fails, or a sample that cannot be made, simply stays on the CPU decoder.
+ */
+async function probeDecode(step: HwCaps): Promise<string[]> {
+  const ok: string[] = []
+  for (const [codec, lib] of [['h264', 'libx264'], ['hevc', 'libx265']] as const) {
+    const sample = join(tmpdir(), `flix-decode-${codec}-${process.pid}.mkv`)
+    try {
+      const made = await runProbe(['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-frames:v', '24',
+        '-c:v', lib, '-pix_fmt', 'yuv420p', '-y', sample], 'could not make a sample for the decoder probe')
+      if (made && (await runProbe(decodeProbeArgs(step, sample), `the GPU did not decode ${codec}`))) ok.push(codec)
+    } finally { rmSync(sample, { force: true }) }
+  }
+  return ok
+}
+
+/**
+ * A few frames of HDR10 made on the CPU: HEVC Main 10 (yuv420p10le), BT.2020 primaries, the PQ transfer, and the mastering
+ * display and light level metadata a real HDR10 file carries (Quick Sync's tone-map only acts on a frame that has them).
+ * Exported so a test can hold the shape still.
+ */
+export function hdrSampleArgs(out: string): string[] {
+  return ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-frames:v', '12',
+    '-c:v', 'libx265', '-pix_fmt', 'yuv420p10le',
+    '-x265-params', 'log-level=error:hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400',
+    '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-y', out]
+}
+
+/**
+ * The ffmpeg args that prove the GPU decodes an HDR10 sample, tone-maps it and encodes it: the same builder a real HDR
+ * conversion uses, with the decode and the tone-map turned on, resize included. Exported so a test can hold it still.
+ */
+export function toneMapProbeArgs(step: HwCaps, sample: string): string[] {
+  const parts = hwEncodeParts(step.encoder, encodeShape(step.encoder, step), { capped: false, rate: '1000k', buf: '2000k', quality: 26, scale: { w: 320, h: 180 }, scaleExpr: 'scale=320:180', seg: 0, decode: true, tonemap: true })
+  return ['-hide_banner', '-loglevel', 'error', '-nostdin', ...parts.inputArgs, '-i', sample, ...parts.filterArgs, ...parts.codecArgs, '-f', 'null', '-']
+}
+
+/**
+ * Whether the GPU tone-maps HDR into the chosen encode (I3). An HDR source used to put the whole chain on the CPU: decode,
+ * a float tone-map (zscale to linear light in 32-bit planar RGB) and only then the upload, which on four slow cores is far
+ * below real time at 4K. Proved the same way as the decoder: an HDR10 sample is made on the CPU (libx265 10-bit, which
+ * Debian's ffmpeg has) and put through exactly the chain a conversion would use. If ffmpeg cannot make the sample, the
+ * filter is missing (vpp_qsv's tone-map came with FFmpeg 6), or the GPU refuses any step, HDR stays on the CPU path.
+ */
+async function probeToneMap(step: HwCaps): Promise<boolean> {
+  const sample = join(tmpdir(), `flix-hdr10-${process.pid}.mkv`)
+  try {
+    if (!(await runProbe(hdrSampleArgs(sample), 'could not make an HDR sample for the tone-map probe'))) return false
+    return await runProbe(toneMapProbeArgs(step, sample), 'the GPU did not tone-map HDR')
+  } finally { rmSync(sample, { force: true }) }
 }
 
 /** Forget the answer: the switch changed, so the next conversion decides again. */
@@ -212,6 +286,22 @@ export function demoteHardware(why: string) {
   if (chosen && chosen !== 'libx264') hitch('encode', 'a hardware encode failed on a real file, finishing on the CPU', { encoder: chosen, why: why.slice(0, 200) })
   chosen = 'libx264'
   caps = null
+}
+
+/** Files a hardware encode failed on in this process. */
+const hwFailed = new Set<string>()
+/** A GPU that fails this many different files is taken away from every file; fewer is a problem with those files. */
+const HW_FAILS = 3
+/**
+ * A hardware encode failed on this file with an error that names the hardware. That file is converted on the CPU (the
+ * caller asks videoEncode with `cpu`), and the GPU is kept for every other file: one odd file, a run that was stopped on
+ * purpose or a raw input that gave up used to send every later conversion to the CPU until a restart (B94). Only when
+ * several different files have failed is the hardware itself taken to be the problem.
+ */
+export function hardwareFailedOn(file: string, why: string) {
+  hwFailed.add(file)
+  hitch('encode', 'a hardware encode failed on this file, which finishes on the CPU', { file, failedFiles: hwFailed.size, why: why.trim().split('\n').slice(-2).join(' | ').slice(0, 200) })
+  if (hwFailed.size >= HW_FAILS) { demoteHardware(`${hwFailed.size} files failed on the hardware encoder`); hwFailed.clear() }
 }
 
 /**
@@ -249,6 +339,10 @@ export interface HwParams {
   filters?: string[]
   /** Seconds between keyframes; 0 leaves the flag off (a probe wants none). */
   seg: number
+  /** Decode the source on the GPU too, straight into the resize and the encoder (I3). Only with no software filter. */
+  decode?: boolean
+  /** And tone-map it from HDR10 to SDR BT.709 there (I3). Only with `decode`. */
+  tonemap?: boolean
 }
 
 /**
@@ -257,11 +351,28 @@ export interface HwParams {
  * ladder and the conversion each had their own copy of the flags, and the copies disagreed.
  */
 export function hwEncodeParts(kind: 'h264_qsv' | 'h264_vaapi', shape: HwShape, p: HwParams): { inputArgs: string[]; filterArgs: string[]; codecArgs: string[] } {
-  const chain = hwFilters(kind, shape.gpuScale, p.scale, p.scaleExpr, p.filters ?? [])
   const keyframes = p.seg > 0 ? ['-force_key_frames', `expr:gte(t,n_forced*${p.seg})`] : []
   const video = kind === 'h264_qsv'
     ? qsvCodecArgs({ lowPower: shape.lowPower, capped: p.capped, rate: p.rate, buf: p.buf, quality: p.quality })
     : vaapiCodecArgs({ rated: shape.rated, capped: p.capped, rate: p.rate, buf: p.buf, quality: p.quality })
+  // Decoded on the GPU: the frames never come back to system memory, so the resize (or just the move to 8-bit NV12 the
+  // encoder takes) is the GPU's filter too. A software filter (the tone-map) wants system memory, so it keeps the CPU path.
+  if (p.decode && !(p.filters ?? []).length) {
+    const size = p.scale ? `w=${p.scale.w}:h=${p.scale.h}:` : ''
+    // Tone-mapped on the GPU (I3): Quick Sync's VPP does the resize, the move to 8-bit and the HDR10 tone-map in one pass;
+    // VAAPI resizes first (keeping the 10-bit surface) and tone-maps to BT.709 NV12 after. The output is named BT.709 so
+    // the player does not guess.
+    const sdr = p.tonemap ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'] : []
+    const vf = kind === 'h264_qsv'
+      ? `vpp_qsv=${size}format=nv12${p.tonemap ? ':tonemap=1' : ''}`
+      : p.tonemap
+        ? `${p.scale ? `scale_vaapi=w=${p.scale.w}:h=${p.scale.h},` : ''}tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709`
+        : `scale_vaapi=${size}format=nv12`
+    return kind === 'h264_qsv'
+      ? { inputArgs: ['-init_hw_device', 'qsv=qsv:hw', '-hwaccel', 'qsv', '-hwaccel_device', 'qsv', '-hwaccel_output_format', 'qsv'], filterArgs: ['-vf', vf], codecArgs: [...video, ...sdr, ...keyframes] }
+      : { inputArgs: ['-hwaccel', 'vaapi', '-hwaccel_device', GPU_DEVICE, '-hwaccel_output_format', 'vaapi'], filterArgs: ['-vf', vf], codecArgs: [...video, ...sdr, ...keyframes] }
+  }
+  const chain = hwFilters(kind, shape.gpuScale, p.scale, p.scaleExpr, p.filters ?? [])
   return {
     // Quick Sync names the device before the input, and only when something is uploaded. VAAPI always names it.
     inputArgs: kind === 'h264_qsv'
@@ -314,7 +425,21 @@ export interface VideoEncode {
   filterArgs: string[]
   /** The video codec flags. */
   codecArgs: string[]
+  /** The source is decoded on the GPU (I3). */
+  hwDecode?: boolean
+  /** And its HDR is tone-mapped there, not by the CPU's float tone-map (I3). */
+  gpuToneMap?: boolean
 }
+
+/**
+ * An HDR source that has to come out as SDR. `cpu` is the software tone-map (null when this ffmpeg has none, in which case
+ * the CPU path passes HDR through as before). The GPU's tone-map is used instead only where the startup probe proved it,
+ * for the kind of source the probe used: HEVC, 10-bit 4:2:0, PQ. HLG and anything else keep the CPU path exactly.
+ */
+export interface ToneMap { kind: 'pq' | 'hlg'; cpu: string | null }
+
+/** The 10-bit 4:2:0 layouts the tone-map probe's sample is decoded as. */
+const TEN_BIT_420 = new Set(['yuv420p10le', 'p010le'])
 
 /**
  * The video side of an encode: the GPU when there is one, otherwise x264 at the current profile, threaded so two jobs at
@@ -323,9 +448,12 @@ export interface VideoEncode {
  * its point is the bitrate, so the GPU is held to the profile's rate for that size instead of a quality level (x264 is
  * capped either way).
  */
-export async function videoEncode(height: number | undefined, _fps: number | undefined, opts: { capped?: boolean; scale?: EncodeTarget | null; scaleExpr?: string; filters?: string[] } = {}, seg = 4): Promise<VideoEncode> {
+export async function videoEncode(height: number | undefined, _fps: number | undefined, opts: { capped?: boolean; scale?: EncodeTarget | null; scaleExpr?: string; filters?: string[]; codec?: string; pixFmt?: string; cpu?: boolean; toneMap?: ToneMap } = {}, seg = 4): Promise<VideoEncode> {
   const h = bucket(height)
-  const encoder = await pickEncoder()
+  // The software chain an HDR source gets anywhere the GPU's tone-map is not used: the CPU tone-map first, as it always was.
+  const swFilters = [...(opts.toneMap?.cpu ? [opts.toneMap.cpu] : []), ...(opts.filters ?? [])]
+  // `cpu`: this file failed on the hardware encoder, so it alone goes to x264 (see hardwareFailedOn).
+  const encoder = opts.cpu ? 'libx264' : await pickEncoder()
   const profile = profileName()
   const rate = PROFILES[profile].rate[h], buf = PROFILES[profile].buf[h]
   const q = PROFILES[profile].crf[h] + 1
@@ -334,15 +462,27 @@ export async function videoEncode(height: number | undefined, _fps: number | und
     // resize without the low-power session it needs is not a rung at all, so the resize goes to the CPU and says so.
     const shape = encodeShape(encoder, { lowPower: caps?.lowPower ?? false, gpuScale: caps?.gpuScale ?? false, rated: caps?.rated ?? false })
     if (caps?.gpuScale && !shape.gpuScale) hitch('encode', 'the resize is on the CPU: the GPU resize needs the low-power session, which this encoder did not prove', { encoder, lowPower: shape.lowPower })
+    // Decoded on the GPU only where the startup probe proved this codec, in the plain 8-bit 4:2:0 layout the probe used, and
+    // with no software filter in the chain. Anything else is decoded on the CPU exactly as before.
+    // An HDR source is tone-mapped on the GPU only where the probe proved it, for the source the probe used (HEVC, 10-bit
+    // 4:2:0, PQ), and with no other software filter: then decode, resize, tone-map and encode all stay on the device.
+    const gpuToneMap = !!opts.toneMap && opts.toneMap.kind === 'pq' && !!caps?.tonemap && opts.codec === 'hevc' && TEN_BIT_420.has(opts.pixFmt ?? '') && !(opts.filters ?? []).length
+    if (gpuToneMap) {
+      return {
+        encoder, profile, hwDecode: true, gpuToneMap: true,
+        ...hwEncodeParts(encoder, shape, { capped: !!opts.capped, rate, buf, quality: q, scale: opts.scale ?? null, scaleExpr: opts.scaleExpr, filters: [], seg, decode: true, tonemap: true }),
+      }
+    }
+    const hwDecode = !!opts.codec && !!caps?.decode?.includes(opts.codec) && (!opts.pixFmt || opts.pixFmt === 'yuv420p') && !swFilters.length
     return {
-      encoder, profile,
-      ...hwEncodeParts(encoder, shape, { capped: !!opts.capped, rate, buf, quality: q, scale: opts.scale ?? null, scaleExpr: opts.scaleExpr, filters: opts.filters ?? [], seg }),
+      encoder, profile, ...(hwDecode ? { hwDecode } : {}),
+      ...hwEncodeParts(encoder, shape, { capped: !!opts.capped, rate, buf, quality: q, scale: opts.scale ?? null, scaleExpr: opts.scaleExpr, filters: swFilters, seg, decode: hwDecode }),
     }
   }
   const P = PROFILES[profile]
   // One core left for the server, qBittorrent and the stream itself.
   const threads = Math.max(1, Math.min(4, cpus().length - Math.max(1, config.transcode.maxJobs - 1)))
-  const filters = [...(opts.scaleExpr ? [opts.scaleExpr] : []), ...(opts.filters ?? [])]
+  const filters = [...(opts.scaleExpr ? [opts.scaleExpr] : []), ...swFilters]
   return {
     encoder, profile, inputArgs: [],
     filterArgs: filters.length ? ['-vf', filters.join(',')] : [],
@@ -352,19 +492,24 @@ export async function videoEncode(height: number | undefined, _fps: number | und
   }
 }
 
+/** The least video a run must have made for its timing to say anything about the encoder's speed. */
+export const PACE_MIN_MS = 30_000
+
 /**
  * One encode took this long for this much video. If it could not keep up and there is a cheaper rung, take it
  * for the rest of the process (the saved setting is untouched), so the next job is not queued behind the same
  * mistake. Called by the transcode path with real timings, never on a guess.
  */
-export function notePace(label: string, tookMs: number, videoMs: number) {
-  if (videoMs <= 0 || tookMs <= 0) return
+export function notePace(label: string, tookMs: number, videoMs: number, encoder?: Encoder) {
+  // A run of a piece or two is mostly ffmpeg starting up, not encoding: it says nothing about the encoder's speed (B45).
+  if (videoMs < PACE_MIN_MS || tookMs <= 0) return
   const speed = videoMs / tookMs
   if (speed >= 1.1) return
   const from = profileName()
   const to = CHEAPER[from]
-  hitch('encode', `encode fell behind real time (${speed.toFixed(2)}x)`, { label, profile: from, tookMs, videoMs })
-  if (!to) return
+  hitch('encode', `encode fell behind real time (${speed.toFixed(2)}x)`, { label, profile: from, tookMs, videoMs, encoder: encoder ?? null })
+  // On the GPU the profile only sets the bitrate, so a cheaper one costs picture quality and buys no speed at all (B45).
+  if (!to || (encoder && encoder !== 'libx264')) return
   runtimeProfile = to
   diag('encode', `stepped the encoder down from ${from} to ${to}`, { label, speed: Number(speed.toFixed(2)) })
 }
@@ -381,6 +526,10 @@ export async function encoderInfo() {
     /** Whether the resize is being done by the GPU, which is where most of the saving is on this box. */
     gpuScale: !!caps?.gpuScale,
     lowPower: !!caps?.lowPower,
+    /** The source codecs decoded on the GPU (I3). */
+    hwDecode: caps?.decode ?? [],
+    /** HDR10 is tone-mapped on the GPU, proved at startup (I3). */
+    hdrToneMap: !!caps?.tonemap,
     rateControl,
     profile: profileName(),
     savedProfile: config.transcode.profile,

@@ -87,3 +87,23 @@ test('a file that could not be built stands aside, so the one behind it gets its
   assert.equal(after.some((c) => c.torrentId === 5), false, 'the one that failed is not offered again straight away')
   assert.deepEqual([after[0].torrentId, after[0].fileIndex], [6, 0], 'and the next download is now the head of the queue')
 })
+
+// The tick builds one copy a minute, and used to walk every download on the box (an engine question each) to find it, then
+// plan every finished episode again twice a day because the marker lapsed after keepHours (I46).
+test('the tick asks for one candidate and the walk stops at the first', async () => {
+  const asked: string[] = []
+  const counting: Files = async (hash: string) => { asked.push(hash); return engine(hash) }
+  const one = await prebuildCandidates(counting, 1)
+  assert.deepEqual(one.map((c) => [c.torrentId, c.fileIndex]), [[2, 0]], 'the newest download with a finished episode')
+  // Newest first: the downloads before the pack have nothing to offer this engine, and the one after it is never asked about.
+  assert.equal(asked[asked.length - 1], 'pack', 'the walk ended at the download that gave the candidate')
+  assert.equal(asked.includes('single'), false, 'an older download was never asked about')
+})
+
+test('a file planned once is never planned again, however long ago that was', async () => {
+  seed(7, 'single', { addedAt: 7000 })
+  assert.ok((await prebuildCandidates(engine)).some((c) => c.torrentId === 7))
+  // Planned a year ago: still planned. The marker lapsed after keepHours before, and the episode was planned again.
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('prebuild:7:0', String(now() - 365 * 86400))
+  assert.equal((await prebuildCandidates(engine)).some((c) => c.torrentId === 7), false)
+})

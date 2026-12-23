@@ -18,12 +18,14 @@ process.env.AUTO_PAUSE_FREE_PCT = '100' // nothing is fetched ahead of time: the
 
 const state: Record<string, any> = {}
 const deleted: string[] = []
+const asked: string[] = []
 const fake = createServer((req, res) => {
   const u = new URL(req.url ?? '/', 'http://x')
+  asked.push(req.url ?? '')
   if (u.pathname === '/api/v2/auth/login') { res.writeHead(200, { 'set-cookie': 'SID=1' }); return res.end('Ok.') }
   if (u.pathname === '/api/v2/torrents/info') {
-    const hash = u.searchParams.get('hashes')
-    const list = hash ? (state[hash] ? [state[hash]] : []) : Object.values(state)
+    const hash = u.searchParams.get('hashes') // one hash, or several joined with | (as qBittorrent takes them)
+    const list = hash ? hash.split('|').filter((h) => state[h]).map((h) => state[h]) : Object.values(state)
     res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(list))
   }
   if (u.pathname === '/api/v2/torrents/delete') {
@@ -92,6 +94,23 @@ test('a child sees the picks but cannot remove them', async () => {
   assert.equal(deleted.length, 0)
 })
 
+test('a child is only shown picks from shows its ratings allow, and not who is still to watch them (B2)', async () => {
+  // A cartoon the kid may see, seeded and unwatched: a 'seeded' pick that names who has not watched it.
+  add(601, 6, 'Cartoon', 1, { gb: 1, hours: 200, ratio: 2 })
+  db.prepare("INSERT OR REPLACE INTO series_meta (series_id, rating, source, fetched_at) VALUES (6, 'TV-Y', 'test', 0)").run()
+  try {
+    const grown = (await get('/api/space/advice')).json().shows
+    const cartoon = grown.find((x: any) => x.name === 'Cartoon')
+    assert.ok(cartoon, 'a grown-up sees it')
+    const kids = (await get('/api/space/advice', kidCookie)).json().shows
+    assert.deepEqual(kids.map((x: any) => x.name), ['Cartoon'], 'the Unrated shows are not named to the kid')
+    assert.deepEqual(kids[0].waiting, [], 'nor who is still to watch')
+    if (cartoon.waiting.length === 0) assert.fail('the grown-up is told who is still to watch it')
+  } finally {
+    db.prepare('DELETE FROM downloads WHERE torrent_id = 601').run(); delete state.h601
+  }
+})
+
 test('removing is only ever of a pick: anything else is refused and nothing goes', async () => {
   for (const [seriesId, tier] of [[3, 'seeded'], [4, 'seeded'], [5, 'watched'], [2, 'watched']] as const) {
     const r = await post('/api/space/free', { seriesId, tier })
@@ -130,4 +149,15 @@ test('the next episode held back for space is said back to the player, so it can
   // Once it is here (or on its way) there is nothing to ask about.
   down.run(902, 'h902', T)
   assert.equal((await post('/api/prefetch', ask)).json().noRoom, undefined)
+})
+
+test('a torrent id from another show is not used to switch on that pack’s next file (B69)', async () => {
+  // Show 9 (Unrated) is the one asked about; torrent 950 is a pack of show 5's with a file after file 0.
+  db.prepare(`INSERT INTO releases (torrent_id, series_id, series, group_name, season, episode, is_pack, info_hash, fetched_at) VALUES (950, 5, 'Being Watched', 'G', 1, NULL, 1, 'hpack950', 0)`).run()
+  db.prepare('INSERT INTO pack_files (torrent_id, idx, path, size, season, episode) VALUES (950, 0, ?, 1, 1, 1), (950, 1, ?, 1, 1, 2)').run('a/E01.mkv', 'a/E02.mkv')
+  asked.length = 0
+  await post('/api/space/next', { seriesId: 9, season: 1, label: 'S01E01', torrentId: 950, fileIndex: 0 })
+  await post('/api/prefetch', { seriesId: 9, season: 1, label: 'S01E01', torrentId: 950, fileIndex: 0 })
+  await new Promise((r) => setTimeout(r, 50))
+  assert.ok(!asked.some((u) => u.includes('hpack950')), 'the engine is never asked about the other show’s pack')
 })

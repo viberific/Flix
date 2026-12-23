@@ -228,8 +228,13 @@ export function queueDetails(seriesId: number): Promise<void> {
       if (!t) return
       let d: any = null
       // TMDB's show, by its TVDB id, else by its IMDb id (some shows on BTN carry only one of them, or a TVDB id TMDB lacks).
-      let id = config.tmdb.apiKey && t.tvdb_id ? (await tmdb(`/find/${t.tvdb_id}?external_source=tvdb_id`).catch(() => null))?.tv_results?.[0]?.id : null
-      if (!id && config.tmdb.apiKey && /^tt\d+$/.test(t.imdb_id ?? '')) id = (await tmdb(`/find/${t.imdb_id}?external_source=imdb_id`).catch(() => null))?.tv_results?.[0]?.id ?? null
+      // TMDB answers an id it does not know with an empty list, so an error here is TMDB failing (slow, rate limited, down),
+      // not "no such show". Swallowed, it wrote an empty summary and cast and marked them fresh for two weeks. Now the
+      // summary and cast already kept stay, and the row is asked about again within hours (see `tmdbFailed` below).
+      let tmdbFailed = false
+      const find = (q: string) => tmdb(q).catch((e) => { tmdbFailed = true; console.warn(`[details] TMDB for series ${seriesId}: ${e.message}`); return null })
+      let id = config.tmdb.apiKey && t.tvdb_id ? (await find(`/find/${t.tvdb_id}?external_source=tvdb_id`))?.tv_results?.[0]?.id : null
+      if (!id && config.tmdb.apiKey && /^tt\d+$/.test(t.imdb_id ?? '')) id = (await find(`/find/${t.imdb_id}?external_source=imdb_id`))?.tv_results?.[0]?.id ?? null
       // Videos with no language set are asked for too: many shows' only trailers carry none, and were never seen.
       if (id) d = await tmdb(`/tv/${id}?append_to_response=aggregate_credits,videos&include_video_language=en,null`)
       const cast = (d?.aggregate_credits?.cast ?? []).slice(0, 12).map((c: any) => ({ name: String(c.name), role: String(c.roles?.[0]?.character ?? ''), photo: c.profile_path ? `${config.art.tmdbImages}/w185${c.profile_path}` : null }))
@@ -295,7 +300,11 @@ export function queueDetails(seriesId: number): Promise<void> {
         if (!ownClips.has(id) && (!c.title || !clipTitleFits(c.title, t.series, facts))) continue // a stranger's video needs its title to say so
         clips.push(id)
       }
-      db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, clips, v) VALUES (?,?,?,?,?,?,?,?,?)').run(seriesId, d?.overview || null, JSON.stringify(cast), trailers[0] ?? null, year, now(), JSON.stringify(trailers), JSON.stringify(clips), DETAILS_V)
+      // TMDB failed: what was kept stays, and the row goes stale in six hours rather than two weeks.
+      const kept = tmdbFailed ? db.prepare('SELECT overview, cast_json FROM series_details WHERE series_id = ?').get(seriesId) as { overview: string | null; cast_json: string | null } | undefined : undefined
+      const overview = d?.overview || kept?.overview || null
+      const castJson = cast.length || !kept?.cast_json ? JSON.stringify(cast) : kept.cast_json
+      db.prepare('INSERT OR REPLACE INTO series_details (series_id, overview, cast_json, trailer, year, fetched_at, trailers, clips, v) VALUES (?,?,?,?,?,?,?,?,?)').run(seriesId, overview, castJson, trailers[0] ?? null, year, tmdbFailed ? now() - 14 * 86400 + 6 * 3600 : now(), JSON.stringify(trailers), JSON.stringify(clips), DETAILS_V)
     } catch (e: any) { failedAt.set(seriesId, Date.now()); console.warn(`[details] series ${seriesId}: ${e.message}`) }
   })().finally(() => { pending.delete(seriesId) }) // always after the set below: a finally never runs synchronously
   pending.set(seriesId, p)

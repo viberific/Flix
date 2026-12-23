@@ -188,7 +188,7 @@ test('ratings: allowed lists and viewing rules', () => {
 })
 
 const { btnKeyStatus, setBtnApiKey } = await import('../src/settings.ts')
-const { btnCall, RateLimitError, IpNotAuthorizedError } = await import('../src/btn/client.ts')
+const { btnCall, RateLimitError, IpNotAuthorizedError, clearBtnPause } = await import('../src/btn/client.ts')
 
 test('settings: saved BTN key overrides the environment, status never exposes it, clearing reverts', () => {
   config.btn.apiKey = ''
@@ -212,6 +212,7 @@ test('BTN client: no jsonrpc field, -32002 is a rate limit, -32004 is an unappro
     assert.ok(!('jsonrpc' in sent) && sent.id && sent.params.key === 'k')
     reply = { result: null, error: { code: -32002, message: 'Call limit exceeded' } }
     await assert.rejects(btnCall('userInfo'), RateLimitError)
+    clearBtnPause() // BTN's limit reply pauses every call (see btn.test.ts); this test goes on to other replies
     reply = { result: null, error: { code: -32004, message: 'IP not authorised' } }
     await assert.rejects(btnCall('userInfo'), IpNotAuthorizedError)
     reply = { result: null, error: { code: 0, message: 'boom' } }
@@ -373,22 +374,22 @@ test('torrentFiles reads single- and multi-file torrents', () => {
 
 const { createUser, createInvite, redeemInvite, newSession, sessionUser, tvToken, userForTvToken, login, hasPassword, setOwnPassword } = await import('../src/auth.ts')
 
-test('a child account (not admin, no TV-MA) signs in by name alone; everyone else needs a password', () => {
+test('a child account (not admin, no TV-MA) signs in by name alone; everyone else needs a password', async () => {
   assert.throws(() => createUser('pwless', '', false), /8 characters/)
   assert.throws(() => createUser('pwless', '', false, ['TV-14', 'TV-MA']), /8 characters/)
   assert.throws(() => createUser('pwless', '', true, ['TV-Y']), /8 characters/)
   const kid = createUser('pwless', '', false, ['TV-Y', 'Unrated'])
   assert.equal(hasPassword(kid.id), false)
-  assert.ok(login('pwless', ''))
-  assert.ok(login('pwless', 'anything'), 'a child is never asked for one')
-  setOwnPassword(kid.id, '', 'kidpassword1') // no current password to prove
+  assert.ok('token' in await login('pwless', ''))
+  assert.ok('token' in await login('pwless', 'anything'), 'a child is never asked for one')
+  await setOwnPassword(kid.id, '', 'kidpassword1') // no current password to prove
   assert.equal(hasPassword(kid.id), true)
   const teen = createUser('teenpw', 'password123', false, ['TV-14'])
-  assert.ok(login('teenpw', ''), 'a child with a password still signs in without it')
-  assert.equal(login('nobody-here', ''), null)
+  assert.ok('token' in await login('teenpw', ''), 'a child with a password still signs in without it')
+  assert.ok('refused' in await login('nobody-here', ''))
   createUser('grownpw', 'password123', false, ['TV-MA'])
-  assert.equal(login('grownpw', ''), null)
-  assert.ok(login('grownpw', 'password123'))
+  assert.ok('refused' in await login('grownpw', ''))
+  assert.ok('token' in await login('grownpw', 'password123'))
   assert.ok(teen)
 })
 
@@ -1758,8 +1759,9 @@ test('prefs: caption size is kept per person and per kind of screen; anything el
   setPrefs(a.id, { 'cueSize.tv': 'l' })
   assert.deepEqual(setPrefs(a.id, { 'cueSize.phone': 's' }).prefs, { 'cueSize.tv': 'l', 'cueSize.phone': 's' })
   for (const bad of [{ 'cueSize.tv': 'huge' }, { 'evil.tv': 'l' }, { 'cueSize.fridge': 'm' }, { 'cueSize.tv.x': 'm' }]) assert.throws(() => setPrefs(a.id, bad), /Not a setting/)
-  const tok = login('prefa', 'password123')!
-  assert.deepEqual(userFor({ headers: { cookie: `flix_session=${tok}` } } as any)!.prefs, { 'cueSize.tv': 'l', 'cueSize.phone': 's' }, 'a refused change leaves the rest')
+  const r = await login('prefa', 'password123')
+  assert.ok('token' in r)
+  assert.deepEqual(userFor({ headers: { cookie: `flix_session=${r.token}` } } as any)!.prefs, { 'cueSize.tv': 'l', 'cueSize.phone': 's' }, 'a refused change leaves the rest')
   assert.deepEqual(setPrefs(b.id, {}).prefs, {}, 'another person has their own')
 })
 

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Presentation;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
@@ -18,6 +19,7 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -43,9 +45,12 @@ import androidx.car.app.navigation.model.NavigationTemplate;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.IconCompat;
 import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 
 import com.viberific.flix.R;
+
+import java.util.Collections;
 
 /**
  * The same Flix web app as on the phone, drawn onto the car's screen. Android Auto lets an app draw only onto a
@@ -58,8 +63,12 @@ import com.viberific.flix.R;
  * --car-b, in CSS pixels), so nothing sits in a band cut off the top: the strip holds Flix's own header (the logo, search
  * and the account menu) over the page's top band, and while an episode is open, the Flix mark alone, which goes home.
  *
- * Parked only: while the car reports that it is moving, the page is paused and covered. A car that reports no speed
- * at all cannot be told from a parked one, and is treated as parked.
+ * Parked only: the page is paused and covered unless the car says it is standing still. Not knowing counts as moving:
+ * until the first reading arrives, while the car reports no speed, when the car speed permission has not been granted
+ * (it is asked for when the screen opens), and on a host that gives an app no speed at all.
+ *
+ * Switching the car screen to another app (Maps) and back keeps the page as it was: the virtual display keeps running
+ * with no surface while the car shows something else, and is given the new surface on the way back.
  */
 final class FlixScreen extends Screen implements SurfaceCallback {
     private static final String PREFS = "flix", KEY_URL = "server";
@@ -67,6 +76,11 @@ final class FlixScreen extends Screen implements SurfaceCallback {
     /** The page is laid out about this many CSS pixels wide whatever the car's resolution, so tiles are finger-sized. */
     private static final int CSS_WIDTH = 960;
     private static final float MOVING_MPS = 0.5f;
+    private static final String CAR_SPEED = "com.google.android.gms.permission.CAR_SPEED";
+    private static final String WHY_MOVING = "Flix is for when the car is parked.";
+    private static final String WHY_UNKNOWN = "Flix plays once the car says it is parked.";
+    private static final String WHY_NO_PERMISSION = "Flix needs to see the car's speed to know it is parked. Allow it on your phone.";
+    private static final String WHY_NO_SPEED = "This car does not tell Flix whether it is parked, so Flix stays covered.";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final OnCarDataAvailableListener<Speed> speedListener = this::onSpeed;
@@ -81,7 +95,15 @@ final class FlixScreen extends Screen implements SurfaceCallback {
     private WebChromeClient.CustomViewCallback fullscreenCallback;
     private String lastUrl;
     private Rect visible;
-    private boolean moving;
+    /** Covered until the car says it is standing still (see the class comment). */
+    private boolean moving = true;
+    private String coverWhy = WHY_UNKNOWN;
+    private boolean listening;
+    /** The size and density the virtual display was made with: a surface of the same shape takes over the display as it is. */
+    private int shownW, shownH, shownDpi;
+    private final com.viberific.flix.PageTrust trust = new com.viberific.flix.PageTrust();
+    /** The page's FlixCar bridge, for the server's main frame only. Made with each WebView. */
+    private com.viberific.flix.PageBridge bridge;
     /** An episode is open (see Bridge): the strip is the Flix mark alone, which goes home; the player has its own controls. */
     private boolean immersive;
 
@@ -135,7 +157,11 @@ final class FlixScreen extends Screen implements SurfaceCallback {
         if (web == null) return;
         web.evaluateJavascript("!!(window.__flixCar&&window.__flixCar('" + what + "'))", r -> {
             String url = serverUrl();
-            if (!"true".equals(r) && !"search".equals(what) && !"menu".equals(what) && web != null && url != null) web.loadUrl(url);
+            if (!"true".equals(r) && !"search".equals(what) && !"menu".equals(what) && web != null && url != null) {
+                trust.reset(url);
+                trust.loading();
+                web.loadUrl(url);
+            }
         });
     }
 
@@ -146,31 +172,63 @@ final class FlixScreen extends Screen implements SurfaceCallback {
 
     // ---- speed ----
 
+    /** The car's speed needs a permission the user grants on the phone; it is asked for here, when it is missing. */
     private void watchSpeed() {
+        if (ContextCompat.checkSelfPermission(getCarContext(), CAR_SPEED) == PackageManager.PERMISSION_GRANTED) {
+            listenToSpeed();
+            return;
+        }
+        setMoving(true, WHY_NO_PERMISSION);
+        try {
+            getCarContext().requestPermissions(Collections.singletonList(CAR_SPEED), (granted, rejected) -> {
+                if (granted.contains(CAR_SPEED)) listenToSpeed();
+                else setMoving(true, WHY_NO_PERMISSION);
+            });
+        } catch (Throwable e) {
+            setMoving(true, WHY_NO_SPEED);
+        }
+    }
+
+    private void listenToSpeed() {
+        if (listening || getLifecycle().getCurrentState() == Lifecycle.State.DESTROYED) return;
+        setMoving(true, WHY_UNKNOWN);
         try {
             getCarContext().getCarService(CarHardwareManager.class).getCarInfo()
                     .addSpeedListener(ContextCompat.getMainExecutor(getCarContext()), speedListener);
-        } catch (Throwable ignored) {
-            // No speed from this car or host: treated as parked (see the class comment).
+            listening = true;
+        } catch (Throwable e) {
+            // No speed from this car or host: it stays covered (see the class comment).
+            setMoving(true, WHY_NO_SPEED);
         }
     }
 
     private void unwatchSpeed() {
+        if (!listening) return;
+        listening = false;
         try {
             getCarContext().getCarService(CarHardwareManager.class).getCarInfo().removeSpeedListener(speedListener);
         } catch (Throwable ignored) {
         }
     }
 
+    /** Any reading that is not a speed -- unavailable, unknown, an error -- covers the page until a real one comes. */
     private void onSpeed(Speed speed) {
         CarValue<Float> v = speed.getRawSpeedMetersPerSecond();
-        if (v.getStatus() != CarValue.STATUS_SUCCESS || v.getValue() == null) return;
-        setMoving(v.getValue() > MOVING_MPS);
+        if (!known(v)) v = speed.getDisplaySpeedMetersPerSecond();
+        if (!known(v)) { setMoving(true, WHY_UNKNOWN); return; }
+        // Backing up reads as a negative speed.
+        boolean now = Math.abs(v.getValue()) > MOVING_MPS;
+        setMoving(now, now ? WHY_MOVING : coverWhy);
     }
 
-    private void setMoving(boolean now) {
-        if (moving == now) return;
+    private static boolean known(CarValue<Float> v) {
+        return v != null && v.getStatus() == CarValue.STATUS_SUCCESS && v.getValue() != null;
+    }
+
+    private void setMoving(boolean now, String why) {
+        if (moving == now && why.equals(coverWhy)) return;
         moving = now;
+        coverWhy = why;
         applyCover();
     }
 
@@ -186,6 +244,7 @@ final class FlixScreen extends Screen implements SurfaceCallback {
 
     private void applyCover() {
         if (cover == null) return;
+        cover.setText(coverWhy);
         cover.setVisibility(moving ? View.VISIBLE : View.GONE);
         if (web != null) web.evaluateJavascript(HOLD_JS + "(" + moving + ")", null);
     }
@@ -194,13 +253,24 @@ final class FlixScreen extends Screen implements SurfaceCallback {
 
     @Override
     public void onSurfaceAvailable(@NonNull SurfaceContainer surface) {
+        int w = surface.getWidth(), h = surface.getHeight();
+        int dpi = Math.max(160, Math.min(320, w * 160 / CSS_WIDTH));
+        // Back from another app on the car screen, at the same size: the page carries on where it was, on the new surface.
+        // (A Presentation closes itself when its display changes size, so a different shape starts afresh below.)
+        if (surface.getSurface() != null && display != null && presentation != null && presentation.isShowing()
+                && w == shownW && h == shownH && dpi == shownDpi) {
+            container = surface;
+            display.setSurface(surface.getSurface());
+            if (web != null) web.onResume();
+            applyVisibleArea();
+            return;
+        }
         teardown();
         container = surface;
         if (surface.getSurface() == null) return;
-        int w = surface.getWidth(), h = surface.getHeight();
-        int dpi = Math.max(160, Math.min(320, w * 160 / CSS_WIDTH));
         DisplayManager dm = (DisplayManager) getCarContext().getSystemService(Context.DISPLAY_SERVICE);
         display = dm.createVirtualDisplay("FlixCar", w, h, dpi, surface.getSurface(), DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
+        shownW = w; shownH = h; shownDpi = dpi;
         presentation = new Presentation(getCarContext(), display.getDisplay());
         root = new FrameLayout(presentation.getContext());
         root.setBackgroundColor(BG);
@@ -208,12 +278,15 @@ final class FlixScreen extends Screen implements SurfaceCallback {
         presentation.show();
         applyVisibleArea();
 
-        String url = lastUrl != null ? lastUrl : serverUrl();
-        if (url == null) {
+        String server = serverUrl();
+        if (server == null) {
             root.addView(message("Open Flix on your phone and enter your server's address first."));
             return;
         }
-        openWeb(url);
+        // The page the car was last on, if it is still the server the phone app points at; otherwise the server itself
+        // (the phone may have been pointed at another server since).
+        trust.reset(server);
+        openWeb(lastUrl != null && trust.owns(lastUrl) ? lastUrl : server);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -230,8 +303,34 @@ final class FlixScreen extends Screen implements SurfaceCallback {
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-        web.addJavascriptInterface(new Bridge(), "FlixCar");
+        // FlixCar reaches the server's main frame and nothing else -- not the trailer frames inside it (see PageBridge).
+        Bridge car = new Bridge();
+        bridge = new com.viberific.flix.PageBridge(c, web, trust);
+        bridge.add("FlixCar", car.calls, car);
+        bridge.sync();
         web.setWebViewClient(new WebViewClient() {
+            // Only the server's own pages: an outside link (a trailer's "Find it on YouTube") would replace Flix on the
+            // car screen and be handed the bridge, and the car has no browser to send it to, so it is not followed.
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                if (!trust.keeps(req)) return true;
+                if (bridge != null) bridge.syncDuringNavigation();
+                return false;
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (!trust.keeps(url, false)) return true;
+                if (bridge != null) bridge.syncDuringNavigation();
+                return false;
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                if (bridge != null) bridge.pageCommitted(url);
+            }
+
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 // A new page has no player open: whatever the last one asked for is over.
@@ -240,6 +339,8 @@ final class FlixScreen extends Screen implements SurfaceCallback {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                trust.loaded();
+                if (bridge != null) bridge.pageFinished(url);
                 applyCover();
                 applyVisibleArea();
             }
@@ -271,6 +372,10 @@ final class FlixScreen extends Screen implements SurfaceCallback {
         cover.setBackgroundColor(BG);
         root.addView(cover, matchParent());
         applyCover();
+        // The phone app pauses every WebView's timers while it is out of sight; the car's page needs them running.
+        web.resumeTimers();
+        FlixCarService.openScreens++;
+        trust.loading();
         web.loadUrl(url);
     }
 
@@ -295,6 +400,8 @@ final class FlixScreen extends Screen implements SurfaceCallback {
             lastUrl = web.getUrl();
             web.destroy();
             web = null;
+            bridge = null;
+            FlixCarService.openScreens--;
         }
         fullscreenView = null;
         fullscreenCallback = null;
@@ -303,12 +410,25 @@ final class FlixScreen extends Screen implements SurfaceCallback {
         root = null;
         if (presentation != null) { presentation.dismiss(); presentation = null; }
         if (display != null) { display.release(); display = null; }
+        shownW = shownH = shownDpi = 0;
         container = null;
     }
 
+    /**
+     * The car shows something else (Maps, another app) or the screen is closing. The page is kept, on a display with no
+     * surface, and paused as the phone app pauses when it goes out of sight; onSurfaceAvailable gives it a surface again,
+     * and the screen's own end (onDestroy) lets it go.
+     */
     @Override
     public void onSurfaceDestroyed(@NonNull SurfaceContainer surface) {
-        teardown();
+        finishDrag();
+        container = null;
+        if (display != null) display.setSurface(null);
+        if (web != null) {
+            web.evaluateJavascript("(function(){try{window.__flixAway&&window.__flixAway()}catch(e){}"
+                    + "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})})()", null);
+            web.onPause();
+        }
     }
 
     @Override
@@ -319,9 +439,12 @@ final class FlixScreen extends Screen implements SurfaceCallback {
 
     /** What the page can ask of the car screen. Called on the WebView's own thread, so it is passed over to the main one. */
     private final class Bridge {
+        /** The same call as a PageBridge message (see there). */
+        final com.viberific.flix.PageBridge.Calls calls = (m, a, answer) -> { if ("immersive".equals(m)) immersive(a.optBoolean(0, false)); };
+
         @JavascriptInterface
         public void immersive(boolean on) {
-            main.post(() -> setImmersive(on));
+            main.post(() -> { if (web != null && trust.owns(web.getUrl())) setImmersive(on); });
         }
     }
 

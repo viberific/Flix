@@ -3,11 +3,12 @@ import { cpus, loadavg } from 'node:os'
 import { markFileDone } from './wanted.ts'
 import { db } from './db.ts'
 import { fileInfo } from './streaming.ts'
-import { keyframes, probe } from './transcode.ts'
+import { hlsBusy, keyframes, playingNow, probe } from './transcode.ts'
 import { offlineReadyPath } from './offline.ts'
 import { buildSprite, spriteMeta } from './sprites.ts'
 import { creditsNeedsWork, measureCredits, saveCredits } from './credits.ts'
-import { measureSegments, segmentsNeedWork } from './segments.ts'
+import { measureSegments, segmentsNeedWork, segmentsRow } from './segments.ts'
+import { introDbFor } from './introdb.ts'
 import { diag } from './diag.ts'
 
 /**
@@ -32,8 +33,24 @@ const SEGMENTS_PER_PASS = 3
 /** How many other episodes each one is compared with: one is enough when it shares both; three settle a disagreement. */
 const MAX_PARTNERS = 3
 
-/** The box is doing something else (a conversion, several streams): leave it alone and try on the next pass. */
-const tooBusy = () => loadavg()[0] > Math.max(1, cpus().length * 0.6)
+/**
+ * The box is doing something else: leave it alone and try on the next pass. The load average alone missed the case that
+ * matters most (I17): a direct play costs almost no CPU, so the load stayed low while this pass read whole files off the
+ * same USB drive the episode on screen was being read from. Anything playing or converting now counts as busy.
+ */
+const tooBusy = () => loadavg()[0] > Math.max(1, cpus().length * 0.6) || playingNow() || hlsBusy()
+
+/**
+ * Files with no other finished episode of their season to be compared with yet, and when to look again. Such a file was
+ * looked at again every three minutes for ever, a database walk and an engine question for each (I54): the wait doubles
+ * from a quarter of an hour, up to six hours.
+ */
+const lonely = new Map<string, { until: number; wait: number }>()
+const LONELY_FIRST_MS = 15 * 60_000, LONELY_MAX_MS = 6 * 3600_000
+/** Files whose credits a better source already gives (TheIntroDB, or the shared sound): no decode is spent on them (I54). */
+const creditsKnown = new Set<string>()
+const creditsElsewhere = (t: number, f: number, duration?: number) =>
+  segmentsRow(t, f)?.creditsAt != null || (!!duration && introDbFor(t, f, duration)?.creditsAt != null)
 
 export async function planExtras() {
   if (busy) return
@@ -49,8 +66,9 @@ export async function planExtras() {
       const t = r.torrent_id, f = r.file_index, key = `${t}:${f}`
       if ((tried.get(key) ?? 0) >= 2) continue // a file ffmpeg cannot read is not worth a third go
       const wantSprite = !spriteMeta(t, f)
-      const wantCredits = creditsDone < CREDITS_PER_PASS && creditsNeedsWork(t, f)
-      const wantSegments = segmentsDone < SEGMENTS_PER_PASS && segmentsNeedWork(t, f)
+      let wantCredits = creditsDone < CREDITS_PER_PASS && !creditsKnown.has(key) && creditsNeedsWork(t, f)
+      if (wantCredits && creditsElsewhere(t, f)) { creditsKnown.add(key); wantCredits = false }
+      const wantSegments = segmentsDone < SEGMENTS_PER_PASS && (lonely.get(key)?.until ?? 0) <= Date.now() && segmentsNeedWork(t, f)
       if (!wantSprite && !wantCredits && !wantSegments) continue
       const fi = await fileInfo(t, f).catch(() => null)
       if (!fi || fi.file.progress < 1) continue // still arriving: next pass
@@ -58,25 +76,34 @@ export async function planExtras() {
       const source = join(fi.layout.savePath, fi.file.name)
       const p = await probe(t, f, { complete: true, source, savePath: fi.layout.savePath }).catch(() => null) // one probe answers every job
       if (!p?.duration) { tried.set(key, (tried.get(key) ?? 0) + 1); continue }
-      // Read before anything decodes: a playlist cut on these is what makes a copied picture seekable at once.
-      if (!p.direct) await keyframes(t, f, source)
+      // Read before anything decodes: a playlist cut on these is what makes a copied picture seekable at once. Niced, like
+      // everything else in this pass (I17).
+      if (!p.direct) await keyframes(t, f, source, (p.startTime ?? 0) + p.duration, true)
       let ok = true
       if (wantSprite) {
         const sheet = await buildSprite(t, f, offlineReadyPath(t, f) ?? source, p.duration)
         if (!sheet) { ok = false; diag('extras', 'no seek pictures for this file', { torrentId: t, fileIndex: f }) }
       }
+      // The shared sound first: where it finds the credits, the black-picture decode below is not needed at all.
+      if (wantSegments && !tooBusy()) {
+        const partners = await partnersOf(t, f)
+        // The first episode of a season to finish has nobody to be compared with yet: it waits, untried, for the second,
+        // and is looked at again less and less often while it waits.
+        if (partners.length) {
+          lonely.delete(key)
+          segmentsDone++
+          await measureSegments({ t, f, source, duration: p.duration }, partners)
+        } else {
+          const wait = Math.min(LONELY_MAX_MS, (lonely.get(key)?.wait ?? LONELY_FIRST_MS / 2) * 2)
+          lonely.set(key, { until: Date.now() + wait, wait })
+          if (lonely.size > 2000) lonely.delete(lonely.keys().next().value!)
+        }
+      }
+      if (wantCredits && creditsElsewhere(t, f, p.duration)) { creditsKnown.add(key); wantCredits = false }
       if (wantCredits && !tooBusy()) {
         creditsDone++
         const at = await measureCredits(source, p.duration)
         saveCredits(t, f, at, p.duration)
-      }
-      if (wantSegments && !tooBusy()) {
-        const partners = await partnersOf(t, f)
-        // The first episode of a season to finish has nobody to be compared with yet: it waits, untried, for the second.
-        if (partners.length) {
-          segmentsDone++
-          await measureSegments({ t, f, source, duration: p.duration }, partners)
-        }
       }
       if (!ok) tried.set(key, (tried.get(key) ?? 0) + 1)
     }

@@ -7,7 +7,7 @@ const pad = (n: number | string) => String(n).padStart(2, '0')
  * `episodeEnd` is the last episode a multi-episode file covers (equal to `episode` for a normal one).
  */
 export function parseEpisodeTag(s: string): { season: number; episode: number; episodeEnd: number } | null {
-  const m = /S(\d{1,3})[ ._-]?E(\d{1,4})(?:[ ._-]?(?:E|-E?)(\d{1,4}))?/i.exec(s) ?? /(?<![\d.])(\d{1,2})x(\d{2,3})(?![\dpi])/i.exec(s)
+  const m = /S(\d{1,3})[ ._-]?E(\d{1,4})(?:[ ._-]?(?:E|-E?)(\d{1,4}))?/i.exec(s) ?? /(?<!\d)(?<!\d\.)(\d{1,2})x(\d{2,3})(?![\dpi])/i.exec(s)
   if (!m) return null
   const episode = +m[2], last = m[3] ? +m[3] : episode
   return { season: +m[1], episode, episodeEnd: last >= episode && last - episode < 30 ? last : episode }
@@ -29,4 +29,10 @@ export function parseGroupName(groupName: string, category?: string): Parsed {
 }
 
 const VIDEO_EXT = /\.(mkv|mp4|m4v|avi|ts|m2ts|mov|wmv|webm)$/i
-export const isVideo = (name: string) => VIDEO_EXT.test(name) && !/(^|[\\/])sample[^\\/]*$/i.test(name)
+/**
+ * A scene pack's sample clip, however it is filed: a file named "sample...", anything inside a Sample(s) folder
+ * ("Sample/show.s01e01.sample.mkv"), or a name ending "-sample" / ".sample" ("show.s01e01-sample.mkv"). Each of those
+ * carries an episode tag, so it was listed as a second tile for that episode that played thirty seconds.
+ */
+const SAMPLE = /(^|[\\/])samples?([\\/]|[^\\/]*$)|[ ._-]sample\.[^.\\/]+$/i
+export const isVideo = (name: string) => VIDEO_EXT.test(name) && !SAMPLE.test(name)

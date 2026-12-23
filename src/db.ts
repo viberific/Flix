@@ -5,7 +5,10 @@ import { config } from './config.ts'
 
 mkdirSync(config.dataDir, { recursive: true })
 export const db = new DatabaseSync(process.env.DB_PATH ?? join(config.dataDir, 'flix.db'))
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+// synchronous = NORMAL: in WAL mode that is still safe against a crash (a power cut can lose the last few commits, never
+// corrupt the file), and it stops every progress report and session touch from forcing a flush of the disk the video is
+// being read from. FULL flushed on every commit.
+db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;')
 
 /**
  * Prepared statements are kept and reused. Most of Flix asks for its statement where it uses it, so one Home screen had SQLite
