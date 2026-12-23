@@ -66,6 +66,11 @@ export interface HwCaps {
   rated: boolean
   /** The source codecs the GPU was proved to decode straight into this encode (I3): nothing is decoded there unproved. */
   decode?: string[]
+  /**
+   * The GPU was proved to decode a 10-bit PQ (HDR10, BT.2020) HEVC sample, tone-map it to SDR BT.709 and encode it, all on
+   * the device (I3). Without this an HDR source keeps the CPU chain: CPU decode, the float zscale tone-map, upload.
+   */
+  tonemap?: boolean
 }
 
 /** One rung worth trying at startup, and what it proves when it works. */
@@ -190,8 +195,9 @@ async function findEncoder(): Promise<HwCaps | null> {
     for (const step of probePlan()) {
       if (!(await runProbe(step.args))) continue
       const decode = await probeDecode(step)
-      diag('encode', `using hardware encoder ${step.encoder}`, { device: GPU_DEVICE, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated, decode })
-      return { encoder: step.encoder, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated, decode }
+      const tonemap = await probeToneMap(step)
+      diag('encode', `using hardware encoder ${step.encoder}`, { device: GPU_DEVICE, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated, decode, tonemap })
+      return { encoder: step.encoder, lowPower: step.lowPower, gpuScale: step.gpuScale, rated: step.rated, decode, tonemap }
     }
     hitch('encode', 'GPU is present but no hardware encoder opened a session; using the CPU', { device: GPU_DEVICE })
   } else if (config.transcode.hardware) {
@@ -226,6 +232,42 @@ async function probeDecode(step: HwCaps): Promise<string[]> {
     } finally { rmSync(sample, { force: true }) }
   }
   return ok
+}
+
+/**
+ * A few frames of HDR10 made on the CPU: HEVC Main 10 (yuv420p10le), BT.2020 primaries, the PQ transfer, and the mastering
+ * display and light level metadata a real HDR10 file carries (Quick Sync's tone-map only acts on a frame that has them).
+ * Exported so a test can hold the shape still.
+ */
+export function hdrSampleArgs(out: string): string[] {
+  return ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-frames:v', '12',
+    '-c:v', 'libx265', '-pix_fmt', 'yuv420p10le',
+    '-x265-params', 'log-level=error:hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400',
+    '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-y', out]
+}
+
+/**
+ * The ffmpeg args that prove the GPU decodes an HDR10 sample, tone-maps it and encodes it: the same builder a real HDR
+ * conversion uses, with the decode and the tone-map turned on, resize included. Exported so a test can hold it still.
+ */
+export function toneMapProbeArgs(step: HwCaps, sample: string): string[] {
+  const parts = hwEncodeParts(step.encoder, encodeShape(step.encoder, step), { capped: false, rate: '1000k', buf: '2000k', quality: 26, scale: { w: 320, h: 180 }, scaleExpr: 'scale=320:180', seg: 0, decode: true, tonemap: true })
+  return ['-hide_banner', '-loglevel', 'error', '-nostdin', ...parts.inputArgs, '-i', sample, ...parts.filterArgs, ...parts.codecArgs, '-f', 'null', '-']
+}
+
+/**
+ * Whether the GPU tone-maps HDR into the chosen encode (I3). An HDR source used to put the whole chain on the CPU: decode,
+ * a float tone-map (zscale to linear light in 32-bit planar RGB) and only then the upload, which on four slow cores is far
+ * below real time at 4K. Proved the same way as the decoder: an HDR10 sample is made on the CPU (libx265 10-bit, which
+ * Debian's ffmpeg has) and put through exactly the chain a conversion would use. If ffmpeg cannot make the sample, the
+ * filter is missing (vpp_qsv's tone-map came with FFmpeg 6), or the GPU refuses any step, HDR stays on the CPU path.
+ */
+async function probeToneMap(step: HwCaps): Promise<boolean> {
+  const sample = join(tmpdir(), `flix-hdr10-${process.pid}.mkv`)
+  try {
+    if (!(await runProbe(hdrSampleArgs(sample), 'could not make an HDR sample for the tone-map probe'))) return false
+    return await runProbe(toneMapProbeArgs(step, sample), 'the GPU did not tone-map HDR')
+  } finally { rmSync(sample, { force: true }) }
 }
 
 /** Forget the answer: the switch changed, so the next conversion decides again. */
@@ -299,6 +341,8 @@ export interface HwParams {
   seg: number
   /** Decode the source on the GPU too, straight into the resize and the encoder (I3). Only with no software filter. */
   decode?: boolean
+  /** And tone-map it from HDR10 to SDR BT.709 there (I3). Only with `decode`. */
+  tonemap?: boolean
 }
 
 /**
@@ -315,9 +359,18 @@ export function hwEncodeParts(kind: 'h264_qsv' | 'h264_vaapi', shape: HwShape, p
   // encoder takes) is the GPU's filter too. A software filter (the tone-map) wants system memory, so it keeps the CPU path.
   if (p.decode && !(p.filters ?? []).length) {
     const size = p.scale ? `w=${p.scale.w}:h=${p.scale.h}:` : ''
+    // Tone-mapped on the GPU (I3): Quick Sync's VPP does the resize, the move to 8-bit and the HDR10 tone-map in one pass;
+    // VAAPI resizes first (keeping the 10-bit surface) and tone-maps to BT.709 NV12 after. The output is named BT.709 so
+    // the player does not guess.
+    const sdr = p.tonemap ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'] : []
+    const vf = kind === 'h264_qsv'
+      ? `vpp_qsv=${size}format=nv12${p.tonemap ? ':tonemap=1' : ''}`
+      : p.tonemap
+        ? `${p.scale ? `scale_vaapi=w=${p.scale.w}:h=${p.scale.h},` : ''}tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709`
+        : `scale_vaapi=${size}format=nv12`
     return kind === 'h264_qsv'
-      ? { inputArgs: ['-init_hw_device', 'qsv=qsv:hw', '-hwaccel', 'qsv', '-hwaccel_device', 'qsv', '-hwaccel_output_format', 'qsv'], filterArgs: ['-vf', `vpp_qsv=${size}format=nv12`], codecArgs: [...video, ...keyframes] }
-      : { inputArgs: ['-hwaccel', 'vaapi', '-hwaccel_device', GPU_DEVICE, '-hwaccel_output_format', 'vaapi'], filterArgs: ['-vf', `scale_vaapi=${size}format=nv12`], codecArgs: [...video, ...keyframes] }
+      ? { inputArgs: ['-init_hw_device', 'qsv=qsv:hw', '-hwaccel', 'qsv', '-hwaccel_device', 'qsv', '-hwaccel_output_format', 'qsv'], filterArgs: ['-vf', vf], codecArgs: [...video, ...sdr, ...keyframes] }
+      : { inputArgs: ['-hwaccel', 'vaapi', '-hwaccel_device', GPU_DEVICE, '-hwaccel_output_format', 'vaapi'], filterArgs: ['-vf', vf], codecArgs: [...video, ...sdr, ...keyframes] }
   }
   const chain = hwFilters(kind, shape.gpuScale, p.scale, p.scaleExpr, p.filters ?? [])
   return {
@@ -374,7 +427,19 @@ export interface VideoEncode {
   codecArgs: string[]
   /** The source is decoded on the GPU (I3). */
   hwDecode?: boolean
+  /** And its HDR is tone-mapped there, not by the CPU's float tone-map (I3). */
+  gpuToneMap?: boolean
 }
+
+/**
+ * An HDR source that has to come out as SDR. `cpu` is the software tone-map (null when this ffmpeg has none, in which case
+ * the CPU path passes HDR through as before). The GPU's tone-map is used instead only where the startup probe proved it,
+ * for the kind of source the probe used: HEVC, 10-bit 4:2:0, PQ. HLG and anything else keep the CPU path exactly.
+ */
+export interface ToneMap { kind: 'pq' | 'hlg'; cpu: string | null }
+
+/** The 10-bit 4:2:0 layouts the tone-map probe's sample is decoded as. */
+const TEN_BIT_420 = new Set(['yuv420p10le', 'p010le'])
 
 /**
  * The video side of an encode: the GPU when there is one, otherwise x264 at the current profile, threaded so two jobs at
@@ -383,8 +448,10 @@ export interface VideoEncode {
  * its point is the bitrate, so the GPU is held to the profile's rate for that size instead of a quality level (x264 is
  * capped either way).
  */
-export async function videoEncode(height: number | undefined, _fps: number | undefined, opts: { capped?: boolean; scale?: EncodeTarget | null; scaleExpr?: string; filters?: string[]; codec?: string; pixFmt?: string; cpu?: boolean } = {}, seg = 4): Promise<VideoEncode> {
+export async function videoEncode(height: number | undefined, _fps: number | undefined, opts: { capped?: boolean; scale?: EncodeTarget | null; scaleExpr?: string; filters?: string[]; codec?: string; pixFmt?: string; cpu?: boolean; toneMap?: ToneMap } = {}, seg = 4): Promise<VideoEncode> {
   const h = bucket(height)
+  // The software chain an HDR source gets anywhere the GPU's tone-map is not used: the CPU tone-map first, as it always was.
+  const swFilters = [...(opts.toneMap?.cpu ? [opts.toneMap.cpu] : []), ...(opts.filters ?? [])]
   // `cpu`: this file failed on the hardware encoder, so it alone goes to x264 (see hardwareFailedOn).
   const encoder = opts.cpu ? 'libx264' : await pickEncoder()
   const profile = profileName()
@@ -397,16 +464,25 @@ export async function videoEncode(height: number | undefined, _fps: number | und
     if (caps?.gpuScale && !shape.gpuScale) hitch('encode', 'the resize is on the CPU: the GPU resize needs the low-power session, which this encoder did not prove', { encoder, lowPower: shape.lowPower })
     // Decoded on the GPU only where the startup probe proved this codec, in the plain 8-bit 4:2:0 layout the probe used, and
     // with no software filter in the chain. Anything else is decoded on the CPU exactly as before.
-    const hwDecode = !!opts.codec && !!caps?.decode?.includes(opts.codec) && (!opts.pixFmt || opts.pixFmt === 'yuv420p') && !(opts.filters ?? []).length
+    // An HDR source is tone-mapped on the GPU only where the probe proved it, for the source the probe used (HEVC, 10-bit
+    // 4:2:0, PQ), and with no other software filter: then decode, resize, tone-map and encode all stay on the device.
+    const gpuToneMap = !!opts.toneMap && opts.toneMap.kind === 'pq' && !!caps?.tonemap && opts.codec === 'hevc' && TEN_BIT_420.has(opts.pixFmt ?? '') && !(opts.filters ?? []).length
+    if (gpuToneMap) {
+      return {
+        encoder, profile, hwDecode: true, gpuToneMap: true,
+        ...hwEncodeParts(encoder, shape, { capped: !!opts.capped, rate, buf, quality: q, scale: opts.scale ?? null, scaleExpr: opts.scaleExpr, filters: [], seg, decode: true, tonemap: true }),
+      }
+    }
+    const hwDecode = !!opts.codec && !!caps?.decode?.includes(opts.codec) && (!opts.pixFmt || opts.pixFmt === 'yuv420p') && !swFilters.length
     return {
       encoder, profile, ...(hwDecode ? { hwDecode } : {}),
-      ...hwEncodeParts(encoder, shape, { capped: !!opts.capped, rate, buf, quality: q, scale: opts.scale ?? null, scaleExpr: opts.scaleExpr, filters: opts.filters ?? [], seg, decode: hwDecode }),
+      ...hwEncodeParts(encoder, shape, { capped: !!opts.capped, rate, buf, quality: q, scale: opts.scale ?? null, scaleExpr: opts.scaleExpr, filters: swFilters, seg, decode: hwDecode }),
     }
   }
   const P = PROFILES[profile]
   // One core left for the server, qBittorrent and the stream itself.
   const threads = Math.max(1, Math.min(4, cpus().length - Math.max(1, config.transcode.maxJobs - 1)))
-  const filters = [...(opts.scaleExpr ? [opts.scaleExpr] : []), ...(opts.filters ?? [])]
+  const filters = [...(opts.scaleExpr ? [opts.scaleExpr] : []), ...swFilters]
   return {
     encoder, profile, inputArgs: [],
     filterArgs: filters.length ? ['-vf', filters.join(',')] : [],
@@ -452,6 +528,8 @@ export async function encoderInfo() {
     lowPower: !!caps?.lowPower,
     /** The source codecs decoded on the GPU (I3). */
     hwDecode: caps?.decode ?? [],
+    /** HDR10 is tone-mapped on the GPU, proved at startup (I3). */
+    hdrToneMap: !!caps?.tonemap,
     rateControl,
     profile: profileName(),
     savedProfile: config.transcode.profile,

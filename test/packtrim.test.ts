@@ -235,3 +235,34 @@ test('pack, strict (the automatic pass): only episodes every allowed viewer actu
   db.prepare('DELETE FROM interests WHERE torrent_id = ? AND file_index = 5').run(T)
   await assert.rejects(trimPlan(T, engine, { strict: true, anyway: true }))
 })
+
+// I15: trimming watched episodes stops the device-save conversions of those episodes only. It used to stop every save of the
+// pack, so a phone saving the next episode to watch offline lost it halfway, every time a watched episode was trimmed.
+test('trimming a pack stops only the trimmed episodes\' saves to a device; another episode keeps saving', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const bin = mkdtempSync(join(tmpdir(), 'flix-trim-ff-'))
+  writeFileSync(join(bin, 'ffmpeg'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 }) // a conversion that is still going
+  const PATH = process.env.PATH
+  process.env.PATH = `${bin}:${PATH}`
+  const { offlineCopy, stopOfflineFor } = await import('../src/offline.ts')
+  const { trimPack } = await import('../src/packtrim.ts')
+  const p = { direct: false, container: 'matroska', videoCodec: 'hevc', audioCodec: 'eac3', height: 1080, duration: 60, hdr: false, copyVideo: false } as any
+  const saved = { info: (qb as any).info, properties: (qb as any).properties, filePrio: (qb as any).filePrio, pause: (qb as any).pause, recheck: (qb as any).recheck }
+  Object.assign(qb as any, { info: async () => engine, properties: async () => ({ piece_size: 1 << 20, save_path: config.downloadDir }), filePrio: async () => {}, pause: async () => {}, recheck: async () => {} })
+  try {
+    forgetEngineFiles()
+    assert.equal(((await offlineCopy(T, 0, p, '/none.mkv')) as any).started, true, 'a watched episode being saved')
+    assert.equal(((await offlineCopy(T, 4, p, '/none.mkv')) as any).started, true, 'and the next one, nobody has watched yet')
+    const { trimmed } = await trimPack(T, [0], 'test')
+    assert.deepEqual(trimmed.map((f) => f.index), [0])
+    assert.deepEqual(await offlineCopy(T, 4, p, '/none.mkv'), { state: 'working', progress: 0 }, 'the save of the episode that stays carries on')
+    assert.equal(((await offlineCopy(T, 0, p, '/none.mkv')) as any).started, true, 'the trimmed one was stopped (asked again, it starts afresh)')
+  } finally {
+    stopOfflineFor(T)
+    Object.assign(qb as any, saved)
+    process.env.PATH = PATH
+    db.prepare('DELETE FROM pack_trimmed WHERE torrent_id = ?').run(T)
+  }
+})

@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { config } from './config.ts'
 import { hitch, diag, errInfo, redact } from './diag.ts'
 import { inside } from './folder.ts'
-import { videoEncode, notePace, hardwareFailedOn, type EncodeTarget } from './encode.ts'
+import { videoEncode, notePace, hardwareFailedOn, type EncodeTarget, type ToneMap } from './encode.ts'
 
 const execFileP = promisify(execFile)
 export const rawUrl = (t: number, f: number) => `http://127.0.0.1:${config.port}/api/stream/${t}/${f}/raw?k=${config.internalKey}`
@@ -290,6 +290,10 @@ interface Job {
   openedAt?: number; firstAsk?: number
   /** How long the pieces are kept after the job stops, instead of being deleted with it (the player left: see releaseHls). */
   keepMs?: number
+  /** A forward-only remux: the furthest of its pieces a player has asked for (I16). */
+  readSeg?: number
+  /** A forward-only remux held with SIGSTOP because it is far ahead of what the player has read (I16). */
+  paused?: boolean
 }
 const jobs = new Map<string, Job>()
 const hlsRoot = () => join(config.dataDir, 'hls')
@@ -695,6 +699,16 @@ const RUN_HOLD_MS = 10_000
 /** At most this many ffmpeg runs for one job: two screens on the same file at different places get one each (B8). */
 const MAX_RUNS = 2
 const segPath = (j: Job, n: number) => join(j.dir, `seg${String(n).padStart(5, '0')}.ts`)
+/**
+ * The same for the forward-only remux of a file still downloading (I16), whose pieces are 6 s: it is held (SIGSTOP) once it
+ * has finished this many pieces past the furthest one a player has asked for -- two minutes, past the player's own buffer --
+ * and let go (SIGCONT) once the player has come within REMUX_RESUME of its edge. It cannot be stopped and started again
+ * like a planned run (it has no plan to start from, and a fresh remux begins at byte 0 and wipes the folder), so it is
+ * frozen in place: it keeps its input connection and carries on from the very packet it stopped at. Before this it ran to
+ * the end of the episode whatever the viewer did, and a remux nobody was reading at all ran on for ten minutes.
+ */
+export const REMUX_LEAD = 20
+export const REMUX_RESUME = 10
 
 /**
  * Everything already in the folder, read in full: when a run is started and when one ends. A converted segment is written
@@ -836,6 +850,13 @@ export async function vodSegment(torrentId: number, fileIndex: number, file: str
   // it (a second screen stays niced).
   if (j) { j.touched = Date.now(); joinPlay(j); j.played = true }
   const v = j?.vod
+  if (j && !v) {
+    // A forward-only remux, served from disk by the caller: how far the player has read is what holds it or lets it go
+    // (I16), at once when the player has caught up with a held one rather than on the next tick.
+    const r = /^seg(\d{5})\.(?:ts|m4s)$/.exec(file)
+    if (r) { j.readSeg = Math.max(j.readSeg ?? -1, Number(r[1])); if (j.paused) paceRemux(j) }
+    return undefined
+  }
   if (!j || !v) return undefined
   const m = /^seg(\d{5})\.ts$/.exec(file)
   const n = m ? Number(m[1]) : -1
@@ -904,7 +925,7 @@ function tickRuns() {
   for (const j of [...jobs.values()]) {
     if (j.capLow) liftCap(j)
     const v = j.vod
-    if (!v) continue
+    if (!v) { if (paceRemux(j)) going = true; continue }
     for (const r of liveRuns(v)) {
       going = true
       try { refresh(j) } catch { continue }
@@ -913,6 +934,32 @@ function tickRuns() {
     }
   }
   if (!going && ticker) { clearInterval(ticker); ticker = null }
+}
+
+/** The last piece a forward-only remux has finished, from its own playlist; -1 before the first. */
+function remuxWritten(dir: string): number {
+  try {
+    const last = [...readFileSync(join(dir, 'index.m3u8'), 'utf8').matchAll(/seg(\d{5})\.(?:ts|m4s)/g)].pop()
+    return last ? Number(last[1]) : -1
+  } catch { return -1 }
+}
+
+/**
+ * Hold a forward-only remux that is far ahead of the player, or let a held one go once the player has caught up (I16). A
+ * remux nobody has asked a piece of yet counts as read to -1, so one made ahead of a play stops two minutes in. true while
+ * its ffmpeg is still there (held or not), which keeps the ticker going.
+ */
+function paceRemux(j: Job): boolean {
+  const proc = j.proc
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null || j.stopping || jobs.get(j.key) !== j) return false
+  const ahead = remuxWritten(j.dir) - (j.readSeg ?? -1)
+  if (!j.paused && ahead > REMUX_LEAD) {
+    if (proc.kill('SIGSTOP')) { j.paused = true; diag('hls', 'held a remux that is far ahead of the player', { job: j.key, ahead }) }
+  } else if (j.paused && ahead <= REMUX_RESUME) {
+    proc.kill('SIGCONT'); j.paused = false
+    diag('hls', 'the player caught up with a held remux: it carries on', { job: j.key, ahead })
+  }
+  return true
 }
 
 /** A job running below the play because the box was over its cap: raised once the cap no longer calls for it (B42). */
@@ -976,7 +1023,7 @@ export function hlsLateness(torrentId: number, fileIndex: number, withinMs = 45_
 
 /** Every HLS job running now, and how far each has got: enough to tell a job that is encoding faster than it plays from one that is not. */
 export function hlsSummary() {
-  return [...jobs.entries()].map(([key, j]) => ({ job: key, segs: j.vod ? j.vod.done.size : null, of: j.vod ? j.vod.count : null, running: (!!j.proc && j.proc.exitCode === null) || (!!j.vod && liveRuns(j.vod).length > 0), runs: j.vod ? liveRuns(j.vod).length : 0, low: !!j.low, dir: j.dir }))
+  return [...jobs.entries()].map(([key, j]) => ({ job: key, segs: j.vod ? j.vod.done.size : null, of: j.vod ? j.vod.count : null, running: (!!j.proc && j.proc.exitCode === null) || (!!j.vod && liveRuns(j.vod).length > 0), paused: !!j.paused, runs: j.vod ? liveRuns(j.vod).length : 0, low: !!j.low, dir: j.dir }))
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -1223,7 +1270,9 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
     // orphan that recreates its folder and runs ffmpeg with nothing to stop it (B97): every await is followed by this.
     const alive = () => { if (jobs.get(key) !== job) throw new Error('stopped while it was being set up') }
     job.ready = (async () => {
-    const tonemap = p.hdr && (await canToneMap())
+    // An HDR source going out as SDR: the GPU tone-maps it where its startup probe proved that (I3), else the CPU's float
+    // tone-map does as before (and without zscale the CPU passes it through, as before).
+    const toneMap: ToneMap | undefined = p.hdr && !hdr ? { kind: p.hdrKind ?? 'pq', cpu: (await canToneMap()) ? TONEMAP : null } : undefined
     alive()
     const copy = !hdr && !encodeAsked && copyIntoTs(p)
     const outH = Math.min(p.height ?? 720, 1080, maxH || 1080)
@@ -1234,7 +1283,6 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
     const scaleExpr = box ? `scale=w='min(iw,${box[0]})':h='min(ih,${box[1]})':force_original_aspect_ratio=decrease:force_divisible_by=2`
       : (p.height ?? 0) > outH ? `scale=-2:${outH}` : undefined
     const target = scaleExpr ? scaleTarget(p.width, p.height, box, outH) : null
-    const filters = tonemap ? [TONEMAP] : []
     // The folder is NOT emptied here: whether what is already in it can be kept depends on the plan worked out below,
     // and pieces already cut are worth more than a clean folder. Each branch wipes when it must (see adoptCopy).
     mkdirSync(dir, { recursive: true })
@@ -1251,12 +1299,12 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
     const maps = ['-map', '0:v:0', '-map', `0:a:${audio}?`, '-sn']
     const audioOut = [...AUDIO_LEVEL, '-c:a', 'aac', '-ac', '2', '-b:a', '160k']
     // Decided once per file: the profile does not change while it plays. The GPU when the container has one (see pickEncoder).
-    const encOpts = { capped: maxH > 0, scale: target, scaleExpr, filters, codec: p.videoCodec, pixFmt: p.pixFmt }
+    const encOpts = { capped: maxH > 0, scale: target, scaleExpr, toneMap, codec: p.videoCodec, pixFmt: p.pixFmt }
     const enc = !hdr && !copy ? await videoEncode(outH, p.fps, encOpts, SEG) : null
     alive()
     // Held so a failed hardware encode can be rebuilt on the CPU in place (see rebuild below and vodSegment).
     const encRef = { current: enc }
-    if (enc) diag('encode', `converting with ${enc.encoder} at ${enc.profile}`, { torrentId, fileIndex, height: outH, ...(maxH ? { quality: maxH } : {}), ...(enc.hwDecode ? { hwDecode: true } : {}) })
+    if (enc) diag('encode', `converting with ${enc.encoder} at ${enc.profile}`, { torrentId, fileIndex, height: outH, ...(maxH ? { quality: maxH } : {}), ...(enc.hwDecode ? { hwDecode: true } : {}), ...(enc.gpuToneMap ? { gpuToneMap: true } : {}) })
     // A copied picture of a whole file: its keyframes, read once, are where the pieces are cut. Waited for a while, since
     // a playlist that can be seeked is worth a few seconds; a read that takes longer carries on behind and the old
     // forwards-only remux is used this once.
@@ -1339,6 +1387,7 @@ export async function ensureHls(torrentId: number, fileIndex: number, p: Probe, 
             '-hls_flags', 'independent_segments', '-hls_segment_filename', join(dir, 'seg%05d.ts'), join(dir, 'index.m3u8')])]
       const proc = spawnFf(args, !!job.low)
       job.proc = proc
+      ensureTicker() // paces it against what the player has read (I16)
       let ended: { code: number | null; signal: NodeJS.Signals | null } | null = null
       let failed: Error | null = null
       let up = false
